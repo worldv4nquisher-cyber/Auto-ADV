@@ -142,6 +142,10 @@ export interface GraphContext {
   chapterOffset?: number;
   /** 续写：已有的幕（条件和出口可以引用它们，但不能修改）。 */
   known?: readonly { id: string; title?: string }[];
+  /** 重抽时要保留 id 的幕（锁住的幕和它们的出口指向的幕）：模型写的 id 在这里面就不重新编号。 */
+  keep?: ReadonlySet<string>;
+  /** 转换以后、结构检查之前再处理一遍（重抽时把锁住的字段盖回去）。 */
+  merge?: (graph: PlotGraph) => PlotGraph;
 }
 
 export interface GraphResult {
@@ -216,10 +220,26 @@ export function toGraph(value: GraphOut, ctx: GraphContext): GraphResult {
     return chapters[0]?.id;
   };
 
-  // 幕：按顺序重新编号，记下模型写的 id 和标题对应到哪个新 id
+  // 幕：按顺序重新编号（要保留的 id 不动），记下模型写的 id 和标题对应到哪个新 id
+  const keep = ctx.keep ?? new Set<string>();
+  const taken = new Set(value.scenes.map((s) => s.id.trim()).filter((id) => keep.has(id)));
+  const kept = new Set<string>();
+  let n = sceneOffset;
+  const assigned = value.scenes.map((s) => {
+    const t = s.id.trim();
+    if (keep.has(t) && !kept.has(t)) {
+      kept.add(t);
+      return t;
+    }
+    let id: string;
+    do id = `sc_${pad(++n)}`;
+    while (taken.has(id));
+    taken.add(id);
+    return id;
+  });
   const ids = new Map<string, string>();
   value.scenes.forEach((s, i) => {
-    const id = `sc_${pad(sceneOffset + i + 1)}`;
+    const id = assigned[i] as string;
     if (!ids.has(s.id.trim())) ids.set(s.id.trim(), id);
     if (s.title.trim() && !ids.has(s.title.trim())) ids.set(s.title.trim(), id);
   });
@@ -241,7 +261,7 @@ export function toGraph(value: GraphOut, ctx: GraphContext): GraphResult {
   };
 
   const scenes: PlotScene[] = value.scenes.map((raw, i) => {
-    const id = `sc_${pad(sceneOffset + i + 1)}`;
+    const id = assigned[i] as string;
     const name = raw.title || id;
     const exits: PlotExit[] = [];
     if (!raw.ending) {
@@ -303,7 +323,8 @@ function issueText(graph: PlotGraph, i: PlotIssue): string {
 
 /** 转换 + 结构检查。有问题时 problem 是给模型看的修改意见。 */
 export function checkGraphOut(value: GraphOut, ctx: GraphContext): GraphResult & { problem: string | null } {
-  const r = toGraph(value, ctx);
+  const raw = toGraph(value, ctx);
+  const r = ctx.merge ? { ...raw, graph: ctx.merge(raw.graph) } : raw;
   const check = checkPlot({
     graph: r.graph,
     variables: r.variables,

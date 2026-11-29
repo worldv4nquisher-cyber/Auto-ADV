@@ -165,6 +165,8 @@ export const PlotScene = z.object({
     .string()
     .regex(/^[a-z0-9_]+\.adv$/, '剧本文件名只能是 plot/scenes/ 下的 <名字>.adv')
     .optional(),
+  /** 这一幕的锁（20.4）：字段路径，`*` 是整幕；`script` 是手写剧本。没锁过的幕没有这个字段。 */
+  _meta: EntityMeta.optional(),
 });
 export type PlotScene = z.infer<typeof PlotScene>;
 
@@ -188,6 +190,16 @@ export const PlotGraph = z.object({
   _meta: EntityMeta.default({ locked: [] }),
 });
 export type PlotGraph = z.infer<typeof PlotGraph>;
+
+/**
+ * plot/layout.json：剧情图编辑器里每一幕的位置（20.6）。只给编辑器用，不进 outline.json，
+ * 不影响剧情图的哈希、锁和交给模型的内容。
+ */
+export const PlotLayout = z.object({
+  formatVersion: z.number().int().default(FORMAT_VERSION),
+  scenes: z.record(z.string(), z.object({ x: z.number().finite(), y: z.number().finite() })).default({}),
+});
+export type PlotLayout = z.infer<typeof PlotLayout>;
 
 // ───────────── 旧骨架迁移（16.7） ─────────────
 

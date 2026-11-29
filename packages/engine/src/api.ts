@@ -414,6 +414,10 @@ export interface WorldDetail {
   lore: LoreEntry[];
   /** 剧情图：原生的，或者从 M2 的旧骨架自动迁移来的。 */
   graph: PlotGraph | null;
+  /** 手写剧本：幕 id → .adv 原文（20.6）。 */
+  scripts: Record<string, string>;
+  /** 剧情图编辑器里幕的位置（plot/layout.json）：幕 id → 坐标。 */
+  layout: Record<string, { x: number; y: number }>;
   /** 剧情图的结构检查（带上手写剧本）；有错误时不能开始剧情 ADV 周目。 */
   plotCheck: PlotCheckResult | null;
   variables: VariableDef[];
@@ -612,7 +616,7 @@ export interface PlotMark {
 export interface PlayEvent {
   id: string;
   parentId: string | null;
-  kind: 'opening' | 'player' | 'ai' | 'scene' | 'directive' | 'whisper' | 'script' | 'choice' | 'check' | 'drift';
+  kind: 'opening' | 'player' | 'ai' | 'scene' | 'directive' | 'whisper' | 'script' | 'choice' | 'check' | 'drift' | 'jump';
   createdAt: number;
   /** player / directive / whisper 的原文。 */
   text?: string;
@@ -668,6 +672,8 @@ export interface PlaythroughInfo {
   headId: string;
   /** 最近一条内容的前几十个字。 */
   preview: string;
+  /** 剧情图编辑器里的试玩（不进周目列表，关掉就删）。 */
+  trial: boolean;
 }
 
 export interface SaveInfo {
@@ -700,6 +706,11 @@ export interface AdvView {
   ending: { id: string; title: string; kind: 'good' | 'normal' | 'bad'; hidden: boolean } | null;
   /** 卡住的原因：剧本演完了但没有出口（剧情图被改过等）。 */
   stuck: string | null;
+  /**
+   * 当前这一幕在剧情图里已经没有了（在编辑器里删掉了，20.12 第 5 条）：要玩家选跳到哪一幕（advJump）。
+   * 给出原来的幕 id 和能跳的幕（不含结局）。
+   */
+  lost: { scene: string; options: { id: string; title: string }[] } | null;
   /** 剧情图现在没有通过结构检查（世界文件被改坏了）：不能继续往下演。 */
   error: string | null;
   /** 当前这一幕由 AI 演出（没有手写剧本）：可以输入自由行动。 */
@@ -809,6 +820,11 @@ export interface StartPlaythroughParams {
   title?: string;
   mode?: PlayMode;
   observer?: Partial<ObserverSettings>;
+  /**
+   * 剧情图编辑器的「从这一幕试玩」（20.6）：剧情 ADV，从这一幕开始，数值用初始值再按 vars 改。
+   * 试玩的周目不进周目列表，关掉就删（deletePlaythrough），下次打开世界时也会清掉。
+   */
+  trial?: { scene: string; vars?: Record<string, Scalar> };
 }
 
 /** 观察模式的实时推送。 */
@@ -950,6 +966,8 @@ export type EngineContract = {
   advInput: Streaming<PlayRef & { text: string }, PlayChunk, PlayView>;
   /** 剧情 ADV：跑偏时的选择（16.6）。"就这样走"要调模型把跑偏的这一段写成新的一幕。 */
   advDrift: Streaming<PlayRef & { choice: DriftChoice }, PlayChunk, PlayView>;
+  /** 剧情 ADV：当前这一幕被删掉了，跳到另一幕接着玩（AdvView.lost）。AI 演的幕由界面接着调 advNext。 */
+  advJump: Unary<PlayRef & { scene: string }, PlayView>;
   /**
    * 剧情 ADV：重抽 AI 演的最后一拍。在同一个位置生成一个新分支（原来的一拍留作分支），
    * 玩家的选择和检定不变（骰子跟剧情位置绑定，重抽换不了结果）。

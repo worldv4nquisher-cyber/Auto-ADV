@@ -26,6 +26,8 @@ import {
   type MediaRoute,
   migrate,
   PlotGraph,
+  PlotLayout,
+  PlotScene,
   RoleId,
   VariablesFile,
 } from '@auto-adv/schema';
@@ -486,9 +488,11 @@ export class Engine {
 
   async getWorld(id: string): Promise<WorldDetail> {
     const world = await this.worlds.load(id);
-    const { scripts: _scripts, ...d } = world;
+    const { scripts, ...d } = world;
     return {
       ...d,
+      scripts,
+      layout: world.graph ? (await this.worlds.readLayout(id)).scenes : {},
       plotCheck: checkWorldPlot(world),
       summary: this.summarize(d),
       revs: allRevs(world),
@@ -733,6 +737,13 @@ export class Engine {
         await this.worlds.writeOpening(p.worldId, next, 'edit');
         break;
       }
+      case 'plot': {
+        key = 'plot';
+        check(key);
+        const { graph, scripts } = parsePart(PART_SCHEMAS.plot, p.data, '剧情图');
+        await this.savePlot(p.worldId, world, graph, scripts, { autoLock, unlocked, now });
+        break;
+      }
       case 'character':
       case 'location':
       case 'lore': {
@@ -779,6 +790,62 @@ export class Engine {
     await this.worlds.updateManifest(p.worldId, (m) => m);
     void this.assets.refresh(p.worldId).catch(() => {});
     return { key, world: await this.getWorld(p.worldId), ...(renamed !== undefined ? { renamed } : {}) };
+  }
+
+  /**
+   * 保存剧情图和手写剧本（20.6）：每一幕手改过的字段加进这一幕的 `_meta.locked`（改了剧本算 `script`），
+   * 剧本有变化的写进去、不要了的删掉（都先进历史）。结构检查不过也能存（可能写到一半），只是不能开 ADV 周目。
+   */
+  private async savePlot(
+    worldId: string,
+    world: WorldData,
+    raw: PlotGraph,
+    rawScripts: Record<string, string>,
+    o: { autoLock: boolean; unlocked: ReadonlySet<string>; now: string },
+  ): Promise<void> {
+    const ids = new Set<string>();
+    for (const s of raw.scenes) {
+      if (ids.has(s.id)) throw Object.assign(new Error(`剧情图里的幕 ${s.id} 重复了`), { code: 'invalid' });
+      ids.add(s.id);
+    }
+    const files = new Map<string, string>();
+    for (const s of raw.scenes) {
+      const file = s.script ?? `${s.id}.adv`;
+      const other = files.get(file);
+      if (other) throw Object.assign(new Error(`幕 ${other} 和 ${s.id} 用了同一个剧本文件 ${file}`), { code: 'invalid' });
+      files.set(file, s.id);
+    }
+    const scripts = Object.fromEntries(Object.entries(rawScripts).filter(([id, text]) => ids.has(id) && text.trim()));
+    const old = world.graph;
+    const strip = ({ _meta: _m, ...x }: PlotScene) => x;
+    const scenes = raw.scenes.map((s) => {
+      const before = old?.scenes.find((x) => x.id === s.id);
+      const changed = changedPaths(strip(before ?? (defaultsOf('scene', s.id) as PlotScene)), strip(s));
+      if ((world.scripts[s.id] ?? '') !== (scripts[s.id] ?? '')) changed.push('script');
+      const meta = s._meta ?? { locked: [] };
+      const locked = o.autoLock ? mergeLocks(meta.locked, changed.filter((x) => !o.unlocked.has(`${s.id}:${x}`))) : meta.locked;
+      const next = { ...meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: o.now } : {}) };
+      const { _meta: _drop, ...rest } = s;
+      return next.locked.length || next.generatedBy ? { ...rest, _meta: next } : rest;
+    });
+    await this.worlds.writePlot(worldId, { ...raw, scenes }, 'edit');
+    // 剧本：变了的写进去，原来有、现在没有（幕删了或者剧本清空了）的删掉
+    for (const s of scenes) {
+      const text = scripts[s.id];
+      if (text !== undefined && text !== world.scripts[s.id]) await this.worlds.writeScript(worldId, s.script ?? `${s.id}.adv`, text, 'edit');
+    }
+    for (const s of old?.scenes ?? []) {
+      if (world.scripts[s.id] === undefined) continue;
+      const file = s.script ?? `${s.id}.adv`;
+      const stillUsed = scenes.some((x) => (x.script ?? `${x.id}.adv`) === file && scripts[x.id] !== undefined);
+      if (!stillUsed) await this.worlds.deleteScript(worldId, file);
+    }
+  }
+
+  /** 剧情图编辑器里幕的位置（只给编辑器用，不检查版本号、不进历史）。 */
+  async savePlotLayout(p: { worldId: string; scenes: Record<string, { x: number; y: number }> }): Promise<void> {
+    assertWorldId(p.worldId);
+    await this.worlds.writeLayout(p.worldId, PlotLayout.parse({ scenes: p.scenes }));
   }
 
   /** 删掉一个角色、地点或设定条目；removeRefs 时先把别处能去掉的引用去掉（20.5"删除"）。 */
@@ -979,6 +1046,7 @@ export class Engine {
       advChoose: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'choose', index: p.index }, emit, ctx.signal)),
       advInput: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'input', text: p.text }, emit, ctx.signal)),
       advDrift: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'drift', choice: p.choice }, emit, ctx.signal)),
+      advJump: (p) => this.play.advJump(p, p.scene),
       advRegenerate: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'continue' }, emit, ctx.signal, { regenerate: true })),
       advShown: (p) => this.play.advShown(p, p.eventId, p.cg),
 

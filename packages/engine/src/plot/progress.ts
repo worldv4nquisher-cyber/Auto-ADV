@@ -183,6 +183,17 @@ const isBeat = (e: PlayEvent) => (e.kind === 'script' || e.kind === 'ai') && !!e
 
 /** 把一个事件折叠进状态（原地修改并返回）。生成新的一拍时也用它把刚产生的事件"预演"进状态。 */
 export function reducePlot(s: PlotState, e: PlayEvent): PlotState {
+  if (e.kind === 'jump' && e.plot) {
+    // 跳到某一幕（试玩的起点、当前幕被删掉以后玩家选的幕）：数值按记下的改
+    for (const c of e.plot.vars ?? []) s.vars[c.var] = c.to;
+    enter(s, e.plot.scene);
+    s.pendingChoice = null;
+    s.pendingInput = null;
+    s.paused = false;
+    s.finished = false;
+    s.ending = null;
+    return s;
+  }
   if (e.kind === 'drift') {
     // 剧情 ADV 跑偏时玩家的选择（16.6）：上一拍的选项留着，玩家接着选
     s.driftAsk = false;

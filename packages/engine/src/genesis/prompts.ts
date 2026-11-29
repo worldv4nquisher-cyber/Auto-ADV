@@ -1,4 +1,4 @@
-import { type Character, GENESIS_PRESETS, type GenesisPresetId, type Location, type LoreEntry } from '@auto-adv/schema';
+import { type Character, GENESIS_PRESETS, type GenesisPresetId, type Location, type LoreEntry, type PlotScene } from '@auto-adv/schema';
 import type { GenesisOptions } from '../api.ts';
 import type { FixedItem } from '../world/locks.ts';
 import { clip, ratingText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
@@ -250,7 +250,44 @@ export function castIds(d: Pick<WorldData, 'characters'>): string {
   return d.characters.map((c) => `- ${c.id}：${c.name}${c.role === 'protagonist' ? '（主角，玩家扮演）' : ''}`).join('\n');
 }
 
-export function plotPrompt(d: WorldData, o: GenesisOptions, fixedVariables = false, note?: string): string {
+/** 一幕写成模型输出的样子（地点、角色用名字），只留 keys 里的字段；keys 为空时整幕。 */
+export function sceneOutOf(d: Pick<WorldData, 'characters' | 'locations'>, s: PlotScene, keys?: ReadonlySet<string>): Record<string, unknown> {
+  const all: Record<string, unknown> = {
+    title: s.title,
+    chapter: s.chapter ?? '',
+    what: s.what,
+    points: s.points.map((p) => p.text),
+    done: s.done,
+    location: s.location ? (d.locations.find((l) => l.id === s.location)?.name ?? s.location) : '',
+    cast: s.cast.map((id) => d.characters.find((c) => c.id === id)?.name ?? id),
+    exits: s.exits.map((e) => ({ to: e.to, label: e.label, when: e.when, ...(e.if ? { if: e.if } : {}), ...(e.auto ? { auto: true } : {}) })),
+    default: s.default ?? '',
+    ...(s.ending ? { ending: s.ending } : {}),
+  };
+  const pick = keys && !keys.has('*') ? Object.fromEntries(Object.entries(all).filter(([k]) => keys.has(k))) : all;
+  return { id: s.id, ...pick };
+}
+
+/**
+ * 重抽剧情图时锁住的幕（20.4）：id 不变，锁住的字段照抄；锁住的出口指向的幕也要写出来（内容可以重写）。
+ */
+export function fixedScenesText(d: Pick<WorldData, 'characters' | 'locations'>, fixed: readonly PlotScene[], need: readonly string[]): string {
+  if (!fixed.length) return '';
+  const blocks = fixed.map((s) => {
+    const keys = new Set((s._meta?.locked ?? []).map((p) => p.split('.')[0] as string));
+    const whole = keys.has('*');
+    return `## ${s.id}「${s.title || s.id}」${whole ? '（整幕照抄）' : ''}
+写进 scenes 时 id 填 ${s.id}。${whole ? '下面是这一幕的全部内容，原样写：' : '下面这些已经定了，原样写；没列出来的字段由你来写：'}
+${JSON.stringify(sceneOutOf(d, s, keys), null, 1)}`;
+  });
+  return `
+
+# 已经定了的幕
+别的幕可以把出口连到这几幕（用它们的 id）。
+${blocks.join('\n\n')}${need.length ? `\n\n另外，上面的出口指向 ${need.join('、')}：这几个 id 也要各写一幕（id 照写，内容由你来写）。` : ''}`;
+}
+
+export function plotPrompt(d: WorldData, o: GenesisOptions, fixedVariables = false, note?: string, fixedScenes = ''): string {
   const vars = fixedVariables
     ? `- variables 已经定了，只能用下面这些（variables 字段原样照抄）：
 ${d.variables.map((v) => `  - ${v.id}（${v.label}，${v.type === 'boolean' ? '开关' : `数值${v.min !== undefined || v.max !== undefined ? ` ${v.min ?? ''}～${v.max ?? ''}` : ''}`}，初始 ${String(v.initial)}）`).join('\n') || '  （没有数值）'}`
@@ -279,7 +316,7 @@ ${GRAPH_RULES}
 - 规模：${GRAPH_SIZE[d.brief?.length ?? 'medium'] ?? GRAPH_SIZE.medium}。至少有一处让玩家做选择的岔路，不同的选择和数值通往不同的结局。
 ${vars}
 - 充分利用角色的目标、秘密和彼此之间的张力，让每个重要角色都有自己的戏份。埋下 2～4 条伏笔，写明在哪一幕回收。
-- 第一幕要能在开场后马上展开。${extraNotes(o)}${noteText(note)}`;
+- 第一幕要能在开场后马上展开。${extraNotes(o)}${fixedScenes}${noteText(note)}`;
 }
 
 export function openingPrompt(d: WorldData, o: GenesisOptions, fixed: readonly FixedItem[] = [], note?: string): string {

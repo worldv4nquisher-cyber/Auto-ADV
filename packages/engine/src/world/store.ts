@@ -9,6 +9,7 @@ import {
   LoreEntry,
   migrate,
   PlotGraph,
+  PlotLayout,
   StoryOpening,
   StyleGuide,
   type VariableDef,
@@ -100,7 +101,7 @@ export function partFile(key: WorldPartKey): string {
 const ENTITY_DIRS = { character: 'characters', location: 'locations', lore: 'setting/lore' } as const;
 export type EntityDirKind = keyof typeof ENTITY_DIRS;
 const HISTORY_DIR = '.history';
-const HISTORY_NAME = /^(\d{8}T\d{9}Z)(?:_(\d+))?-(edit|genesis|delete)\.(json|md)$/;
+const HISTORY_NAME = /^(\d{8}T\d{9}Z)(?:_(\d+))?-(edit|genesis|delete)\.(json|md|adv)$/;
 
 function stamp(d: Date): string {
   return d.toISOString().replace(/[-:.]/g, '');
@@ -334,7 +335,7 @@ export class WorldStore {
     if (next !== undefined && old === next) return;
     const dir = path.join(this.dir(id), HISTORY_DIR, rel);
     await fs.mkdir(dir, { recursive: true });
-    const ext = rel.endsWith('.md') ? 'md' : 'json';
+    const ext = rel.endsWith('.md') ? 'md' : rel.endsWith('.adv') ? 'adv' : 'json';
     const base = stamp(new Date());
     const taken = new Set(await fs.readdir(dir));
     let name = `${base}-${reason}.${ext}`;
@@ -384,6 +385,24 @@ export class WorldStore {
   writeScript(id: string, file: string, text: string, reason: HistoryReason = 'edit') {
     if (!/^[a-z0-9_]+\.adv$/.test(file)) throw new Error('剧本文件名不合法');
     return this.put(id, `plot/scenes/${file}`, text, reason);
+  }
+
+  /** 删掉一个手写剧本（先存进历史）。 */
+  async deleteScript(id: string, file: string): Promise<void> {
+    if (!/^[a-z0-9_]+\.adv$/.test(file)) throw new Error('剧本文件名不合法');
+    await this.snapshot(id, `plot/scenes/${file}`, 'delete');
+    await fs.rm(path.join(this.dir(id), 'plot', 'scenes', file), { force: true });
+  }
+
+  /** 剧情图编辑器里幕的位置（plot/layout.json，20.6）：只给编辑器用，不进历史。 */
+  async readLayout(id: string): Promise<PlotLayout> {
+    // 位置文件坏了不影响别的：当作没有
+    const r = PlotLayout.safeParse(await readJsonFile(this.file(id, 'plot', 'layout.json')).catch(() => undefined));
+    return r.success ? r.data : PlotLayout.parse({});
+  }
+
+  writeLayout(id: string, layout: PlotLayout): Promise<void> {
+    return writeFileAtomic(this.file(id, 'plot', 'layout.json'), json(PlotLayout.parse(layout)));
   }
 
   writeBrief(id: string, brief: WorldBrief, reason: HistoryReason = 'genesis') {
