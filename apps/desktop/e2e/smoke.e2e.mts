@@ -101,8 +101,12 @@ const app = await electron.launch({
   cwd: appDir,
 });
 
+/** 出错时截图、打出页面上的提示用。 */
+let currentPage: Page | null = null;
+
 try {
   const page = await app.firstWindow();
+  currentPage = page;
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.waitForSelector('text=引擎 v');
   step('应用启动，引擎已连接');
@@ -1167,7 +1171,8 @@ try {
   await page.waitForSelector('[data-testid="rename-dialog"] [data-testid="rename-hit"]');
   await shot(page, '50-editor-rename');
   await page.click('[data-testid="rename-all"]');
-  await page.waitForSelector('text=正文里的旧名字换了');
+  await page.waitForSelector('[data-testid="rename-dialog"]', { state: 'detached' });
+  await page.waitForSelector('[data-toast="ok"] >> text=正文里的旧名字换了');
   const heroAfter = (await fogChars()).find((c) => c.id === hero.id);
   assert.equal(heroAfter?.name, newName);
   assert.ok(heroAfter?.background.includes('重写过的'));
@@ -1666,6 +1671,19 @@ try {
   step('预设导出成文件、再导入（重名的加上「（导入）」），删掉一个');
 
   console.log('✓ 端到端冒烟测试通过');
+} catch (err) {
+  // 失败时留下现场：页面上的提示（错误提示里常常就是原因）和一张截图（CI 里设置 E2E_FAIL_DIR，失败时上传）
+  const page = currentPage as Page | null;
+  if (page) {
+    const toasts = await page.$$eval('[data-toast]', (els) => els.map((e) => `[${e.getAttribute('data-toast')}] ${e.textContent}`)).catch(() => []);
+    if (toasts.length) console.error(`页面上的提示：\n${toasts.join('\n')}`);
+    const dir = process.env.E2E_FAIL_DIR ?? shotsDir;
+    if (dir) {
+      await mkdir(dir, { recursive: true }).catch(() => {});
+      await page.screenshot({ path: path.join(dir, 'zz-failure.png') }).catch(() => {});
+    }
+  }
+  throw err;
 } finally {
   await app.close();
   await server.close();
