@@ -83,6 +83,13 @@ export const EditorSettings = z.object({
   downstream: z.enum(['prompt', 'auto', 'ignore']).default('prompt'),
   /** 角色、地点改名时替换正文里的旧名字（20.4）：ask 列出来问、always 总是全部替换、never 从不替换。 */
   rename: z.enum(['ask', 'always', 'never']).default('ask'),
+  /** 剧情图编辑器（20.6）：拖动幕的时候对齐网格。 */
+  plotSnap: z.boolean().default(true),
+  /** 新加的幕默认最少、最多演几拍。 */
+  sceneMinBeats: z.number().int().min(0).max(50).default(2),
+  sceneMaxBeats: z.number().int().min(1).max(50).default(8),
+  /** 从某一幕试玩之前先问要不要改数值；关掉就直接用初始值开始。 */
+  trialAsk: z.boolean().default(true),
 });
 export type EditorSettings = z.infer<typeof EditorSettings>;
 

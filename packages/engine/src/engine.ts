@@ -902,7 +902,7 @@ export class Engine {
   async worldHistoryRead(p: { worldId: string; key: WorldPartKey; name: string }): Promise<{ text: string; data: unknown }> {
     assertWorldId(p.worldId);
     const text = await this.worlds.readHistory(p.worldId, p.key, p.name);
-    if (p.key === 'worldview') return { text, data: text };
+    if (p.key === 'worldview' || p.key.startsWith('script:')) return { text, data: text };
     // 按现在的格式补全默认值（旧版本、手写的文件可能缺字段）；读不懂的给 null，界面上只能看不能用
     let raw: unknown;
     try {

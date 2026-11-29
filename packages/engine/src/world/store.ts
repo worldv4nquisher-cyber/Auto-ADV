@@ -57,7 +57,9 @@ export type WorldPartKey =
   | 'plot'
   | `character:${string}`
   | `location:${string}`
-  | `lore:${string}`;
+  | `lore:${string}`
+  /** 手写剧本（plot/scenes/<名字>.adv，名字不带扩展名）。 */
+  | `script:${string}`;
 
 /** 历史版本是为什么留下的：你改之前、重新生成之前、删掉之前。 */
 export type HistoryReason = 'edit' | 'genesis' | 'delete';
@@ -94,6 +96,8 @@ export function partFile(key: WorldPartKey): string {
       return `locations/${id}.json`;
     case 'lore':
       return `setting/lore/${id}.json`;
+    case 'script':
+      return `plot/scenes/${id}.adv`;
   }
   throw new Error(`不认识的内容：${key}`);
 }

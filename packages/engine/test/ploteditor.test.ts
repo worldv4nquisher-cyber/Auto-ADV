@@ -279,6 +279,22 @@ describe('AI 帮忙改剧情图（20.6）', () => {
     await expect(client.stream('plotAssist', { worldId, graph: g, op: { kind: 'rewrite', scene: 'sc_02' } }, () => {})).rejects.toThrow('整幕锁住');
   });
 
+  it('重写有手写剧本的幕：模型少写了要点，按原来的补上，剧本里用到的要点 id 都还在', async () => {
+    const worldId = await setup();
+    const g = structuredClone(graphOf(await world(worldId)));
+    const s2 = g.scenes.find((s) => s.id === 'sc_02') as PlotScene;
+    s2.points = [
+      { id: 'sc_02_1', text: '甲' },
+      { id: 'sc_02_2', text: '乙' },
+    ];
+    const r = await client.stream('plotAssist', { worldId, graph: g, scripts: { sc_02: 'point sc_02_1\n旁白：一\npoint sc_02_2\n旁白：二\n' }, op: { kind: 'rewrite', scene: 'sc_02' } }, () => {});
+    expect(lastPrompt('要重写的幕')).toContain('points 也写 2 条');
+    expect(r.graph.scenes.find((s) => s.id === 'sc_02')?.points.map((p) => p.id)).toEqual(['sc_02_1', 'sc_02_2']);
+    // 没有剧本时照模型写的
+    const r2 = await client.stream('plotAssist', { worldId, graph: g, scripts: {}, op: { kind: 'rewrite', scene: 'sc_02' } }, () => {});
+    expect(r2.graph.scenes.find((s) => s.id === 'sc_02')?.points.map((p) => p.id)).toEqual(['sc_02_1']);
+  });
+
   it('插一幕：前一幕的出口改成通往新幕，新幕接着去原来的后一幕', async () => {
     const worldId = await setup();
     const w = await world(worldId);

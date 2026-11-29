@@ -1,5 +1,5 @@
 import type { PlaythroughInfo, PlotCheckResult, StartPlaythroughParams, StepInput, WorldDetail } from '@auto-adv/engine/api';
-import { GENESIS_DEPS, GENESIS_STEPS, type GenesisStepId, type ObserverSettings } from '@auto-adv/schema';
+import { GENESIS_DEPS, GENESIS_STEPS, type GenesisStepId, type ObserverSettings, PlotScene } from '@auto-adv/schema';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -24,6 +24,7 @@ import { useSettings } from '../lib/settings.tsx';
 import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AssetsTab } from './Assets.tsx';
 import { CollectionView } from './Collection.tsx';
+import { PlotEditor } from './PlotEditor.tsx';
 import {
   CharactersTab,
   EditProvider,
@@ -51,7 +52,7 @@ type Tab =
   | 'lore'
   | 'opening';
 
-export function WorldPage({ worldId, initialTab }: { worldId: string; initialTab?: Tab }) {
+export function WorldPage({ worldId, initialTab, initialScene }: { worldId: string; initialTab?: Tab; initialScene?: string }) {
   const { navigate } = useRouter();
   const genesis = useGenesis();
   const toast = useToast();
@@ -126,6 +127,33 @@ export function WorldPage({ worldId, initialTab }: { worldId: string; initialTab
     );
   }
 
+  // 剧情图编辑器要三栏：占满宽度，右边的周目和创世步骤先收起来
+  const wide = tab === 'plot' && !!world.graph && !!editCtx;
+  const createPlot = async () => {
+    try {
+      const r = await engine.call('saveWorldPart', {
+        worldId,
+        part: 'plot',
+        base: world.revs.plot ?? null,
+        data: {
+          graph: {
+            formatVersion: 1,
+            premise: '',
+            control: 'guided',
+            start: 'sc_01',
+            chapters: [{ id: 'ch_01', title: '第 1 章' }],
+            scenes: [PlotScene.parse({ id: 'sc_01', chapter: 'ch_01', title: '第一幕' })],
+            threads: [],
+            _meta: { locked: [] },
+          },
+          scripts: {},
+        },
+      });
+      onSaved(r.world);
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
   const steps = { ...world.summary.steps, ...job?.steps };
   const running = !!job || world.summary.running;
   const ready = world.summary.status === 'ready' && !running;
@@ -178,7 +206,7 @@ export function WorldPage({ worldId, initialTab }: { worldId: string; initialTab
         }
       />
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto grid max-w-6xl grid-cols-[1fr_280px] gap-6 px-8 py-6">
+        <div className={cx('mx-auto grid gap-6 py-6', wide ? 'max-w-[1600px] grid-cols-1 px-6' : 'max-w-6xl grid-cols-[1fr_280px] px-8')}>
           <div className="min-w-0 space-y-4">
             {world.stale.length > 0 && downstream === 'prompt' && !running && (
               <StaleBanner world={world} onUpdate={() => genesis.run(worldId, { steps: world.stale.map((x) => x.step) })} onDismiss={() =>
@@ -213,19 +241,24 @@ export function WorldPage({ worldId, initialTab }: { worldId: string; initialTab
                 {tab === 'variables' && <VariablesTab />}
                 {tab === 'lore' && <LoreTab />}
                 {tab === 'opening' && <OpeningTab />}
+                {tab === 'plot' && world.graph && <PlotEditor initialScene={initialScene} />}
               </EditProvider>
             )}
-            {tab === 'plot' &&
-              (world.graph ? (
-                <GraphView world={world} />
-              ) : (
-                <Empty title="剧情图还没有生成">观察模式和剧情 ADV 都按剧情图一幕一幕推进故事。</Empty>
-              ))}
+            {tab === 'plot' && !world.graph && (
+              <Empty title="剧情图还没有生成">
+                观察模式和剧情 ADV 都按剧情图一幕一幕推进故事。
+                {world.editable && (
+                  <Button className="mt-3" size="sm" data-testid="plot-create" onClick={() => void createPlot()}>
+                    自己从头写一张
+                  </Button>
+                )}
+              </Empty>
+            )}
             {tab === 'collection' && <CollectionView worldId={worldId} />}
             {tab === 'assets' && <AssetsTab worldId={worldId} />}
           </div>
 
-          <div className="space-y-4">
+          <div className={cx('space-y-4', wide && 'hidden')}>
             {world.summary.status === 'ready' && (
               <Card className="p-4">
                 <div className="mb-3 text-xs font-medium text-muted">周目</div>
@@ -565,77 +598,6 @@ function PlotCheckSummary({ check, className }: { check: PlotCheckResult | null;
         </div>
       ))}
       {issues.length > 8 && <div className="text-faint">……还有 {issues.length - 8} 条</div>}
-    </div>
-  );
-}
-
-const ENDING_KIND = { good: '好结局', normal: '普通结局', bad: '坏结局' } as const;
-
-/** 剧情图：按章列出每一幕的要点、出口和结局。 */
-function GraphView({ world }: { world: WorldDetail }) {
-  const g = world.graph;
-  if (!g) return null;
-  const titleOf = (id: string) => g.scenes.find((s) => s.id === id)?.title || id;
-  const groups = [
-    ...g.chapters.map((c) => ({ id: c.id, title: c.title || c.id, scenes: g.scenes.filter((s) => s.chapter === c.id) })),
-    { id: '', title: g.chapters.length ? '其他' : '', scenes: g.scenes.filter((s) => !s.chapter || !g.chapters.some((c) => c.id === s.chapter)) },
-  ].filter((x) => x.scenes.length);
-  return (
-    <div className="space-y-4">
-      {g.premise && (
-        <Card className="p-5 text-sm leading-relaxed">
-          <div className="mb-1 text-xs text-faint">核心</div>
-          {g.premise}
-        </Card>
-      )}
-      <Card className="p-4 text-xs">
-        <PlotCheckSummary check={world.plotCheck} />
-      </Card>
-      {groups.map((grp) => (
-        <Card key={grp.id || 'rest'} className="p-5">
-          {grp.title && <div className="mb-3 font-medium">{grp.title}</div>}
-          <div className="space-y-4">
-            {grp.scenes.map((sc) => (
-              <div key={sc.id} data-scene={sc.id}>
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <span className="font-mono text-xs text-faint">{sc.id}</span>
-                  {sc.title}
-                  {g.start === sc.id && <Badge tone="accent">起点</Badge>}
-                  {sc.ending && (
-                    <Badge tone={sc.ending.kind === 'good' ? 'ok' : sc.ending.kind === 'bad' ? 'err' : 'neutral'}>
-                      {ENDING_KIND[sc.ending.kind]}
-                      {sc.ending.hidden ? ' · 隐藏' : ''}
-                    </Badge>
-                  )}
-                </div>
-                {sc.what && <p className="mt-0.5 text-xs text-muted">{sc.what}</p>}
-                {sc.points.length > 0 && (
-                  <ul className="mt-1.5 space-y-1">
-                    {sc.points.map((p) => (
-                      <li key={p.id} className="flex gap-2 text-sm text-muted">
-                        <span className="text-faint">·</span>
-                        {p.text}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {sc.exits.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {sc.exits.map((e) => (
-                      <span key={e.to} className="rounded-md bg-panel-2 px-2 py-0.5 text-xs text-muted">
-                        → {titleOf(e.to)}
-                        {e.label ? `（${e.label}）` : ''}
-                        {e.auto ? ' · 自动' : ''}
-                        {sc.default === e.to ? ' · 默认' : ''}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </Card>
-      ))}
     </div>
   );
 }

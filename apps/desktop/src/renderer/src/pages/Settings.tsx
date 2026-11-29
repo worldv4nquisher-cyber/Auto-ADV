@@ -939,7 +939,16 @@ function AssetsSettingsTab() {
 
 // ───────────── 编辑器（20.11） ─────────────
 
-const EDITOR_DEFAULTS: EditorSettings = { autoLock: true, historyLimit: 20, downstream: 'prompt', rename: 'ask' };
+const EDITOR_DEFAULTS: EditorSettings = {
+  autoLock: true,
+  historyLimit: 20,
+  downstream: 'prompt',
+  rename: 'ask',
+  plotSnap: true,
+  sceneMinBeats: 2,
+  sceneMaxBeats: 8,
+  trialAsk: true,
+};
 
 function EditorSettingsTab() {
   const { settings, refresh } = useSettings();
@@ -1030,6 +1039,55 @@ function EditorSettingsTab() {
             <option value="always">总是替换</option>
             <option value="never">从不替换</option>
           </Select>
+        </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">剧情图编辑器</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">拖动幕的时候对齐网格</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">关掉以后可以放在任意位置。</p>
+          </div>
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.plotSnap} onChange={(e) => setDraft({ ...draft, plotSnap: e.target.checked })} data-testid="editor-plot-snap" />
+            对齐
+          </label>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">新加的幕默认演几拍</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">每一拍是几句对话、一个小转折。最少几拍之前不会换幕，演满最多几拍还没判出走哪条路就走默认出口。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={0}
+              max={50}
+              className="w-16"
+              value={draft.sceneMinBeats}
+              onChange={(e) => setDraft({ ...draft, sceneMinBeats: Math.max(0, Math.min(50, Math.round(Number(e.target.value) || 0))) })}
+              data-testid="editor-scene-min"
+            />
+            ～
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              className="w-16"
+              value={draft.sceneMaxBeats}
+              onChange={(e) => setDraft({ ...draft, sceneMaxBeats: Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))) })}
+              data-testid="editor-scene-max"
+            />
+            拍
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">从某一幕试玩之前先改数值</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">打开时先让你改好感、开关这些数值再开始；关掉就直接用初始值开始。</p>
+          </div>
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.trialAsk} onChange={(e) => setDraft({ ...draft, trialAsk: e.target.checked })} data-testid="editor-trial-ask" />
+            先问
+          </label>
         </div>
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(EDITOR_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(EDITOR_DEFAULTS)}>

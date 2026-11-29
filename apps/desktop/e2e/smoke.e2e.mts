@@ -13,7 +13,9 @@
  *   → 配音：语音职责、拉取音色表 → 素材页的配音表（试听、换音色锁定、重新分配）→ 舞台上念台词、回想里重播、缓存（M4 第 4 步）
  * → 世界编辑器：改角色（自动加锁）、没保存先问、历史版本、加角色、删地点连引用、关掉自动锁、JSON 视图（M5 第 1 步）
  *   → 整个锁住角色、单独重抽一个角色、重抽一整步（锁住的留下）、过期提示和更新、AI 重写一个字段、改名换掉正文里的旧名字、
- *   找回被换掉的角色、"上游改了以后"的设置（M5 第 2 步）。
+ *   找回被换掉的角色、"上游改了以后"的设置（M5 第 2 步）
+ * → 剧情图编辑器：剧本预览、剧本写错时标红、双击加一幕、拉线连出口、右键设成结局、出口的条件积木、拖动位置、
+ *   保存时手改的字段上锁、AI 重写一幕 / 插一幕 / 加支线、从某一幕试玩、删掉当前幕后周目里选跳到哪、删数值前列出引用（M5 第 3 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -31,8 +33,8 @@ const appDir = path.resolve(import.meta.dirname, '..');
 const shotsDir = process.env.E2E_SCREENSHOTS;
 const API_KEY = 'sk-e2e-secret-key';
 
-/** 点舞台（避开文本框里的按钮），一直到出现选项、跑偏的提示或周目结束。 */
-async function advUntil(page: Page, what: 'menu' | 'ending' | 'drift', max = 300) {
+/** 点舞台（避开文本框里的按钮），一直到出现选项、跑偏的提示、选跳到哪一幕的提示或周目结束。 */
+async function advUntil(page: Page, what: 'menu' | 'ending' | 'drift' | 'lost', max = 300) {
   const sel = `[data-testid="adv-${what}"]`;
   for (let i = 0; i < max; i++) {
     if (await page.$(sel)) return;
@@ -47,7 +49,7 @@ async function advUntil(page: Page, what: 'menu' | 'ending' | 'drift', max = 300
   }
   await shot(page, 'zz-adv-stuck');
   const where = await page.textContent('[data-testid="adv-stage"]').catch(() => '');
-  throw new Error(`点了 ${max} 次还没有${what === 'menu' ? '出现选项' : what === 'drift' ? '出现跑偏的提示' : '到结局'}（舞台上：${where?.slice(0, 200)}）`);
+  throw new Error(`点了 ${max} 次还没有${what === 'menu' ? '出现选项' : what === 'drift' ? '出现跑偏的提示' : what === 'lost' ? '提示选跳到哪一幕' : '到结局'}（舞台上：${where?.slice(0, 200)}）`);
 }
 
 async function choose(page: Page, index: number, label: string) {
@@ -189,9 +191,9 @@ try {
   await page.click('button:has-text("角色") >> nth=0');
   await page.waitForSelector('text=主角（你）');
   await shot(page, '09-world-characters');
-  await page.click('button:has-text("剧情图")');
-  await page.waitForSelector('[data-scene="sc_01"]');
-  await page.waitForSelector('[data-testid="plot-check"] >> text=剧情图检查通过');
+  await page.click('[data-testid="tab-plot"]');
+  await page.waitForSelector('[data-node="sc_01"]');
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
   await shot(page, '09b-world-plot');
   await page.click('button:has-text("概览")');
 
@@ -386,8 +388,8 @@ try {
   await page.click('[data-nav="home"]');
   await page.click('[data-testid="import-world"]');
   await page.waitForSelector('text=已导入「旧书库的约定」');
-  await page.click('button:has-text("剧情图")');
-  await page.waitForSelector('[data-testid="plot-check"] >> text=剧情图检查通过');
+  await page.click('[data-testid="tab-plot"]');
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
   await shot(page, '14-adv-world');
   await page.click('[data-testid="start-play"]');
   // 没有开场的手写世界只能玩剧情 ADV，默认就选中了
@@ -1191,6 +1193,232 @@ try {
   await page.waitForSelector('[data-step="plot"][data-stale="true"]');
   assert.equal(await page.$('[data-testid="stale-banner"]'), null);
   step('设置里"上游改了以后"选"不管"：世界页不提示，创世步骤上标着过期');
+
+  // ── M5 第 3 步：剧情图编辑器（回到「旧书库的约定」）
+  // 设置里打开自动锁、新幕最少 3 拍
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-editor"]');
+  await page.check('[data-testid="editor-autolock"]');
+  await page.fill('[data-testid="editor-scene-min"]', '3');
+  await page.click('[data-testid="editor-settings-save"]');
+  await page.waitForSelector('text=已保存编辑器设置');
+  const edSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')).editor;
+  assert.equal(edSettings.autoLock, true);
+  assert.equal(edSettings.sceneMinBeats, 3);
+  type LibScene = {
+    id: string;
+    title: string;
+    minBeats?: number;
+    points: { id: string }[];
+    exits: { to: string; label: string; if?: unknown }[];
+    ending?: { kind: string; text: string };
+    _meta?: { locked: string[] };
+  };
+  const libOutline = async () => (await libJson('plot/outline.json')) as { start: string; scenes: LibScene[] };
+  const libScene = async (id: string) => (await libOutline()).scenes.find((x) => x.id === id);
+  const nodeBox = async (id: string) => {
+    const b = await page.locator(`[data-node="${id}"] rect`).first().boundingBox();
+    assert.ok(b, `剧情图上没有 ${id}`);
+    return b;
+  };
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=旧书库的约定');
+  await page.click('[data-testid="tab-plot"]');
+  await page.waitForSelector('[data-testid="plot-editor"] [data-node="sc_08"]');
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
+  await shot(page, '52-plot-editor');
+
+  // 手写剧本：舞台预览一步步播（不调模型）；写错一行，行号和剧情图上的幕标红，改回来就好了
+  const callsBefore = server.requests.length;
+  await page.click('[data-testid="scene-item-sc_02"]');
+  await page.click('[data-testid="scene-page-script"]');
+  await page.waitForSelector('[data-testid="script-preview"]');
+  const pos0 = await page.textContent('[data-testid="preview-pos"]');
+  for (let i = 0; i < 3; i++) await page.click('[data-testid="preview-next"]');
+  assert.notEqual(await page.textContent('[data-testid="preview-pos"]'), pos0);
+  assert.equal(server.requests.length, callsBefore, '预览不该调模型');
+  await shot(page, '53-plot-script-preview');
+  const script02 = await page.inputValue('[data-testid="script-text"]');
+  await page.fill('[data-testid="script-text"]', `${script02}wobble 不认识的命令\n`);
+  await page.waitForSelector('[data-node="sc_02"][data-error="true"]');
+  await page.waitForSelector('[data-testid="script-errors"] >> text=看不懂这一行');
+  await page.waitForSelector('[data-bad="true"]', { state: 'attached' });
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=个错误');
+  await shot(page, '54-plot-script-error');
+  await page.fill('[data-testid="script-text"]', script02);
+  await page.waitForSelector('[data-node="sc_02"]:not([data-error])');
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
+  step('剧情图编辑器：手写剧本在舞台预览里一步步播（不调模型）；写错一行，行号和剧情图上的幕标红');
+
+  // 双击空白处加一幕；从「门外的长夜」拉线连过去，写选项和条件；右键设成结局；拖动位置
+  const canvas = await page.locator('[data-testid="plot-canvas"]').boundingBox();
+  assert.ok(canvas);
+  // 右下角留给提示条（测试里窗口在后台，提示条消失得慢），在左下角加
+  await page.mouse.dblclick(canvas.x + 120, canvas.y + canvas.height - 80);
+  await page.waitForSelector('[data-testid="scene-side"][data-scene="sc_09"]');
+  await page.fill('[data-testid="scene-title"]', '守夜人的巡逻');
+  const port = await page.locator('[data-port="sc_04"]').boundingBox();
+  assert.ok(port);
+  const n9 = await nodeBox('sc_09');
+  await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(n9.x + n9.width / 2, n9.y + n9.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForSelector('[data-edge="sc_04>sc_09"]', { state: 'attached' });
+  await page.waitForSelector('[data-testid="exit-form"]');
+  await page.fill('[data-testid="exit-label"]', '跟着守夜人去巡逻');
+  await page.fill('[data-testid="exit-when"]', '主角想知道夜里的旧书库是什么样');
+  await page.click('[data-testid="exit-cond-add"]');
+  await page.fill('[data-testid="exit-cond-b-value"]', '50');
+  await page.waitForSelector('[data-testid="exit-cond-text"] >> text=50');
+  await shot(page, '55-plot-exit-condition');
+  // 填表单时页面可能滚动了：重新量一次
+  const n9b = await nodeBox('sc_09');
+  await page.mouse.click(n9b.x + n9b.width / 2, n9b.y + n9b.height / 2, { button: 'right' });
+  await page.waitForSelector('[data-testid="plot-menu"]');
+  await shot(page, '56-plot-menu');
+  await page.click('[data-testid="menu-ending"]');
+  await page.click('[data-testid="scene-item-sc_09"]');
+  await page.fill('[data-testid="scene-ending-text"]', '守夜人把旧书库的钥匙交给了你');
+  const n9c = await nodeBox('sc_09');
+  await page.mouse.move(n9c.x + 30, n9c.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(n9c.x + 30, n9c.y - 45, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
+  assert.equal(await page.getAttribute('[data-testid="plot-editor"]', 'data-dirty'), 'true');
+  await page.click('[data-testid="plot-save"]');
+  await page.waitForSelector('text=剧情图已保存');
+  const s09 = await libScene('sc_09');
+  assert.equal(s09?.title, '守夜人的巡逻');
+  assert.equal(s09?.ending?.text, '守夜人把旧书库的钥匙交给了你');
+  assert.equal(s09?.minBeats, 3, '新幕的最少拍数要按设置');
+  assert.ok(s09?._meta?.locked.includes('title'), '新幕手填的标题要锁住');
+  const s04 = await libScene('sc_04');
+  const e09 = s04?.exits.find((e) => e.to === 'sc_09') as { label: string; when: string; if?: unknown } | undefined;
+  assert.equal(e09?.label, '跟着守夜人去巡逻');
+  assert.equal(e09?.when, '主角想知道夜里的旧书库是什么样');
+  assert.deepEqual(e09?.if, { gte: ['affinity.char_lin', 50] });
+  assert.ok(s04?._meta?.locked.includes('exits'), '改过的出口要锁住');
+  const layout = (await libJson('plot/layout.json')) as { scenes: Record<string, { x: number; y: number }> };
+  assert.ok(layout.scenes.sc_09, '幕的位置要存下来');
+  step('双击加一幕「守夜人的巡逻」，从「门外的长夜」拉线连过去，写了选项和条件，右键设成结局，拖动位置；保存后手改的字段锁住');
+
+  // AI 重写「无名之书」（写了要求）：有手写剧本，要点 id 都留着；保存后模型写的字段不锁
+  await page.click('[data-testid="scene-item-sc_03"]');
+  await page.click('[data-testid="scene-ai-rewrite"]');
+  await page.fill('[data-testid="assist-note"]', '让她在这里第一次说谎');
+  await shot(page, '57-plot-assist');
+  await page.click('[data-testid="assist-go"]');
+  await page.waitForSelector('[data-testid="assist-dialog"]', { state: 'detached', timeout: 60_000 });
+  assert.equal(await page.inputValue('[data-testid="scene-title"]'), '无名之书·改');
+  const assistReq = server.requests.map((r) => JSON.stringify(r)).find((r) => r.includes('让她在这里第一次说谎'));
+  assert.ok(assistReq?.includes('points 也写 2 条'), '有手写剧本的幕要告诉模型要点的条数');
+  // 在「图书馆的偶遇」→「旧书库的门」这条路中间插一幕
+  await page.click('[data-testid="scene-item-sc_01"]');
+  await page.click('[data-testid="scene-page-form"]');
+  await page.click('[data-testid="scene-exit-0"]');
+  await page.waitForSelector('[data-testid="exit-form"]');
+  assert.equal(await page.inputValue('[data-testid="exit-to"]'), 'sc_02');
+  await page.click('[data-testid="exit-ai-insert"]');
+  await page.click('[data-testid="assist-go"]');
+  await page.waitForSelector('[data-testid="assist-dialog"]', { state: 'detached', timeout: 60_000 });
+  await page.waitForSelector('[data-edge="sc_01>sc_10"]', { state: 'attached' });
+  await page.waitForSelector('[data-edge="sc_10>sc_02"]', { state: 'attached' });
+  assert.equal(await page.$('[data-edge="sc_01>sc_02"]'), null);
+  // 从「无名之书」加一条支线，回到「各自的路」
+  await page.click('[data-testid="scene-item-sc_03"]');
+  await page.click('[data-testid="scene-ai-branch"]');
+  await page.selectOption('[data-testid="assist-to"]', 'sc_06');
+  await page.click('[data-testid="assist-go"]');
+  await page.waitForSelector('[data-testid="assist-dialog"]', { state: 'detached', timeout: 60_000 });
+  await page.waitForSelector('[data-edge="sc_03>sc_11"]', { state: 'attached' });
+  await page.waitForSelector('[data-edge="sc_12>sc_06"]', { state: 'attached' });
+  await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
+  await page.evaluate(() => document.querySelector('[data-testid="plot-editor"]')?.scrollIntoView({ block: 'start' }));
+  await shot(page, '58-plot-assisted');
+  await page.click('[data-testid="plot-save"]');
+  await page.waitForSelector('text=剧情图已保存');
+  const s03 = await libScene('sc_03');
+  assert.equal(s03?.title, '无名之书·改');
+  assert.deepEqual(s03?.points.map((x) => x.id).slice(0, 2), ['sc_03_1', 'sc_03_2']);
+  assert.ok(!s03?._meta?.locked.includes('title'), 'AI 写的标题不该锁住');
+  assert.ok(s03?.exits.some((e) => e.to === 'sc_11'));
+  assert.equal((await libScene('sc_01'))?.exits[0]?.to, 'sc_10');
+  assert.deepEqual((await libScene('sc_10'))?.exits.map((e) => e.to), ['sc_02']);
+  assert.deepEqual((await libScene('sc_12'))?.exits.map((e) => e.to), ['sc_06']);
+  assert.ok((await readFile(path.join(libDir, 'plot', 'scenes', 'sc_03.adv'), 'utf8')).includes('sc_03_2'), '手写剧本不动');
+  step('AI 重写「无名之书」（手写剧本和要点 id 留着，模型写的字段不锁）、在第一幕后面插一幕、从「无名之书」加一条两幕的支线');
+
+  // 从插进来的那一幕试玩：数值改一下；不进周目列表，结束后回到编辑器的这一幕
+  await page.click('[data-testid="tab-overview"]');
+  const playsBefore = await page.locator('[data-testid="playthrough"]').count();
+  await page.click('[data-testid="tab-plot"]');
+  await page.click('[data-testid="scene-item-sc_10"]');
+  await page.click('[data-testid="scene-trial"]');
+  await page.waitForSelector('[data-testid="trial-dialog"]');
+  await page.fill('[data-testid="trial-var-affinity.char_lin"]', '60');
+  await shot(page, '59-plot-trial');
+  await page.click('[data-testid="trial-start"]');
+  await page.waitForSelector('[data-testid="adv-trial"]');
+  await page.waitForSelector('[data-testid="adv-stage"]:not([data-busy="1"])', { timeout: 60_000 });
+  // 点掉章节标题卡
+  await page.click('[data-testid="adv-stage"]', { position: { x: 12, y: 12 } });
+  await page.waitForSelector('[data-testid="adv-text"]');
+  await page.waitForTimeout(600);
+  await shot(page, '60-plot-trial-play');
+  await page.click('[data-testid="adv-exit"] >> text=结束试玩');
+  await page.waitForSelector('[data-testid="scene-side"][data-scene="sc_10"]');
+  await page.click('[data-testid="tab-overview"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-testid="playthrough"]').count(), playsBefore, '试玩不该留在周目列表里');
+  step('从插进来的一幕试玩（改了林夕的好感）：舞台上标着「试玩」，结束后回到编辑器的这一幕，周目列表里没有它');
+
+  // 开一个普通周目，在第一幕退出；编辑器里删掉第一幕（列出引用，起点换成下一幕）；回到周目里选跳到哪一幕
+  await page.click('[data-testid="start-play"]');
+  await page.waitForSelector('[data-testid="mode-chat"][disabled]');
+  await page.click('[data-testid="start-confirm"]');
+  await page.waitForSelector('[data-testid="adv-stage"]');
+  await page.waitForSelector('[data-testid="adv-text"]');
+  await page.click('[data-testid="adv-exit"]');
+  await page.click('[data-testid="tab-plot"]');
+  await page.click('[data-testid="scene-item-sc_01"]');
+  await page.click('[data-testid="scene-delete"]');
+  await page.waitForSelector('[data-testid="delete-scene-refs"] >> text=起点');
+  await shot(page, '61-plot-delete-scene');
+  await page.click('[data-testid="delete-scene-confirm"]');
+  await page.waitForSelector('[data-node="sc_01"]', { state: 'detached' });
+  await page.click('[data-testid="plot-save"]');
+  await page.waitForSelector('text=剧情图已保存');
+  assert.equal((await libOutline()).start, 'sc_10');
+  await assert.rejects(readFile(path.join(libDir, 'plot', 'scenes', 'sc_01.adv'), 'utf8'), '删掉的幕的剧本文件也要删掉');
+  await page.click('[data-testid="tab-overview"]');
+  await page.click('[data-testid="playthrough"] >> nth=0 >> button:has-text("继续")');
+  // 先重放退出时那一句，点一下才到提示
+  await page.waitForSelector('[data-testid="adv-stage"]');
+  await advUntil(page, 'lost', 20);
+  await shot(page, '62-adv-lost');
+  await page.click('[data-testid="adv-lost-sc_10"]');
+  await page.waitForSelector('[data-testid="adv-lost"]', { state: 'detached' });
+  await page.waitForSelector('[data-testid="adv-stage"]:not([data-busy="1"])', { timeout: 60_000 });
+  await page.waitForSelector('[data-testid="adv-text"]');
+  await shot(page, '63-adv-jumped');
+  await page.click('[data-testid="adv-exit"]');
+  step('周目停在第一幕时在编辑器里删掉它：回到周目提示选跳到哪一幕，跳到新的第一幕接着演');
+
+  // 删一个剧情图里用到的数值：先列出用到它的地方，可以先不删
+  await page.click('[data-testid="tab-variables"]');
+  await page.hover('[data-panel="variables"]');
+  await page.click('[data-testid="edit-variables"]');
+  await page.click('button[title="去掉这一行"] >> nth=2');
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector('[data-testid="variable-refs-dialog"] >> text=flags.door_open');
+  await shot(page, '64-variable-refs');
+  await page.click('[data-testid="variable-refs-dialog"] >> text=先不删');
+  await page.waitForSelector('[data-testid="variable-refs-dialog"]', { state: 'detached' });
+  await page.click('[data-testid="cancel-edit"]');
+  assert.ok(((await libJson('systems/variables.json')) as { variables: { id: string }[] }).variables.some((v) => v.id === 'flags.door_open'));
+  step('删「旧书库的门打开了」这个数值：先列出剧情图里用到它的地方，选了先不删');
 
   console.log('✓ 端到端冒烟测试通过');
 } finally {

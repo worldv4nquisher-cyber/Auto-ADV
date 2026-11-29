@@ -672,7 +672,7 @@ export class GenesisRunner {
     const handle = await this.gateway.forRole('worldgen', 'rewrite.plot');
     const { value } = await generateJson(this.gateway, handle, {
       system: GENESIS_SYSTEM,
-      user: assistPrompt(data, p.graph, p.op, p.note),
+      user: assistPrompt(data, p.graph, p.op, p.note, scripts),
       spec: specOf(p.op),
       signal,
       onProgress: (chars) => emit({ type: 'progress', chars }),

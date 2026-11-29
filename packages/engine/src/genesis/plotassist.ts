@@ -145,14 +145,16 @@ function contextText(d: WorldData, graph: PlotGraph): string {
 const json = (v: unknown) => JSON.stringify(v, null, 1);
 
 /** 给模型的要求。 */
-export function assistPrompt(d: WorldData, graph: PlotGraph, op: PlotAssistOp, note?: string): string {
+export function assistPrompt(d: WorldData, graph: PlotGraph, op: PlotAssistOp, note?: string, scripts: Readonly<Record<string, string>> = {}): string {
   const byId = new Map(graph.scenes.map((s) => [s.id, s]));
+  const hasScript = op.kind === 'rewrite' && !!scripts[op.scene]?.trim();
   const ctx = contextText(d, graph);
   if (op.kind === 'rewrite') {
     const s = byId.get(op.scene) as PlotScene;
     const locked = s._meta?.locked ?? [];
     const keys = new Set(locked.map((p) => p.split('.')[0] as string));
     const fixed = locked.length ? `\n这些字段已经定了，原样写（不要改）：\n${json(sceneOutOf(d, s, keys))}` : '';
+    const script = hasScript && s.points.length ? `\n- 这一幕有手写剧本，剧本里按顺序用到了这 ${s.points.length} 个要点：points 也写 ${s.points.length} 条，意思和原来的对得上。` : '';
     const exits = s.ending
       ? '这是结局幕：写 ending（kind 照旧，text 是收场要求），exits 写空列表。'
       : op.withExits
@@ -165,7 +167,7 @@ ${json(sceneOutOf(d, s))}
 
 请${note?.trim() ? `按这次的要求重写这一幕：${note.trim()}` : '重新构思这一幕，写一个和原来不一样的版本'}。id 填 ${s.id}。
 - 要和前后的幕接得上：上一幕怎么来到这里、出口去的幕要从这里接着往下演。
-- ${exits}${fixed}
+- ${exits}${script}${fixed}
 
 ${GRAPH_RULES}`;
   }
@@ -261,6 +263,8 @@ export function applyAssist(
       used.add(id);
       return { ...p, id };
     });
+    // 有手写剧本的幕：剧本里按 id 用着原来的要点，少写的照原来的补上
+    if (scripts[old.id]?.trim()) for (const p of old.points.slice(points.length)) if (!points.some((x) => x.id === p.id)) points.push(p);
     let exits = old.exits;
     let def = old.default;
     if (relink) {
