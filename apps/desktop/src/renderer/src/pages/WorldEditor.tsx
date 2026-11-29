@@ -20,12 +20,14 @@ import {
   Character,
   Location,
   LoreEntry,
+  type PlotGraph,
   StoryOpening,
   StyleGuide,
   type VariableDef,
   WorldBrief,
 } from '@auto-adv/schema';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
 import { BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
@@ -48,7 +50,7 @@ export function EditProvider({ value, children }: { value: EditCtx; children: Re
   return <EditContext.Provider value={value}>{children}</EditContext.Provider>;
 }
 
-function useEdit(): EditCtx {
+export function useEdit(): EditCtx {
   const ctx = useContext(EditContext);
   if (!ctx) throw new Error('EditProvider 缺失');
   return ctx;
@@ -82,7 +84,7 @@ function setPath<T>(v: T, path: string, value: unknown): T {
 
 // ───────────── 小工具 ─────────────
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function getPath(v: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((x, k) => (x && typeof x === 'object' ? (x as Record<string, unknown>)[k] : undefined), v);
@@ -100,7 +102,7 @@ const splitLines = (s: string) =>
     .filter(Boolean);
 
 /** 用顿号分隔的一串词。自己留着原文，免得打字时光标乱跳。 */
-function ListInput({ value, onChange, placeholder, testId }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; testId?: string }) {
+export function ListInput({ value, onChange, placeholder, testId }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; testId?: string }) {
   const [text, setText] = useState(value.join('、'));
   const last = useRef(value);
   useEffect(() => {
@@ -122,7 +124,7 @@ function ListInput({ value, onChange, placeholder, testId }: { value: string[]; 
 }
 
 /** 一行一条。 */
-function LinesInput({ value, onChange, rows = 3, testId }: { value: string[]; onChange: (v: string[]) => void; rows?: number; testId?: string }) {
+export function LinesInput({ value, onChange, rows = 3, testId }: { value: string[]; onChange: (v: string[]) => void; rows?: number; testId?: string }) {
   const [text, setText] = useState(value.join('\n'));
   const last = useRef(value);
   useEffect(() => {
@@ -143,7 +145,7 @@ function LinesInput({ value, onChange, rows = 3, testId }: { value: string[]; on
   );
 }
 
-function LockIcon({ open }: { open?: boolean }) {
+export function LockIcon({ open }: { open?: boolean }) {
   return (
     <svg viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
       <rect x="3" y="7" width="10" height="7" rx="1.5" />
@@ -154,14 +156,14 @@ function LockIcon({ open }: { open?: boolean }) {
 
 // ───────────── 锁 ─────────────
 
-interface LockApi {
+export interface LockApi {
   /** 现在是不是锁着（含"保存时会自动锁上"）。 */
   state: (path: string) => 'locked' | 'pending' | 'open';
   toggle: (path: string) => void;
 }
 
 /** 带锁的字段：标签旁边一把锁，锁着的重抽时不会被覆盖（20.4）。 */
-function LField({
+export function LField({
   label,
   path,
   lock,
@@ -543,7 +545,7 @@ export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDi
 
 const REASON_TEXT: Record<HistoryEntry['reason'], string> = { edit: '你改之前', genesis: '重新生成之前', delete: '删掉之前' };
 
-function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: WorldPartKey; onClose: () => void; onPick: (data: unknown) => void }) {
+export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: WorldPartKey; onClose: () => void; onPick: (data: unknown) => void }) {
   const { world } = useEdit();
   const toast = useToast();
   const [items, setItems] = useState<HistoryEntry[] | null>(null);
@@ -755,7 +757,7 @@ function useRename(kind: 'character' | 'location', id: string, oldName: string) 
 }
 
 /** 保存被取消了（改名对话框关掉了）：表单留着接着改。 */
-class Cancelled extends Error {
+export class Cancelled extends Error {
   constructor() {
     super('没有保存');
   }
@@ -1365,7 +1367,7 @@ function KnownByPicker({ value, onChange, owner }: { value: 'public' | string[];
 }
 
 /** 从一组里多选（地点连着的地点、开场的在场角色）。 */
-function Chips({ options, value, onChange, testId }: { options: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; testId?: string }) {
+export function Chips({ options, value, onChange, testId }: { options: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; testId?: string }) {
   return (
     <div className="flex flex-wrap gap-1.5 text-xs" data-testid={testId}>
       {options.length === 0 && <span className="text-faint">（没有可选的）</span>}
@@ -1670,12 +1672,43 @@ function initialOf(type: VariableDef['type'], raw: VariableDef['initial']): Vari
 export function VariablesTab() {
   const { world, onSaved } = useEdit();
   const locked = world.manifest.locked.includes('variables');
+  // 删掉剧情图里用到的数值之前，列出用到它的地方（20.6）
+  const [ask, setAsk] = useState<{ gone: { id: string; label: string; refs: PlotRef[] }[]; answer: (ok: boolean) => void } | null>(null);
   const used = useMemo(() => {
     // 剧情图里用到的变量（条件、效果、检定）：粗略地按 id 出现在剧情图里算
     const text = JSON.stringify(world.graph ?? {});
     return new Set(world.variables.filter((v) => text.includes(`"${v.id}"`)).map((v) => v.id));
   }, [world.graph, world.variables]);
   return (
+    <>
+    {ask && (
+      <Modal onClose={() => ask.answer(false)} testId="variable-refs-dialog">
+        <div className="mb-2 text-base font-semibold">剧情图里还在用这些数值</div>
+        <div className="max-h-72 space-y-3 overflow-y-auto text-sm">
+          {ask.gone.map((g) => (
+            <div key={g.id}>
+              <div className="font-medium">
+                {g.label || g.id} <span className="font-mono text-xs text-faint">{g.id}</span>
+              </div>
+              <ul className="mt-1 space-y-0.5 text-muted">
+                {g.refs.map((r, i) => (
+                  <li key={i}>· {r.label}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-faint">删掉以后这些地方会在剧情图检查里报错，要到剧情图里一起改（或者把 id 改回来）。</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => ask.answer(false)}>
+            先不删
+          </Button>
+          <Button variant="danger" onClick={() => ask.answer(true)} data-testid="variable-refs-confirm">
+            还是删掉
+          </Button>
+        </div>
+      </Modal>
+    )}
     <EditPanel
       id="variables"
       title="数值"
@@ -1767,6 +1800,17 @@ export function VariablesTab() {
         </LField>
       )}
       save={async (d, locks) => {
+        const gone = world.graph
+          ? world.variables
+              .filter((v) => !d.some((x) => x.id === v.id))
+              .map((v) => ({ id: v.id, label: v.label, refs: variableRefs(world.graph as PlotGraph, world.scripts, v.id) }))
+              .filter((x) => x.refs.length)
+          : [];
+        if (gone.length) {
+          const ok = await new Promise<boolean>((answer) => setAsk({ gone, answer }));
+          setAsk(null);
+          if (!ok) throw new Cancelled();
+        }
         const want = locks.locked.includes('variables');
         await savePart(
           {
@@ -1781,6 +1825,7 @@ export function VariablesTab() {
         );
       }}
     />
+    </>
   );
 }
 

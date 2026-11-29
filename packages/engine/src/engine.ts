@@ -26,6 +26,8 @@ import {
   type MediaRoute,
   migrate,
   PlotGraph,
+  PlotLayout,
+  PlotScene,
   RoleId,
   VariablesFile,
 } from '@auto-adv/schema';
@@ -62,6 +64,7 @@ import {
 import { CallLog } from './call-log.ts';
 import { missingInputs, staleSteps, stampInputs } from './genesis/inputs.ts';
 import { type GenesisRunOptions, GenesisRunner, type RewriteChunk } from './genesis/pipeline.ts';
+import type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
 import { applyRenames, findRenames, type RenamePatch } from './world/rename.ts';
 import { ModelGateway } from './llm/gateway.ts';
 import { PlayService } from './play/runtime.ts';
@@ -486,9 +489,11 @@ export class Engine {
 
   async getWorld(id: string): Promise<WorldDetail> {
     const world = await this.worlds.load(id);
-    const { scripts: _scripts, ...d } = world;
+    const { scripts, ...d } = world;
     return {
       ...d,
+      scripts,
+      layout: world.graph ? (await this.worlds.readLayout(id)).scenes : {},
       plotCheck: checkWorldPlot(world),
       summary: this.summarize(d),
       revs: allRevs(world),
@@ -544,6 +549,21 @@ export class Engine {
     return fromCallback<RewriteChunk, { text: string }>(async (emit) => {
       assertWorldId(p.worldId);
       return { text: await this.genesis.rewriteField(p.worldId, p, emit, ctx.signal) };
+    });
+  }
+
+  /** 剧情图编辑器里的「AI 帮忙」：改草稿，返回改好的草稿（不保存）。 */
+  plotAssist(p: { worldId: string; graph: unknown; scripts?: Record<string, string>; op: PlotAssistOp; note?: string }, ctx: CallContext) {
+    return fromCallback<RewriteChunk, PlotAssistResult>(async (emit) => {
+      await this.editableWorld(p.worldId);
+      const graph = PlotGraph.safeParse(p.graph);
+      if (!graph.success) throw Object.assign(new Error('剧情图的格式不对，先改好再让 AI 帮忙'), { code: 'invalid' });
+      return this.genesis.plotAssist(
+        p.worldId,
+        { graph: graph.data, op: p.op, ...(p.scripts ? { scripts: p.scripts } : {}), ...(p.note?.trim() ? { note: p.note.trim() } : {}) },
+        emit,
+        ctx.signal,
+      );
     });
   }
 
@@ -733,6 +753,13 @@ export class Engine {
         await this.worlds.writeOpening(p.worldId, next, 'edit');
         break;
       }
+      case 'plot': {
+        key = 'plot';
+        check(key);
+        const { graph, scripts } = parsePart(PART_SCHEMAS.plot, p.data, '剧情图');
+        await this.savePlot(p.worldId, world, graph, scripts, { autoLock, unlocked, now });
+        break;
+      }
       case 'character':
       case 'location':
       case 'lore': {
@@ -781,6 +808,62 @@ export class Engine {
     return { key, world: await this.getWorld(p.worldId), ...(renamed !== undefined ? { renamed } : {}) };
   }
 
+  /**
+   * 保存剧情图和手写剧本（20.6）：每一幕手改过的字段加进这一幕的 `_meta.locked`（改了剧本算 `script`），
+   * 剧本有变化的写进去、不要了的删掉（都先进历史）。结构检查不过也能存（可能写到一半），只是不能开 ADV 周目。
+   */
+  private async savePlot(
+    worldId: string,
+    world: WorldData,
+    raw: PlotGraph,
+    rawScripts: Record<string, string>,
+    o: { autoLock: boolean; unlocked: ReadonlySet<string>; now: string },
+  ): Promise<void> {
+    const ids = new Set<string>();
+    for (const s of raw.scenes) {
+      if (ids.has(s.id)) throw Object.assign(new Error(`剧情图里的幕 ${s.id} 重复了`), { code: 'invalid' });
+      ids.add(s.id);
+    }
+    const files = new Map<string, string>();
+    for (const s of raw.scenes) {
+      const file = s.script ?? `${s.id}.adv`;
+      const other = files.get(file);
+      if (other) throw Object.assign(new Error(`幕 ${other} 和 ${s.id} 用了同一个剧本文件 ${file}`), { code: 'invalid' });
+      files.set(file, s.id);
+    }
+    const scripts = Object.fromEntries(Object.entries(rawScripts).filter(([id, text]) => ids.has(id) && text.trim()));
+    const old = world.graph;
+    const strip = ({ _meta: _m, ...x }: PlotScene) => x;
+    const scenes = raw.scenes.map((s) => {
+      const before = old?.scenes.find((x) => x.id === s.id);
+      const changed = changedPaths(strip(before ?? (defaultsOf('scene', s.id) as PlotScene)), strip(s));
+      if ((world.scripts[s.id] ?? '') !== (scripts[s.id] ?? '')) changed.push('script');
+      const meta = s._meta ?? { locked: [] };
+      const locked = o.autoLock ? mergeLocks(meta.locked, changed.filter((x) => !o.unlocked.has(`${s.id}:${x}`))) : meta.locked;
+      const next = { ...meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: o.now } : {}) };
+      const { _meta: _drop, ...rest } = s;
+      return next.locked.length || next.generatedBy ? { ...rest, _meta: next } : rest;
+    });
+    await this.worlds.writePlot(worldId, { ...raw, scenes }, 'edit');
+    // 剧本：变了的写进去，原来有、现在没有（幕删了或者剧本清空了）的删掉
+    for (const s of scenes) {
+      const text = scripts[s.id];
+      if (text !== undefined && text !== world.scripts[s.id]) await this.worlds.writeScript(worldId, s.script ?? `${s.id}.adv`, text, 'edit');
+    }
+    for (const s of old?.scenes ?? []) {
+      if (world.scripts[s.id] === undefined) continue;
+      const file = s.script ?? `${s.id}.adv`;
+      const stillUsed = scenes.some((x) => (x.script ?? `${x.id}.adv`) === file && scripts[x.id] !== undefined);
+      if (!stillUsed) await this.worlds.deleteScript(worldId, file);
+    }
+  }
+
+  /** 剧情图编辑器里幕的位置（只给编辑器用，不检查版本号、不进历史）。 */
+  async savePlotLayout(p: { worldId: string; scenes: Record<string, { x: number; y: number }> }): Promise<void> {
+    assertWorldId(p.worldId);
+    await this.worlds.writeLayout(p.worldId, PlotLayout.parse({ scenes: p.scenes }));
+  }
+
   /** 删掉一个角色、地点或设定条目；removeRefs 时先把别处能去掉的引用去掉（20.5"删除"）。 */
   async deleteWorldPart(p: { worldId: string; kind: EntityKind; id: string; removeRefs: boolean }): Promise<WorldDetail> {
     const world = await this.editableWorld(p.worldId);
@@ -819,7 +902,7 @@ export class Engine {
   async worldHistoryRead(p: { worldId: string; key: WorldPartKey; name: string }): Promise<{ text: string; data: unknown }> {
     assertWorldId(p.worldId);
     const text = await this.worlds.readHistory(p.worldId, p.key, p.name);
-    if (p.key === 'worldview') return { text, data: text };
+    if (p.key === 'worldview' || p.key.startsWith('script:')) return { text, data: text };
     // 按现在的格式补全默认值（旧版本、手写的文件可能缺字段）；读不懂的给 null，界面上只能看不能用
     let raw: unknown;
     try {
@@ -947,6 +1030,8 @@ export class Engine {
       acceptStale: (p) => this.acceptStale(p),
       rerollEntity: (p, ctx) => this.rerollEntity(p, ctx),
       rewriteField: (p, ctx) => this.rewriteField(p, ctx),
+      plotAssist: (p, ctx) => this.plotAssist(p, ctx),
+      savePlotLayout: (p) => this.savePlotLayout(p),
       renameHits: (p) => this.renameHits(p),
       deletedEntities: (p) => this.deletedEntities(p),
       restoreDeleted: (p) => this.restoreDeleted(p),
@@ -979,6 +1064,7 @@ export class Engine {
       advChoose: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'choose', index: p.index }, emit, ctx.signal)),
       advInput: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'input', text: p.text }, emit, ctx.signal)),
       advDrift: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'drift', choice: p.choice }, emit, ctx.signal)),
+      advJump: (p) => this.play.advJump(p, p.scene),
       advRegenerate: (p, ctx) => fromCallback((emit) => this.play.advAct(p, { kind: 'continue' }, emit, ctx.signal, { regenerate: true })),
       advShown: (p) => this.play.advShown(p, p.eventId, p.cg),
 

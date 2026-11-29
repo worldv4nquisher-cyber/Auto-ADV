@@ -391,6 +391,11 @@ export function buildTimeline(path: readonly PlayEvent[], opts: TimelineOptions)
         run(ev, c);
       continue;
     }
+    if (ev.kind === 'jump') {
+      const sc = opts.graph?.scenes.find((s) => s.id === ev.plot?.scene);
+      backlog.push({ kind: 'note', step: steps.length, label: '剧情图', text: `跳到「${sc?.title || ev.plot?.scene || ''}」` });
+      continue;
+    }
     if (ev.kind === 'drift') {
       const text = `${DRIFT_LABELS[ev.drift ?? 'pull']}${ev.drift === 'detour' && ev.text ? `：插进新的一幕「${ev.text}」` : ''}`;
       backlog.push({ kind: 'note', step: steps.length, label: '剧情图', text });

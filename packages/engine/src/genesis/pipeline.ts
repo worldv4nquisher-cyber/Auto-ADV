@@ -7,6 +7,7 @@ import {
   type GenesisStepState,
   Location,
   LoreEntry,
+  type PlotGraph,
   StoryOpening,
   StyleGuide,
   type WorldBrief,
@@ -37,11 +38,13 @@ import {
   loreEntryPrompt,
   lorePrompt,
   openingPrompt,
+  fixedScenesText,
   plotPrompt,
   type SeedInput,
   worldviewPrompt,
 } from './prompts.ts';
 import { checkGraphOut, graphSpec } from './graph.ts';
+import { applyAssist, assistPrompt, checkAssistOp, type PlotAssistOp, type PlotAssistResult, specOf } from './plotassist.ts';
 import {
   idAllocator,
   keepPlan,
@@ -516,14 +519,43 @@ export class GenesisRunner {
   }
 
   /** 剧情图和数值：结构检查不过时把问题反馈给模型重写（最多重写 2 次）。整张锁住的不重写；数值表锁住时只能用已有的数值。 */
+  /**
+   * 剧情图和数值：结构检查不过时把问题反馈给模型重写（最多重写 2 次）。整张锁住的不重写；
+   * 锁住的幕 id 不变、锁住的字段盖回去，它们的出口指向的幕也要写出来（20.4、21.3）；
+   * 数值表锁住了、或者有锁住的幕（条件里可能用到）时，只能用已有的数值。
+   */
   private async plot(c: StepContext): Promise<boolean> {
     const old = c.data.graph;
     if (old && old._meta.locked.includes('*')) return false;
-    const fixedVariables = c.data.manifest.locked.includes('variables');
-    const ctx = { world: c.data, ...(fixedVariables ? { variables: c.data.variables } : {}) };
+    const fixed = (old?.scenes ?? []).filter((s) => s._meta?.locked.length);
+    const fixedById = new Map(fixed.map((s) => [s.id, s]));
+    // 锁住的出口（或者整幕锁住）指向的、自己没锁的幕：id 要保留
+    const need = [
+      ...new Set(
+        fixed
+          .filter((s) => isLockedPath(s._meta?.locked ?? [], 'exits'))
+          .flatMap((s) => s.exits.map((e) => e.to))
+          .filter((to) => !fixedById.has(to)),
+      ),
+    ];
+    const fixedVariables = c.data.manifest.locked.includes('variables') || fixed.length > 0;
+    const merge = (g: PlotGraph): PlotGraph => {
+      if (!fixed.length) return g;
+      const scenes = g.scenes.map((s) => {
+        const f = fixedById.get(s.id);
+        return f ? { ...applyLocks(s, f, f._meta?.locked ?? []), _meta: f._meta } : s;
+      });
+      for (const f of fixed) if (!scenes.some((s) => s.id === f.id)) scenes.push(f);
+      return { ...g, scenes, start: old && fixedById.has(old.start) ? old.start : g.start };
+    };
+    const ctx = {
+      world: c.data,
+      ...(fixedVariables ? { variables: c.data.variables } : {}),
+      ...(fixed.length ? { keep: new Set([...fixedById.keys(), ...need]), merge } : {}),
+    };
     const { value } = await generateJson(this.gateway, c.handle, {
       system: GENESIS_SYSTEM,
-      user: plotPrompt(c.data, c.seed.options, fixedVariables, c.note),
+      user: plotPrompt(c.data, c.seed.options, fixedVariables, c.note, fixedScenesText(c.data, fixed, need)),
       spec: graphSpec,
       signal: c.signal,
       onProgress: c.progress,
@@ -533,6 +565,11 @@ export class GenesisRunner {
     graph._meta = { locked: old?._meta.locked ?? [], generatedBy: c.handle.model };
     if (!fixedVariables) await this.store.writeVariables(c.worldId, variables);
     await this.store.writePlot(c.worldId, graph);
+    // 换掉的幕原来的手写剧本不能接到同 id 的新幕上：删掉（进历史）
+    for (const s of old?.scenes ?? []) {
+      if (fixedById.has(s.id) || c.data.scripts[s.id] === undefined) continue;
+      await this.store.deleteScript(c.worldId, s.script ?? `${s.id}.adv`);
+    }
     return true;
   }
 
@@ -617,6 +654,32 @@ export class GenesisRunner {
       const label = `${handle.endpoint.name} / ${handle.model}`;
       await this.store.updateManifest(worldId, (m) => (m.models.includes(label) ? m : { ...m, models: [...m.models, label] }));
     });
+  }
+
+  /**
+   * 剧情图编辑器里的「AI 帮忙」（20.6）：重写一幕、插一幕、加一条支线。改的是编辑器里的草稿，
+   * 返回改好的草稿，不保存。结构检查在改到的幕上有新错误时反馈给模型重写。
+   */
+  async plotAssist(
+    worldId: string,
+    p: { graph: PlotGraph; scripts?: Record<string, string>; op: PlotAssistOp; note?: string },
+    emit: (c: RewriteChunk) => void,
+    signal: AbortSignal,
+  ): Promise<PlotAssistResult> {
+    checkAssistOp(p.graph, p.op);
+    const data = await this.store.load(worldId);
+    const scripts = p.scripts ?? data.scripts;
+    const handle = await this.gateway.forRole('worldgen', 'rewrite.plot');
+    const { value } = await generateJson(this.gateway, handle, {
+      system: GENESIS_SYSTEM,
+      user: assistPrompt(data, p.graph, p.op, p.note, scripts),
+      spec: specOf(p.op),
+      signal,
+      onProgress: (chars) => emit({ type: 'progress', chars }),
+      validate: (v) => applyAssist(data, p.graph, scripts, p.op, v as never).problem,
+    });
+    const { problem: _problem, ...result } = applyAssist(data, p.graph, scripts, p.op, value as never);
+    return result;
   }
 
   /** 只重写一个字段，返回新的文字（不保存，由界面放进表单）。draft 是表单里现在的内容。 */

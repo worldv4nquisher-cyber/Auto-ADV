@@ -255,7 +255,8 @@ describe('应用里的剧情 ADV', () => {
 
     const detail = await client.call('getWorld', { id: 'old_library' });
     expect(detail.plotCheck).toEqual({ ok: true, errors: [], warnings: [] });
-    expect('scripts' in detail).toBe(false);
+    // 剧情图编辑器要用手写剧本（20.6）
+    expect(Object.keys(detail.scripts).sort()).toEqual(['sc_01', 'sc_02', 'sc_03', 'sc_05', 'sc_08']);
 
     const worldId = 'old_library';
     let v = await client.call('startPlaythrough', { worldId, mode: 'adv' });

@@ -10,7 +10,11 @@
     "./rpc": "./src/rpc/index.ts",
     "./script": "./src/play/script.ts",
     "./progress": "./src/plot/progress.ts",
-    "./stage": "./src/plot/stage.ts"
+    "./stage": "./src/plot/stage.ts",
+    "./plotedit": "./src/plot/edit.ts",
+    "./plotcheck": "./src/plot/check.ts",
+    "./adv": "./src/plot/adv.ts",
+    "./conditions": "./src/plot/conditions.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

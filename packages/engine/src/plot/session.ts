@@ -2,7 +2,7 @@
  * 剧情 ADV 周目：把 runner.ts 算出的新事件写进事件树（play.db），并记下跨周目的解锁（16.8）。
  * 命令行和 PlayService（应用里的 VN 舞台）共用。
  */
-import type { PlayMode, PlotEnding, PlotGraph } from '@auto-adv/schema';
+import type { PlayMode, PlotEnding, PlotGraph, Scalar } from '@auto-adv/schema';
 import type { AdvView, PlayEvent, WorldProgress } from '../api.ts';
 import type { PlayDb, UnlockRow } from '../play/db.ts';
 import { shortId } from '../util.ts';
@@ -115,6 +115,7 @@ export function advView(
       ? { id: endScene.id, title: endScene.title || endScene.id, kind: endScene.ending.kind, hidden: endScene.ending.hidden }
       : null,
     stuck: isStuck(s) ? `「${s.scene?.title || s.scene?.id}」的剧本演完了，但没有可以走的出口${s.notes.length ? `（${s.notes.join('；')}）` : ''}` : null,
+    lost: lostScene(s, path),
     error: check.ok
       ? null
       : `剧情图没有通过结构检查：${check.errors
@@ -132,6 +133,17 @@ export function advView(
       cgs: { unlocked: unlocks.filter((u) => u.kind === 'cg').map((u) => u.id), total: scriptCgs(parseScripts(world)).length },
       scenes: { visited: unlocks.filter((u) => u.kind === 'scene' && sceneIds.has(u.id)).length, total: g.scenes.length },
     },
+  };
+}
+
+/** 当前这一幕在剧情图里已经没有了（编辑器里删掉了）：原来的幕 id 和能跳过去的幕。 */
+function lostScene(s: PlotState, path: readonly PlayEvent[]): AdvView['lost'] {
+  if (s.scene || s.finished) return null;
+  const last = [...path].reverse().find((e) => e.plot);
+  const id = last?.plot?.exit?.to ?? last?.plot?.scene ?? s.graph.start;
+  return {
+    scene: id,
+    options: s.graph.scenes.filter((x) => !x.ending).map((x) => ({ id: x.id, title: x.title || x.id })),
   };
 }
 
@@ -199,6 +211,22 @@ export class AdvSession {
 
   state(pt: string, at?: string): PlotState {
     return foldPlot(this.adv.graph, this.adv.variables, this.path(pt, at));
+  }
+
+  /** 跳到某一幕（vars 是要改的数值）：试玩的起点，或者当前这一幕被删掉以后。 */
+  jump(pt: string, scene: string, vars: { var: string; from: Scalar; to: Scalar }[] = []): PlotState {
+    if (!this.adv.graph.scenes.some((s) => s.id === scene)) throw new Error('剧情图里没有这一幕');
+    const head = this.db.getPlaythrough(pt).headId;
+    const e: PlayEvent = {
+      id: this.newId('ev'),
+      parentId: head,
+      kind: 'jump',
+      createdAt: this.now(),
+      segments: [],
+      plot: { scene, ...(vars.length ? { vars } : {}) },
+    };
+    this.db.appendEvents(pt, [e]);
+    return this.state(pt);
   }
 
   /** 往下演一拍（等选择时会报错）。 */

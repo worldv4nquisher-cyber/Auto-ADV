@@ -16,6 +16,8 @@ export interface PlaythroughData {
   pending?: { kind: 'directive' | 'whisper'; text: string; characterId?: string; createdAt: number }[];
   /** 升级过的临时人物（18.5）：名字 → done 升级好了 / failed 失败了（不再自动重试）。 */
   extras?: Record<string, 'done' | 'failed'>;
+  /** 剧情图编辑器里的试玩（20.6）：不进周目列表，关掉就删，下次列周目时也清掉。 */
+  trial?: boolean;
 }
 
 export interface PlaythroughRow {

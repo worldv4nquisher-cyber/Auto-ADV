@@ -116,6 +116,8 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
     });
 
   const [view, setView] = useState(initial);
+  /** 剧情图编辑器里开的试玩（20.6）：退出就删，回到编辑器。 */
+  const trial = initial.playthrough.trial;
   const timeline = useMemo(() => timelineOf(view.path), [view.path, world, bgmRules, timeOfDay]);
   const graph = useMemo(() => (world.graph ? foldPlot(world.graph, world.variables, view.path).graph : null), [view.path, world]);
   const [cursor, setCursor] = useState(() => initialCursor(timelineOf(initial.path), initial.playthrough.id));
@@ -228,7 +230,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
       setPanel('ending');
       return;
     }
-    if (adv.error || adv.stuck) {
+    if (adv.error || adv.stuck || adv.lost) {
       setMode('normal');
       return;
     }
@@ -238,7 +240,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
   // 开场是空的（世界没有开场、第一幕由 AI 演出）：直接要第一拍
   const kicked = useRef(false);
   useEffect(() => {
-    if (kicked.current || steps.length || !adv || adv.menu || adv.finished || adv.error) return;
+    if (kicked.current || steps.length || !adv || adv.menu || adv.finished || adv.error || adv.lost) return;
     kicked.current = true;
     advance();
   }, [steps.length]);
@@ -261,6 +263,17 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
     if (!ok || choice !== 'detour') return;
     const v = await engine.call('getPlaythrough', ref);
     if (v.adv?.scene) toast('ok', `插进了新的一幕「${v.adv.scene.title}」，演完再接回主线`);
+  };
+
+  /** 当前这一幕删掉了：跳到选的一幕；那一幕由 AI 演出的话接着要第一拍。 */
+  const jumpTo = async (scene: string) => {
+    let next: PlayView | null = null;
+    const ok = await call(
+      async () => (next = await engine.call('advJump', { ...ref, scene })),
+      (t) => Math.min(steps.length, t.steps.length - 1),
+    );
+    const v = next as PlayView | null;
+    if (ok && v?.adv?.aiScene && !v.adv.needsModel && !v.adv.menu) void act('advNext');
   };
 
   /** AI 演出的幕里可以不选选项，直接输入想做的事。 */
@@ -300,7 +313,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
   // 自动播放、快进、停顿、标题卡
   useEffect(() => {
     if (panel || busy || hidden) return;
-    if (atEnd && typed && (adv?.menu || adv?.error || adv?.stuck || adv?.drift.ask)) {
+    if (atEnd && typed && (adv?.menu || adv?.error || adv?.stuck || adv?.lost || adv?.drift.ask)) {
       if (mode === 'skip') setMode('normal'); // 快进到选项就停下
       return;
     }
@@ -437,7 +450,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         隐藏
       </ToolButton>
       <ToolButton testId="adv-exit" onClick={onBack}>
-        退出
+        {trial ? '结束试玩' : '退出'}
       </ToolButton>
     </div>
   );
@@ -467,6 +480,11 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         {!hidden && (
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-[1.4%] text-[max(11px,0.95cqw)]">
             <div className="flex flex-col items-start gap-[0.4em]">
+              {trial && (
+                <span className="rounded bg-accent/70 px-[0.7em] py-[0.25em] font-medium text-white" data-testid="adv-trial">
+                  试玩
+                </span>
+              )}
               {sceneNow && (
                 <span className="rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/75" data-testid="adv-scene">
                   {sceneNow.chapter ? `${sceneNow.chapter} · ` : ''}
@@ -593,6 +611,33 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         {inputOpen && !menuOpen && !hidden && (
           <div className="absolute inset-x-0 bottom-[32%] flex justify-center" data-testid="adv-actions">
             {actionForm}
+          </div>
+        )}
+
+        {/* 当前这一幕在剧情图里删掉了：选跳到哪一幕接着玩（20.12 第 5 条） */}
+        {adv?.lost && !busy && atEnd && (
+          <div
+            className="absolute inset-x-0 top-0 bottom-[30%] flex flex-col items-center justify-center gap-[0.8cqw]"
+            data-testid="adv-lost"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-center">
+              <div className="text-[max(13px,1.4cqw)] text-white/90">这一幕（{adv.lost.scene}）在剧情图里已经删掉了</div>
+              <div className="mt-[0.3em] text-[max(11px,1.05cqw)] text-white/55">要跳到哪一幕接着玩？</div>
+            </div>
+            <div className="grid max-h-[60%] w-[60%] grid-cols-2 gap-[0.6cqw] overflow-y-auto">
+              {adv.lost.options.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  data-testid={`adv-lost-${o.id}`}
+                  onClick={() => void jumpTo(o.id)}
+                  className="rounded-[0.6cqw] border border-white/20 bg-[#10121a]/90 px-[1.2cqw] py-[0.6cqw] text-left text-[max(12px,1.2cqw)] backdrop-blur-sm transition-colors hover:border-accent hover:bg-[#2a2550]/95"
+                >
+                  {o.title}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

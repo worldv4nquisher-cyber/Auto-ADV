@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DEFAULT_EXPRESSIONS, type ExpressionDef, type GenesisStepId, type MoodDef, ObserverSettings } from '@auto-adv/schema';
+import { DEFAULT_EXPRESSIONS, type ExpressionDef, type GenesisStepId, type MoodDef, ObserverSettings, type Scalar } from '@auto-adv/schema';
 import type {
   ObserverChunk,
   ObserverStatus,
@@ -37,6 +37,7 @@ import { memoryPrompt, memorySpec } from './observer/prompts.ts';
 import { ObserverService } from './observer/runner.ts';
 import { parseScript, ScriptStream, type ScriptOptions } from './script.ts';
 import { foldState, plotProgress } from './state.ts';
+import { initialValues } from '../plot/vars.ts';
 
 type Emit = (chunk: PlayChunk) => void;
 type ObserverEmit = (chunk: ObserverChunk) => void;
@@ -190,9 +191,14 @@ export class PlayService {
 
   // ───────────── 周目 ─────────────
 
+  /** 周目列表。剩下的试玩（关掉时没删成的）在这里清掉。 */
   list(worldId: string): PlaythroughInfo[] {
     const db = this.db(worldId);
-    return db.listPlaythroughs().map((pt) => this.info(worldId, db, pt));
+    const all = db.listPlaythroughs();
+    for (const pt of all) {
+      if (pt.data.trial && !this.busy.has(this.key({ worldId, playthroughId: pt.id }))) db.deletePlaythrough(pt.id);
+    }
+    return all.filter((pt) => !pt.data.trial).map((pt) => this.info(worldId, db, pt));
   }
 
   private info(worldId: string, db: PlayDb, pt: PlaythroughRow): PlaythroughInfo {
@@ -210,12 +216,14 @@ export class PlayService {
       controlledId: controlledOf(pt),
       observer: pt.mode === 'observer' ? settingsOf(pt) : null,
       usage: usageOf(pt),
+      trial: !!pt.data.trial,
     };
   }
 
   async start(p: StartPlaythroughParams): Promise<PlayView> {
     const world = await this.store.load(p.worldId);
-    const mode = p.mode ?? 'chat';
+    // 试玩总是剧情 ADV
+    const mode = p.trial ? 'adv' : (p.mode ?? 'chat');
     if (mode === 'adv' && world.manifest.status === 'ready') return this.startAdv(world, p);
     if (world.manifest.status !== 'ready' || !world.opening) throw new Error('这个世界还没有生成完，不能开始游玩');
     const protagonist = protagonistOf(world, null);
@@ -258,6 +266,7 @@ export class PlayService {
     const { adv } = loadAdvWorld(world);
     const db = this.db(p.worldId);
     const session = new AdvSession(db, { ...adv, ai });
+    if (p.trial) return this.startTrial(world, db, session, p.trial, ai);
     const title = p.title?.trim() || `周目 ${db.listPlaythroughs().length + 1}`;
     const protagonist = protagonistOf(world, null);
     let opening: Parameters<AdvSession['start']>[2];
@@ -280,6 +289,53 @@ export class PlayService {
     const start = adv.graph.scenes.find((s) => s.id === adv.graph.start);
     if (!ai || (start && adv.programs.has(start.id))) session.next(id);
     return this.view({ worldId: p.worldId, playthroughId: id });
+  }
+
+  /**
+   * 从某一幕试玩（20.6）：树根是空的开场（地点和出场角色按这一幕），接一个跳到这一幕的事件（带改过的数值）。
+   * 手写剧本的幕（或者没配模型）第一拍直接演出来，AI 演的由界面接着调 advNext。
+   */
+  private startTrial(
+    world: WorldData,
+    db: PlayDb,
+    session: AdvSession,
+    trial: NonNullable<StartPlaythroughParams['trial']>,
+    ai: boolean,
+  ): Promise<PlayView> {
+    const scene = world.graph?.scenes.find((s) => s.id === trial.scene);
+    if (!scene) throw new Error('剧情图里没有这一幕');
+    const initial = initialValues(world.variables);
+    const changes = Object.entries(trial.vars ?? {}).flatMap(([id, to]) => {
+      const def = world.variables.find((v) => v.id === id);
+      if (!def) throw new Error(`没有这个数值：${id}`);
+      if (typeof to !== def.type) throw new Error(`数值「${def.label}」的值类型不对`);
+      return initial[id] === to ? [] : [{ var: id, from: initial[id] as Scalar, to }];
+    });
+    const protagonist = protagonistOf(world, null);
+    const id = session.start(`试玩：${scene.title || scene.id}`, protagonist?.id ?? null, {
+      segments: [],
+      scene: { locationId: scene.location ?? null, presentCharacterIds: scene.cast },
+    });
+    db.updateData(id, (d) => ({ ...d, trial: true }));
+    session.jump(id, scene.id, changes);
+    if (!ai || session.adv.programs.has(scene.id)) session.next(id);
+    return this.view({ worldId: world.manifest.id, playthroughId: id });
+  }
+
+  /** 当前这一幕被删掉了（AdvView.lost）：跳到玩家选的一幕接着玩。 */
+  advJump(ref: PlayRef, scene: string): Promise<PlayView> {
+    return this.exclusive(ref, async () => {
+      const world = await this.store.load(ref.worldId);
+      const db = this.db(ref.worldId);
+      const pt = db.getPlaythrough(ref.playthroughId);
+      if (pt.mode !== 'adv') throw new Error('这个周目不是剧情 ADV 模式');
+      const ai = await this.gateway.configured('director');
+      const session = new AdvSession(db, { ...loadAdvWorld(world).adv, ai });
+      if (session.state(pt.id).scene) throw new Error('当前这一幕还在剧情图里，不用跳');
+      session.jump(pt.id, scene);
+      if (!ai || session.adv.programs.has(scene)) session.next(pt.id);
+      return this.view(ref);
+    });
   }
 
   /**

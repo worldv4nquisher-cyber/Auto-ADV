@@ -140,7 +140,17 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
     return (
       <AssetsProvider worldId={worldId}>
         <CastWatch world={world} onChange={setWorld} />
-        <AdvPage world={world} initial={view} onBack={() => navigate({ page: 'world', worldId })} />
+        <AdvPage
+          world={world}
+          initial={view}
+          onBack={() => {
+            // 试玩的周目退出就删，回到剧情图编辑器里试玩的那一幕（20.6）
+            if (!view.playthrough.trial) return navigate({ page: 'world', worldId });
+            const scene = view.path.find((e) => e.kind === 'jump')?.plot?.scene;
+            engine.call('deletePlaythrough', ref).catch(() => {});
+            navigate({ page: 'world', worldId, tab: 'plot', ...(scene ? { scene } : {}) });
+          }}
+        />
       </AssetsProvider>
     );
   }

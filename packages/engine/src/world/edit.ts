@@ -7,6 +7,8 @@ import {
   Character,
   Location,
   LoreEntry,
+  PlotGraph,
+  PlotScene,
   StoryOpening,
   StyleGuide,
   VariableDef,
@@ -25,7 +27,9 @@ export type WorldPart =
   | { part: 'opening'; data: StoryOpening }
   | { part: 'character'; data: Omit<Character, 'id'> & { id?: string } }
   | { part: 'location'; data: Omit<Location, 'id'> & { id?: string } }
-  | { part: 'lore'; data: Omit<LoreEntry, 'id'> & { id?: string } };
+  | { part: 'lore'; data: Omit<LoreEntry, 'id'> & { id?: string } }
+  /** 剧情图和手写剧本一起存（20.6）：scripts 是幕 id → .adv 原文，不在里面的幕没有手写剧本。 */
+  | { part: 'plot'; data: { graph: PlotGraph; scripts: Record<string, string> } };
 
 export type EntityKind = 'character' | 'location' | 'lore';
 
@@ -71,7 +75,7 @@ export function contentOf(world: WorldData, key: RevKey): unknown {
     case 'opening':
       return world.opening;
     case 'plot':
-      return world.graph;
+      return world.graph ? { graph: world.graph, scripts: world.scripts } : null;
     case 'character':
       return world.characters.find((c) => c.id === id) ?? null;
     case 'location':
@@ -131,8 +135,10 @@ export function filledPaths(after: unknown): string[] {
 }
 
 /** 新建时拿来对比的默认内容：schema 的默认值，必填的文字留空。和它不一样的字段才算你填的。 */
-export function defaultsOf(part: 'brief' | 'style' | 'opening' | EntityKind, id = 'x'): unknown {
+export function defaultsOf(part: 'brief' | 'style' | 'opening' | 'scene' | EntityKind, id = 'x'): unknown {
   switch (part) {
+    case 'scene':
+      return PlotScene.parse({ id });
     case 'brief':
       return WorldBrief.parse({ genre: '', tone: '' });
     case 'style':
@@ -170,6 +176,7 @@ export const PART_SCHEMAS = {
   location: Location,
   lore: LoreEntry,
   variables: z.array(VariableDef),
+  plot: z.object({ graph: PlotGraph, scripts: z.record(z.string(), z.string()).default({}) }),
 } as const;
 
 /** zod 的错误改成一句看得懂的话：哪个字段、哪里不对。 */

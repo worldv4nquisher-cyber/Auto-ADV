@@ -103,7 +103,9 @@ export function App() {
       <main className="min-w-0 flex-1 overflow-hidden">
         {route.page === 'home' && <HomePage />}
         {route.page === 'create' && <CreateWorldPage />}
-        {route.page === 'world' && <WorldPage key={`${route.worldId}:${route.tab ?? ''}`} worldId={route.worldId} initialTab={route.tab} />}
+        {route.page === 'world' && (
+          <WorldPage key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}`} worldId={route.worldId} initialTab={route.tab} initialScene={route.scene} />
+        )}
         {route.page === 'play' && (
           <PlayPage key={route.playthroughId} worldId={route.worldId} playthroughId={route.playthroughId} />
         )}
