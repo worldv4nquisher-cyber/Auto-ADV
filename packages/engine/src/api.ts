@@ -45,6 +45,7 @@ import type { Streaming, Unary } from './rpc/index.ts';
 import type { EntityKind, RevKey, WorldIssue, WorldPart, WorldRef } from './world/edit.ts';
 import type { StaleStep } from './genesis/inputs.ts';
 import type { RewriteChunk } from './genesis/pipeline.ts';
+import type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
 import type { RenameHit } from './world/rename.ts';
 import type { HistoryEntry, WorldPartKey } from './world/store.ts';
 
@@ -53,6 +54,7 @@ export type { EntityKind, RevKey, WorldIssue, WorldPart, WorldRef } from './worl
 export type { HistoryEntry, HistoryReason, WorldPartKey } from './world/store.ts';
 export type { StaleStep, StepInput } from './genesis/inputs.ts';
 export type { RewriteChunk } from './genesis/pipeline.ts';
+export type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
 export type { RenameHit } from './world/rename.ts';
 export type { PlotCheckResult, PlotIssue } from './plot/check.ts';
 export type { CheckOutcome } from './plot/conditions.ts';
@@ -905,6 +907,17 @@ export type EngineContract = {
   rerollEntity: Streaming<{ worldId: string; kind: EntityKind; id: string; note?: string }, RewriteChunk, WorldDetail>;
   /** 只重写一个字段（长文本），返回新的文字，不保存：放进表单里，看过再存。data 是表单里现在的内容。 */
   rewriteField: Streaming<{ worldId: string; key: RevKey; path: string; data?: unknown; note?: string }, RewriteChunk, { text: string }>;
+  /**
+   * 剧情图编辑器里的「AI 帮忙」（20.6）：重写一幕、插一幕、加一条支线。graph 和 scripts 是编辑器里的草稿，
+   * 返回改好的草稿（不保存）；written 是模型写的字段（保存时放进 unlocked，不算手改）。
+   */
+  plotAssist: Streaming<
+    { worldId: string; graph: PlotGraph; scripts?: Record<string, string>; op: PlotAssistOp; note?: string },
+    RewriteChunk,
+    PlotAssistResult
+  >;
+  /** 剧情图编辑器里每一幕的位置（plot/layout.json，不进历史）。 */
+  savePlotLayout: Unary<{ worldId: string; scenes: Record<string, { x: number; y: number }> }, void>;
   /** 改名之前：正文里还写着旧名字的地方（draft 是表单里正在改的这一个）。 */
   renameHits: Unary<{ worldId: string; kind: 'character' | 'location'; id: string; to: string; draft?: unknown }, RenameHit[]>;
   /** 删掉的角色、地点、设定条目（新的在前）。 */

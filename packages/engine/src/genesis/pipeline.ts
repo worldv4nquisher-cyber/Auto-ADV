@@ -44,6 +44,7 @@ import {
   worldviewPrompt,
 } from './prompts.ts';
 import { checkGraphOut, graphSpec } from './graph.ts';
+import { applyAssist, assistPrompt, checkAssistOp, type PlotAssistOp, type PlotAssistResult, specOf } from './plotassist.ts';
 import {
   idAllocator,
   keepPlan,
@@ -653,6 +654,32 @@ export class GenesisRunner {
       const label = `${handle.endpoint.name} / ${handle.model}`;
       await this.store.updateManifest(worldId, (m) => (m.models.includes(label) ? m : { ...m, models: [...m.models, label] }));
     });
+  }
+
+  /**
+   * 剧情图编辑器里的「AI 帮忙」（20.6）：重写一幕、插一幕、加一条支线。改的是编辑器里的草稿，
+   * 返回改好的草稿，不保存。结构检查在改到的幕上有新错误时反馈给模型重写。
+   */
+  async plotAssist(
+    worldId: string,
+    p: { graph: PlotGraph; scripts?: Record<string, string>; op: PlotAssistOp; note?: string },
+    emit: (c: RewriteChunk) => void,
+    signal: AbortSignal,
+  ): Promise<PlotAssistResult> {
+    checkAssistOp(p.graph, p.op);
+    const data = await this.store.load(worldId);
+    const scripts = p.scripts ?? data.scripts;
+    const handle = await this.gateway.forRole('worldgen', 'rewrite.plot');
+    const { value } = await generateJson(this.gateway, handle, {
+      system: GENESIS_SYSTEM,
+      user: assistPrompt(data, p.graph, p.op, p.note),
+      spec: specOf(p.op),
+      signal,
+      onProgress: (chars) => emit({ type: 'progress', chars }),
+      validate: (v) => applyAssist(data, p.graph, scripts, p.op, v as never).problem,
+    });
+    const { problem: _problem, ...result } = applyAssist(data, p.graph, scripts, p.op, value as never);
+    return result;
   }
 
   /** 只重写一个字段，返回新的文字（不保存，由界面放进表单）。draft 是表单里现在的内容。 */

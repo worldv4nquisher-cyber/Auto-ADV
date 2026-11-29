@@ -37,7 +37,7 @@ const EndingOut = z.object({
   hidden: bool.default(false),
 });
 
-const SceneOut = z.object({
+export const SceneOut = z.object({
   id: required,
   chapter: z.preprocess((v) => (v === null || v === undefined ? '' : String(v)), z.string()).default(''),
   title: text.default(''),

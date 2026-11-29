@@ -363,6 +363,24 @@ export function storyReply(info: MockRequestInfo): string | undefined {
     case 'plot_graph':
       // 观察模式续写新篇章时，系统提示是导演
       return plotGraph(firstUser, system.includes('导演'), info.count);
+    case 'plot_scene':
+      return plotScene(firstUser, info.count);
+    case 'plot_branch': {
+      // 剧情图编辑器的「加一条支线」（20.6）：两幕，最后回到主线或者以结局收尾
+      const back = /支线最后一幕的出口指向 (\w+)「/.exec(firstUser)?.[1];
+      return JSON.stringify({
+        label: `走另一条路（模拟 #${info.count}）`,
+        when: '主角想先弄清楚别的事',
+        oldLabel: '照原来的打算',
+        oldWhen: '其他情况',
+        scenes: [
+          { id: 'b1', title: `支线 #${info.count}`, what: '主角绕到码头背面，发现一艘没登记的小船', points: ['没登记的小船'], done: '记下船名', location: LOCATIONS[0]?.name, exits: [{ to: 'b2' }] },
+          back
+            ? { id: 'b2', title: `支线尾声 #${info.count}`, what: '带着船名回到主线', points: ['船名的含义'], done: '想通船名的含义', exits: [{ to: back }] }
+            : { id: 'b2', title: `支线结局 #${info.count}`, what: '主角坐上小船离开雾港', ending: { kind: 'bad', text: '雾里再也看不见灯塔' } },
+        ],
+      });
+    }
     case 'bgm_moods': {
       // 本地曲库按文件名挑情绪：第 i 个文件挑情绪表里的第 i 个情绪
       const ids = [...lastUser.matchAll(/^- ([a-z][a-z0-9_]*)（/gm)].map((m) => m[1] as string);
@@ -549,5 +567,40 @@ function locationsReroll(prompt: string, count: number): string {
       ...partial.map((p, i) => ({ id: p.id, name: p.name ?? `补全的地点${i}`, description: `补全过的描述（模拟 #${count}）`, connections: [] })),
       ...Array.from({ length: fresh }, (_, i) => ({ name: `新地点${count}-${i + 1}`, description: `重抽出来的地点（模拟 #${count}）`, connections: [] })),
     ],
+  });
+}
+
+/** 剧情图编辑器的「重写一幕」「插一幕」（20.6）。重写时出口照原来的写。 */
+function plotScene(prompt: string, count: number): string {
+  const insertTo = /exits 只写一个：\{"to": "(\w+)"\}/.exec(prompt)?.[1];
+  if (insertTo) {
+    return JSON.stringify({
+      id: 'new',
+      title: `过渡 #${count}`,
+      what: '两件事之间，主角在路上遇到了一个熟人',
+      points: ['熟人带来的消息'],
+      done: '听完消息',
+      location: LOCATIONS[2]?.name,
+      exits: [{ to: insertTo }],
+    });
+  }
+  const id = /id 填 (\w+)。/.exec(prompt)?.[1] ?? 'sc_01';
+  const block = /# 要重写的幕（原来的样子）\n(\{[\s\S]*?\n\})/.exec(prompt)?.[1];
+  let old: { title?: string; exits?: unknown[]; default?: string; ending?: { kind?: string; text?: string } } = {};
+  try {
+    old = block ? JSON.parse(block) : {};
+  } catch {
+    old = {};
+  }
+  return JSON.stringify({
+    id,
+    title: `${old.title || id}·改`,
+    what: `重写过的这一幕（模拟 #${count}）`,
+    points: ['重写过的要点'],
+    done: '演完重写过的要点',
+    location: LOCATIONS[1]?.name,
+    exits: old.exits ?? [],
+    default: old.default ?? '',
+    ...(old.ending ? { ending: { ...old.ending, text: `重写过的收场（模拟 #${count}）` } } : {}),
   });
 }

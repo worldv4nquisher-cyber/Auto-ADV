@@ -222,7 +222,8 @@ export class PlayService {
 
   async start(p: StartPlaythroughParams): Promise<PlayView> {
     const world = await this.store.load(p.worldId);
-    const mode = p.mode ?? 'chat';
+    // 试玩总是剧情 ADV
+    const mode = p.trial ? 'adv' : (p.mode ?? 'chat');
     if (mode === 'adv' && world.manifest.status === 'ready') return this.startAdv(world, p);
     if (world.manifest.status !== 'ready' || !world.opening) throw new Error('这个世界还没有生成完，不能开始游玩');
     const protagonist = protagonistOf(world, null);

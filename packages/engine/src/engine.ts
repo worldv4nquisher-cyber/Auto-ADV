@@ -64,6 +64,7 @@ import {
 import { CallLog } from './call-log.ts';
 import { missingInputs, staleSteps, stampInputs } from './genesis/inputs.ts';
 import { type GenesisRunOptions, GenesisRunner, type RewriteChunk } from './genesis/pipeline.ts';
+import type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
 import { applyRenames, findRenames, type RenamePatch } from './world/rename.ts';
 import { ModelGateway } from './llm/gateway.ts';
 import { PlayService } from './play/runtime.ts';
@@ -551,6 +552,21 @@ export class Engine {
     });
   }
 
+  /** 剧情图编辑器里的「AI 帮忙」：改草稿，返回改好的草稿（不保存）。 */
+  plotAssist(p: { worldId: string; graph: unknown; scripts?: Record<string, string>; op: PlotAssistOp; note?: string }, ctx: CallContext) {
+    return fromCallback<RewriteChunk, PlotAssistResult>(async (emit) => {
+      await this.editableWorld(p.worldId);
+      const graph = PlotGraph.safeParse(p.graph);
+      if (!graph.success) throw Object.assign(new Error('剧情图的格式不对，先改好再让 AI 帮忙'), { code: 'invalid' });
+      return this.genesis.plotAssist(
+        p.worldId,
+        { graph: graph.data, op: p.op, ...(p.scripts ? { scripts: p.scripts } : {}), ...(p.note?.trim() ? { note: p.note.trim() } : {}) },
+        emit,
+        ctx.signal,
+      );
+    });
+  }
+
   /** 改名之前：正文里还写着旧名字的地方（20.4"改名"）。 */
   async renameHits(p: { worldId: string; kind: 'character' | 'location'; id: string; to: string; draft?: unknown }) {
     assertWorldId(p.worldId);
@@ -1014,6 +1030,8 @@ export class Engine {
       acceptStale: (p) => this.acceptStale(p),
       rerollEntity: (p, ctx) => this.rerollEntity(p, ctx),
       rewriteField: (p, ctx) => this.rewriteField(p, ctx),
+      plotAssist: (p, ctx) => this.plotAssist(p, ctx),
+      savePlotLayout: (p) => this.savePlotLayout(p),
       renameHits: (p) => this.renameHits(p),
       deletedEntities: (p) => this.deletedEntities(p),
       restoreDeleted: (p) => this.restoreDeleted(p),
