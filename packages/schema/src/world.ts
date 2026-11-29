@@ -34,6 +34,8 @@ export const WorldManifest = z.object({
     .object({
       seed: z.string().default(''),
       preset: z.string().optional(),
+      /** 题材预设交给模型的那句话（新建时从内置的或你自己的预设里取出来存下，预设之后删了也不影响）。 */
+      presetPrompt: z.string().optional(),
       /** 按步骤分组的"更多世界选项"（读的时候用 migrateGenesisOptions，旧世界是一层的）。 */
       options: z.record(z.string(), z.unknown()).default({}),
       steps: z.record(z.string(), GenesisStepState).default({}),

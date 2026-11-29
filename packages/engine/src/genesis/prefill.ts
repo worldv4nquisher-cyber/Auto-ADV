@@ -45,13 +45,14 @@ export function prefillStyle(o: GenesisOptions): StyleGuide | null {
   const locked: string[] = [];
   if (filled(b.prose)) locked.push('prose.description');
   if (filled(b.art)) locked.push('art.prompt');
+  if (filled(b.artNegative)) locked.push('art.negative');
   if (filled(b.music)) locked.push('music.description');
   const samples = splitList(b.samples, /\n/);
   if (!locked.length && !b.pov && !samples.length) return null;
   return StyleGuide.parse({
     formatVersion: FORMAT_VERSION,
     prose: { pov: b.pov ?? 'second', description: b.prose?.trim() ?? '', samples },
-    art: { prompt: b.art?.trim() ?? '', negative: '' },
+    art: { prompt: b.art?.trim() ?? '', negative: b.artNegative?.trim() ?? '' },
     music: { description: b.music?.trim() ?? '' },
     _meta: { locked },
   });

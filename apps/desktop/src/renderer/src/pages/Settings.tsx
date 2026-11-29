@@ -22,6 +22,7 @@ import {
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
+import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useSettings } from '../lib/settings.tsx';
@@ -29,7 +30,7 @@ import { AssetSettingsForm } from './AssetSettingsForm.tsx';
 import { ComfyEditor } from './ComfyEditor.tsx';
 import { CustomApiEditor, defaultCustomApi } from './CustomApiEditor.tsx';
 
-type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'editor' | 'about';
+type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'about';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('endpoints');
@@ -47,6 +48,7 @@ export function SettingsPage() {
               { value: 'roles', label: '职责路由' },
               { value: 'assets', label: '素材' },
               { value: 'genesis', label: '创世' },
+              { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
               { value: 'about', label: '关于' },
             ]}
@@ -58,6 +60,7 @@ export function SettingsPage() {
         {tab === 'roles' && <RolesTab />}
         {tab === 'assets' && <AssetsSettingsTab />}
         {tab === 'genesis' && <GenesisSettingsTab />}
+        {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
         {tab === 'about' && <AboutTab />}
       </div>
@@ -1028,7 +1031,7 @@ function GenesisSettingsTab() {
           <div className="text-sm font-medium">"更多世界选项"的默认值</div>
           <p className="mt-1 text-xs leading-relaxed text-faint">新建世界页一打开就按这些填好。新建世界页上的「存为默认」也存到这里。</p>
         </div>
-        <GenesisOptionsForm value={options} onChange={setOptions} settings={settings} withExtras={false} />
+        <GenesisOptionsForm value={options} onChange={setOptions} settings={settings} extras="none" />
       </Card>
       <div className="flex justify-end gap-2">
         <Button
@@ -1046,6 +1049,27 @@ function GenesisSettingsTab() {
         </Button>
       </div>
     </div>
+  );
+}
+
+// ───────────── 预设（20.7） ─────────────
+
+function PresetsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  if (!settings) return <Spinner />;
+  return (
+    <PresetsSettings
+      settings={settings}
+      refresh={refresh}
+      toast={toast}
+      call={{
+        save: (p) => engine.call('savePreset', p),
+        remove: (id) => engine.call('deletePreset', { id }),
+        exportTo: (ids, file) => engine.call('exportPresets', { ids, file }),
+        importFrom: (file) => engine.call('importPresets', { file }),
+      }}
+    />
   );
 }
 

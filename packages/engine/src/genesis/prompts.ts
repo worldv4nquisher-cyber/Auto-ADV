@@ -1,4 +1,4 @@
-import { type Character, GENESIS_PRESETS, type GenesisOptions, type GenesisPresetId, type Location, type LoreEntry, type PlotScene } from '@auto-adv/schema';
+import { type Character, GENESIS_PRESETS, type GenesisOptions, type Location, type LoreEntry, type PlotScene } from '@auto-adv/schema';
 import type { FixedItem } from '../world/locks.ts';
 import { clip, povText, ratingText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
@@ -31,7 +31,10 @@ export type StepOptions = GenesisOptions & { stepNote?: string };
 
 export interface SeedInput {
   seed: string;
-  preset?: GenesisPresetId;
+  /** 题材预设的 id（内置的或你自己的）。 */
+  preset?: string;
+  /** 建世界时存下来的题材方向；旧世界没有，按内置预设的 id 找。 */
+  presetPrompt?: string;
   options: StepOptions;
 }
 
@@ -121,8 +124,8 @@ function freshText([min, max]: [number, number]): string {
   return min === max ? `${min}` : `${min}～${max}`;
 }
 
-export function briefPrompt({ seed, preset, options }: SeedInput, fixed: readonly FixedItem[] = [], note?: string): string {
-  const presetPrompt = GENESIS_PRESETS.find((p) => p.id === preset)?.prompt ?? '';
+export function briefPrompt({ seed, preset, presetPrompt: stored, options }: SeedInput, fixed: readonly FixedItem[] = [], note?: string): string {
+  const presetPrompt = stored?.trim() || (GENESIS_PRESETS.find((p) => p.id === preset)?.prompt ?? '');
   const parts = ['请为一个新的互动故事世界写一份世界简报。'];
   if (seed.trim()) parts.push(`玩家给出的灵感：${seed.trim()}`);
   if (presetPrompt) parts.push(`题材方向：${presetPrompt}`);

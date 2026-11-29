@@ -127,6 +127,7 @@ export function StepExtras({
   onNote,
   fallback,
   notePlaceholder = '原样交给模型，比如：反派不要太脸谱化',
+  noModel = false,
 }: {
   settings: SettingsView | null;
   step: GenesisStepId;
@@ -136,12 +137,16 @@ export function StepExtras({
   onNote: (v: string | undefined) => void;
   fallback?: string;
   notePlaceholder?: string;
+  /** 不显示模型（预设里不存模型：接入点是这台电脑上的）。 */
+  noModel?: boolean;
 }) {
   return (
-    <div className="col-span-full grid grid-cols-[200px_1fr] gap-3 border-t border-dashed border-line pt-3" data-step-extras={step}>
-      <Field label="这一步用的模型">
-        <ModelPicker settings={settings} value={model} onChange={onModel} placeholder={fallback ? `用默认（${fallback}）` : '用默认'} testId={`step-model-${step}`} />
-      </Field>
+    <div className={cx('col-span-full grid gap-3 border-t border-dashed border-line pt-3', noModel ? 'grid-cols-1' : 'grid-cols-[200px_1fr]')} data-step-extras={step}>
+      {!noModel && (
+        <Field label="这一步用的模型">
+          <ModelPicker settings={settings} value={model} onChange={onModel} placeholder={fallback ? `用默认（${fallback}）` : '用默认'} testId={`step-model-${step}`} />
+        </Field>
+      )}
       <Field label="这一步的附加要求">
         <Input
           value={note ?? ''}
@@ -284,19 +289,20 @@ function DesignatedLocations({ value, onChange }: { value: DesignatedLocation[];
 
 /**
  * "更多世界选项"（20.2）：按创世步骤分组，都可以不填。每组最后是这一步用的模型和附加要求。
- * withExtras：要不要显示每一步的模型和附加要求（设置里的默认选项不显示，那里另有一张表）。
+ * extras：每组最后显示什么。all 模型和附加要求；notes 只有附加要求（预设）；none 都不显示（设置里的默认选项，那里另有一张表）。
  */
 export function GenesisOptionsForm({
   value,
   onChange,
   settings,
-  withExtras = true,
+  extras: extrasMode = 'all',
 }: {
   value: GenesisOptions;
   onChange: (v: GenesisOptions) => void;
   settings: SettingsView | null;
-  withExtras?: boolean;
+  extras?: 'all' | 'notes' | 'none';
 }) {
+  const withExtras = extrasMode !== 'none';
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (k: string) => setOpen((s) => new Set(s.has(k) ? [...s].filter((x) => x !== k) : [...s, k]));
   const o = value;
@@ -311,6 +317,7 @@ export function GenesisOptionsForm({
         model={o.models[step]}
         note={o.notes[step]}
         fallback={defaultModelName(settings, step)}
+        noModel={extrasMode === 'notes'}
         onModel={(r) => {
           const { [step]: _, ...rest } = o.models;
           onChange({ ...o, models: r ? { ...rest, [step]: r } : rest });
@@ -365,6 +372,9 @@ export function GenesisOptionsForm({
         </Field>
         <Field label="音乐风格">
           <Input value={o.brief.music ?? ''} onChange={(e) => brief({ music: blank(e.target.value) })} placeholder="比如：钢琴和大提琴，慢节奏" />
+        </Field>
+        <Field label="画风里不要的" hint="反向提示词" className="col-span-full">
+          <Input value={o.brief.artNegative ?? ''} onChange={(e) => brief({ artNegative: blank(e.target.value) })} placeholder="比如：写实照片，3D 渲染" data-testid="opt-art-negative" />
         </Field>
         {extras('brief')}
       </Section>

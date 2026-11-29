@@ -18,9 +18,12 @@ import {
   EditorSettings,
   EditorSettingsPatch,
   type Endpoint,
+  GENESIS_STEPS,
   GenesisOptions,
+  type GenesisOptionsInput,
   GenesisSettings,
   type GenesisStepId,
+  listPresets,
   mergeEditorSettings,
   migrateGenesisOptions,
   WIZARD_STOPS,
@@ -54,11 +57,14 @@ import type {
   SaveEndpointParams,
   SaveWorldPartParams,
   SaveWorldPartResult,
+  GenesisEstimate,
   SettingsView,
+  WorldUsage,
 } from './api.ts';
 import { AssetService } from './assets/service.ts';
 import { VoiceService } from './voice/service.ts';
 import { estimateAssets } from './assets/estimate.ts';
+import { estimateGenesisText, type StepModel } from './genesis/estimate.ts';
 import {
   BUILTIN_MUSIC_TEMPLATE,
   BUILTIN_TEMPLATES,
@@ -68,11 +74,13 @@ import {
   TEMPLATE_PLACEHOLDERS,
 } from './assets/templates.ts';
 import { CallLog } from './call-log.ts';
+import { deletePreset, exportPresets, importPresets, savePreset } from './presets.ts';
 import { missingInputs, staleSteps, stampInputs } from './genesis/inputs.ts';
 import { type GenesisRunOptions, GenesisRunner, type RewriteChunk } from './genesis/pipeline.ts';
 import type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
 import { applyRenames, findRenames, type RenamePatch } from './world/rename.ts';
 import { ModelGateway } from './llm/gateway.ts';
+import { inWorld, inWorldGen } from './llm/scope.ts';
 import { PlayService } from './play/runtime.ts';
 import { checkWorldPlot } from './plot/session.ts';
 import { assertWorldId, type WorldData, type WorldPartKey, WorldStore } from './world/store.ts';
@@ -202,6 +210,7 @@ export class Engine {
       assets: s.assets,
       editor: s.editor,
       genesis: s.genesis,
+      presets: listPresets(s.presets),
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -1009,6 +1018,49 @@ export class Engine {
     await this.assets.closeWorld(id);
     await this.play.closeWorld(id);
     await this.worlds.delete(id);
+    this.calls.forgetWorld(id);
+  }
+
+  /** 新建世界前的用量估算（6.5、18.3、20.8）：素材，再加上创世每一步的文本（设置里可以不算文本）。 */
+  async estimateGenesis(options: GenesisOptionsInput): Promise<GenesisEstimate> {
+    const [s, image, music, voice] = await Promise.all([
+      this.settings.get(),
+      this.gateway.imageRoute(),
+      this.gateway.musicRoute(),
+      this.gateway.voiceRoute(),
+    ]);
+    const assets = estimateAssets(options, s.assets, { image: !!image, music: !!music, voice: !!voice });
+    if (!s.assets.estimate.enabled || !s.assets.estimate.text) return { ...assets, text: null };
+    const o = migrateGenesisOptions(options);
+    const models = Object.fromEntries(
+      GENESIS_STEPS.map(({ id }) => {
+        // 和创世时一样一层层退回：世界里选的 → 设置里这一步的默认 → 「创世」职责 → 「默认」职责
+        const route = o.models[id] ?? s.genesis.models[id] ?? s.roles.worldgen ?? s.roles.default;
+        const endpoint = route && s.endpoints.find((e) => e.id === route.endpointId);
+        if (!route || !endpoint) return [id, null];
+        const model: StepModel = {
+          label: `${endpoint.name} / ${route.model}`,
+          currency: endpoint.currency,
+          reasoning: this.calls.reasoningRatio(endpoint.id, route.model),
+          ...(endpoint.pricing[route.model] ? { pricing: endpoint.pricing[route.model] } : {}),
+        };
+        return [id, model];
+      }),
+    ) as Record<GenesisStepId, StepModel | null>;
+    return { ...assets, text: estimateGenesisText(o, models) };
+  }
+
+  /** 这个世界一共花了多少（20.8"创建后"）：创世和编辑、素材、游玩分开；图、音乐、语音按估算单价折成钱。 */
+  async worldUsage(worldId: string): Promise<WorldUsage> {
+    assertWorldId(worldId);
+    const rows = this.calls.worldUsage(worldId);
+    const p = (await this.settings.get()).assets.estimate;
+    const images = rows.reduce((a, r) => a + r.images, 0);
+    const music = rows.reduce((a, r) => a + r.music, 0);
+    const chars = rows.reduce((a, r) => a + r.voiceChars, 0);
+    const priced = (p.image > 0 && images > 0) || (p.music > 0 && music > 0) || (p.voice > 0 && chars > 0);
+    const value = images * p.image + music * p.music + (chars / 10_000) * p.voice;
+    return { rows, media: priced ? { currency: p.currency, value: Math.round(value * 10_000) / 10_000 } : null };
   }
 
   /** 创世每完成一步，素材清单可能多了东西（比如地点）：马上开始画，不等整个创世做完（18.10 的"五分钟"）。 */
@@ -1051,8 +1103,22 @@ export class Engine {
     });
   }
 
-  /** 所有 RPC 处理函数。 */
+  /** 所有 RPC 处理函数。带 worldId 的请求里发出的模型调用都记在这个世界名下（20.8）。 */
   handlers(): Handlers<EngineContract> {
+    const table = this.rawHandlers() as unknown as Record<string, (p: unknown, ctx: CallContext) => unknown>;
+    const scoped: Record<string, (p: unknown, ctx: CallContext) => unknown> = {};
+    for (const [name, fn] of Object.entries(table)) {
+      scoped[name] = (p, ctx) => {
+        const worldId = (p as { worldId?: unknown } | undefined)?.worldId;
+        if (typeof worldId !== 'string' || !worldId) return fn(p, ctx);
+        const out = inWorld(worldId, () => fn(p, ctx));
+        return isAsyncIterable(out) ? inWorldGen(worldId, out as AsyncGenerator<unknown, unknown, void>) : out;
+      };
+    }
+    return scoped as unknown as Handlers<EngineContract>;
+  }
+
+  private rawHandlers(): Handlers<EngineContract> {
     return {
       ping: () => ({ engineVersion: ENGINE_VERSION, node: process.versions.node, dataDir: this.dataDir }),
       getSettings: () => this.getSettingsView(),
@@ -1065,6 +1131,10 @@ export class Engine {
       saveAssetSettings: (p) => this.saveAssetSettings(p.settings),
       saveEditorSettings: (p) => this.saveEditorSettings(p.settings),
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
+      savePreset: (p) => savePreset(this.settings, p),
+      deletePreset: (p) => deletePreset(this.settings, p.id),
+      exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
+      importPresets: (p) => importPresets(this.settings, p.file),
       testImage: (p, ctx) => this.testImage(p.route, ctx),
       testMusic: (p, ctx) => this.testMusic(p.route, ctx),
       testCutout: (p, ctx) => this.testCutout(p.route, ctx),
@@ -1085,6 +1155,7 @@ export class Engine {
       listWorlds: () => this.listWorlds(),
       getWorld: (p) => this.getWorld(p.id),
       deleteWorld: (p) => this.deleteWorld(p.id),
+      worldUsage: (p) => this.worldUsage(p.worldId),
       importWorld: (p) => this.importWorld(p.path),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
@@ -1092,15 +1163,7 @@ export class Engine {
       worldHistory: (p) => (assertWorldId(p.worldId), this.worlds.listHistory(p.worldId, p.key)),
       worldHistoryRead: (p) => this.worldHistoryRead(p),
       createWorld: (p, ctx) => this.createWorld(p, ctx),
-      estimateAssets: async (p) => {
-        const [s, image, music, voice] = await Promise.all([
-          this.settings.get(),
-          this.gateway.imageRoute(),
-          this.gateway.musicRoute(),
-          this.gateway.voiceRoute(),
-        ]);
-        return estimateAssets(p.options, s.assets, { image: !!image, music: !!music, voice: !!voice });
-      },
+      estimateAssets: (p) => this.estimateGenesis(p.options),
       runGenesis: (p, ctx) =>
         this.runGenesis(
           p.worldId,
@@ -1183,4 +1246,8 @@ function cutoutSample(): Uint8Array {
     }
   }
   return new Uint8Array(encodeRgbaPng({ width: size, height: size, data }));
+}
+
+function isAsyncIterable(v: unknown): boolean {
+  return typeof v === 'object' && v !== null && typeof (v as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function';
 }

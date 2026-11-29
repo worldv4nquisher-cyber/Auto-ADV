@@ -229,6 +229,30 @@ ipcMain.handle('dialog:pickAudio', async (event, title: unknown) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
+/** 选一个 JSON 文件（导入预设用）。返回 null 表示取消。 */
+ipcMain.handle('dialog:pickJson', async (event, title: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.OpenDialogOptions = {
+    title: typeof title === 'string' ? title : '选择文件',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+
+/** 选一个保存的位置（导出预设用）。defaultName 是建议的文件名。返回 null 表示取消。 */
+ipcMain.handle('dialog:saveJson', async (event, title: unknown, defaultName: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.SaveDialogOptions = {
+    title: typeof title === 'string' ? title : '保存',
+    defaultPath: path.join(app.getPath('documents'), typeof defaultName === 'string' && defaultName ? path.basename(defaultName) : 'auto-adv.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  return r.canceled ? null : (r.filePath ?? null);
+});
+
 /** 界面请求连接引擎：建一条新的 MessageChannel，两端分别交给引擎和界面，之后它们直接通信。 */
 ipcMain.on('engine:connect', (event) => {
   if (!engine) return;

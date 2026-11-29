@@ -59,6 +59,8 @@ export const GenesisOptions = z.object({
       /** 文风例句，一行一句。 */
       samples: text,
       art: text,
+      /** 画风的反向提示词（风格预设会填）。 */
+      artNegative: text,
       music: text,
     })
     .partial()

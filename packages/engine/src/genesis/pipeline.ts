@@ -11,6 +11,7 @@ import {
   LoreEntry,
   migrateGenesisOptions,
   type PlotGraph,
+  presetPrompt,
   StoryOpening,
   stopSteps,
   StyleGuide,
@@ -21,6 +22,7 @@ import {
 } from '@auto-adv/schema';
 import type { CreateWorldParams, GenesisChunk } from '../api.ts';
 import type { ModelGateway, ModelHandle } from '../llm/gateway.ts';
+import { inWorld } from '../llm/scope.ts';
 import { generateJson, stripThinking } from '../llm/structured.ts';
 import type { EntityKind } from '../world/edit.ts';
 import { allLocked, applyLocks, type FixedItem, fixedItems, getAt, isLockedPath } from '../world/locks.ts';
@@ -218,6 +220,8 @@ export class GenesisRunner {
       genesis: {
         seed: p.seed.trim(),
         preset: p.preset,
+        // 题材方向存下来：预设之后改了、删了，重抽简报还是按建世界时的
+        ...(presetPrompt(p.preset, s.presets) ? { presetPrompt: presetPrompt(p.preset, s.presets) } : {}),
         options,
         steps: Object.fromEntries(STEP_IDS.map((id) => [id, { status: 'pending' }])),
         mode,
@@ -245,7 +249,8 @@ export class GenesisRunner {
     const onAbort = () => controller.abort();
     if (outer.aborted) controller.abort();
     outer.addEventListener('abort', onAbort);
-    const done = fn(controller.signal);
+    // 这期间的调用都记在这个世界名下（20.8）
+    const done = inWorld(worldId, () => fn(controller.signal));
     this.running.set(worldId, { controller, done });
     try {
       return await done;
@@ -327,7 +332,8 @@ export class GenesisRunner {
             const stepNote = await this.stepNote(step, options);
             const seed: SeedInput = {
               seed: data.manifest.genesis.seed,
-              preset: data.manifest.genesis.preset as SeedInput['preset'],
+              preset: data.manifest.genesis.preset,
+              presetPrompt: data.manifest.genesis.presetPrompt,
               options: { ...options, ...(stepNote ? { stepNote } : {}) },
             };
             const used = await this.runStep(step, {

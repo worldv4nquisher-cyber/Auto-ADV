@@ -17,7 +17,9 @@
  * → 剧情图编辑器：剧本预览、剧本写错时标红、双击加一幕、拉线连出口、右键设成结局、出口的条件积木、拖动位置、
  *   保存时手改的字段上锁、AI 重写一幕 / 插一幕 / 加支线、从某一幕试玩、删掉当前幕后周目里选跳到哪、删数值前列出引用（M5 第 3 步）
  * → 设置里的创世 → 向导（停下、重抽、继续、剩下的一口气生成完）带着更多世界选项 → 手动建空世界、让 AI 写一块、
- *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）。
+ *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）
+ * → 世界花了多少 → 设置里复制内置预设、改 → 新建世界选题材和风格（换题材时手改的留着）、创世的文本用量估算、
+ *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -1552,6 +1554,116 @@ try {
   assert.deepEqual(JSON.parse(await readFile(path.join(manualDir, 'world.json'), 'utf8')).locked, ['title']);
   assert.equal(JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')).editor.autoLock, true);
   step('世界自己的设置：这个世界不自动锁，改了简介不加锁；全局设置不变');
+
+  // ── M5 第 5 步：每个世界花了多少、题材和风格预设、自己的预设（导出、导入）、创世的文本用量估算
+  // 世界概览：让 AI 写简报、加角色的调用都算在这个世界的"创世和编辑"里，按接入点的单价折成钱
+  const usageRow = page.locator('[data-testid="world-usage"] [data-usage="genesis"]');
+  await usageRow.waitFor();
+  assert.match((await usageRow.textContent()) ?? '', /tokens · ¥/);
+  assert.equal(await page.$('[data-testid="world-usage"] [data-usage="play"]'), null, '还没玩过，没有游玩这一行');
+  await page.locator('[data-testid="world-usage"]').scrollIntoViewIfNeeded();
+  await shot(page, '73-world-usage');
+  step('世界概览上显示这个世界花了多少（创世和编辑、素材、游玩分开）');
+
+  // 设置里的「预设」：复制内置的「日系赛璐璐」改文风，复制「悬疑推理」改题材方向
+  type SavedPreset = { id: string; name: string; kind: string; from?: string; prompt: string; options: { brief?: Record<string, string>; lore?: { count?: number } } };
+  const userPresets = async () => (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { presets: SavedPreset[] }).presets;
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-presets"]');
+  await page.waitForSelector('[data-testid="presets-style"] [data-preset-row="ink"]');
+  await page.click('[data-preset-row="anime"] [data-testid="preset-copy"]');
+  await page.fill('[data-testid="preset-name"]', '我的赛璐璐');
+  await page.fill('[data-testid="preset-prose"]', '短句，多写表情和小动作');
+  await shot(page, '74-preset-editor');
+  await page.click('[data-testid="preset-save"]');
+  await page.waitForSelector('text=已保存预设「我的赛璐璐」');
+  await page.click('[data-preset-row="mystery"] [data-testid="preset-copy"]');
+  await page.fill('[data-testid="preset-name"]', '雾港悬疑');
+  await page.fill('[data-testid="preset-prompt"]', '雾中港口的悬疑，每个人都在等一艘船');
+  await page.click('[data-testid="preset-save"]');
+  await page.waitForSelector('text=已保存预设「雾港悬疑」');
+  let ownPresets = await userPresets();
+  const myStyle = ownPresets.find((p) => p.name === '我的赛璐璐');
+  assert.equal(myStyle?.kind, 'style');
+  assert.equal(myStyle?.from, 'anime');
+  assert.equal(myStyle?.options.brief?.prose, '短句，多写表情和小动作');
+  assert.match(myStyle?.options.brief?.art ?? '', /赛璐璐/);
+  assert.equal(Object.keys(myStyle?.options ?? {}).join(), 'brief', '风格预设只存简报里风格的几项');
+  const myGenre = ownPresets.find((p) => p.name === '雾港悬疑');
+  assert.equal(myGenre?.prompt, '雾中港口的悬疑，每个人都在等一艘船');
+  assert.equal(myGenre?.options.lore?.count, 8, '复制来的带着内置预设的选项');
+  await page.waitForSelector(`[data-preset-row="${myGenre?.id}"] >> text=从「悬疑推理」复制`);
+  await shot(page, '75-presets');
+  step('设置里的预设：复制内置的风格改文风、复制内置的题材改题材方向');
+
+  // 新建世界：选题材「校园恋爱」，更多世界选项里填好它的规模；手改设定集条数，再换「奇幻冒险」，手改的留着
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="new-world"]');
+  await page.click('[data-testid="genre-presets"] [data-preset="romance"]');
+  await page.waitForSelector('text=题材方向：现代校园恋爱');
+  await page.click('[data-testid="more-options"]');
+  await page.click('[data-testid="opt-lore-toggle"]');
+  await page.click('[data-testid="opt-plot-toggle"]');
+  assert.equal(await page.inputValue('[data-testid="opt-lore-count"]'), '6');
+  assert.equal(await page.inputValue('[data-testid="opt-endings"]'), '4');
+  await page.selectOption('[data-testid="opt-lore-count"]', '9');
+  await page.click('[data-testid="genre-presets"] [data-preset="fantasy"]');
+  await page.waitForSelector('text=题材方向：剑与魔法');
+  assert.equal(await page.inputValue('[data-testid="opt-lore-count"]'), '9', '手改的设定集条数留着');
+  assert.equal(await page.inputValue('[data-testid="opt-endings"]'), '3', '结局数换成奇幻的');
+  // 风格选自己的「我的赛璐璐」：画风、文风填进简报和风格
+  await page.click(`[data-testid="style-presets"] [data-preset="${myStyle?.id}"]`);
+  await page.click('[data-testid="opt-brief-toggle"]');
+  assert.match(await page.inputValue('[data-testid="opt-art"]'), /赛璐璐/);
+  assert.equal(await page.inputValue('[data-testid="opt-prose"]'), '短句，多写表情和小动作');
+  // 预计用量：创世每一步的文本按模型单价折成钱（这个模型调用过，知道它会先想多少，不再提示）
+  await page.waitForSelector('[data-testid="usage-text-cost"]');
+  assert.match((await page.textContent('[data-testid="usage-text"]')) ?? '', /创世的文本约 .+token，约 ¥/);
+  assert.equal(await page.$('[data-testid="usage-text-reasoning"]'), null);
+  await page.click('[data-testid="usage-text-steps"]');
+  await page.waitForSelector('[data-testid="usage-text"] >> text=设定集');
+  await page.locator('[data-testid="usage-estimate"]').scrollIntoViewIfNeeded();
+  await shot(page, '76-create-presets-estimate');
+  // 把现在的选项存成题材预设：存好就选上
+  await page.click('[data-testid="options-save-preset"]');
+  await page.fill('[data-testid="preset-editor"] [data-testid="preset-name"]', '九条设定的奇幻');
+  await page.click('[data-testid="preset-editor"] [data-testid="preset-save"]');
+  await page.waitForSelector('text=已存成题材预设「九条设定的奇幻」');
+  ownPresets = await userPresets();
+  const fromOptions = ownPresets.find((p) => p.name === '九条设定的奇幻');
+  assert.equal(fromOptions?.options.lore?.count, 9);
+  assert.match(fromOptions?.prompt ?? '', /剑与魔法/, '题材方向带着当时选的题材');
+  await page.waitForSelector(`[data-testid="genre-presets"] [data-preset="${fromOptions?.id}"].border-accent`);
+  step('新建世界：选题材填好规模，换题材时手改的项留着；选自己的风格预设；创世的文本用量按单价估算；把选项存成题材预设');
+
+  // 导出选中的预设，再导入：重名的加上「（导入）」
+  const presetFile = path.join(dataDir, 'my-presets.json');
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as unknown as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog;
+  }, presetFile);
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-presets"]');
+  for (const box of await page.$$('[data-testid="preset-pick"]')) await box.check();
+  await page.click('[data-testid="presets-export"]');
+  await page.waitForSelector('text=导出了 3 个预设');
+  const exported = JSON.parse(await readFile(presetFile, 'utf8')) as { format: string; presets: { name: string }[] };
+  assert.equal(exported.format, 'auto-adv-presets');
+  assert.deepEqual(exported.presets.map((p) => p.name).sort(), ['九条设定的奇幻', '我的赛璐璐', '雾港悬疑'].sort());
+  await page.click('[data-testid="presets-import"]');
+  await page.waitForSelector('text=导入了 3 个预设');
+  await page.waitForSelector('[data-testid="presets-style"] >> text=我的赛璐璐（导入）');
+  ownPresets = await userPresets();
+  assert.equal(ownPresets.length, 6);
+  // 删掉导入的一个（按两下确认）
+  const imported = ownPresets.find((p) => p.name === '雾港悬疑（导入）');
+  const del = page.locator(`[data-preset-row="${imported?.id}"] [data-testid="preset-delete"]`);
+  await del.click();
+  await del.click();
+  await page.waitForSelector('text=删掉了预设「雾港悬疑（导入）」');
+  assert.equal((await userPresets()).length, 5);
+  await shot(page, '77-presets-imported');
+  step('预设导出成文件、再导入（重名的加上「（导入）」），删掉一个');
 
   console.log('✓ 端到端冒烟测试通过');
 } finally {

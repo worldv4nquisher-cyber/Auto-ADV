@@ -3,6 +3,7 @@
  */
 import type { ChatMessage, ProbeStep, StreamEvent, ToolCall, Usage } from '@auto-adv/providers';
 import type { AssetEstimate } from './assets/estimate.ts';
+import type { TextEstimate } from './genesis/estimate.ts';
 import type {
   AppSettings,
   AssetKind,
@@ -21,8 +22,9 @@ import type {
   GenesisMode,
   GenesisOptions,
   GenesisOptionsInput,
-  GenesisPresetId,
   GenesisSettings,
+  PresetKind,
+  PresetView,
   GenesisStepId,
   GenesisStepState,
   Location,
@@ -84,6 +86,8 @@ export interface SettingsView {
   editor: EditorSettings;
   /** 创世的设置（20.11"创世"）：默认怎么建、向导停在哪几步、素材什么时候画、更多世界选项的默认值、每一步的模型和附加要求。 */
   genesis: GenesisSettings;
+  /** 题材和风格预设（20.7）：内置的在前，然后是你自己的。 */
+  presets: PresetView[];
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -253,6 +257,10 @@ export interface AssetsView {
 export type AssetsChunk = { type: 'view'; view: AssetsView };
 
 export type { AssetEstimate } from './assets/estimate.ts';
+export type { StepTextEstimate, TextEstimate } from './genesis/estimate.ts';
+
+/** 新建世界页上的用量估算：素材，加上创世每一步的文本（设置里关掉文本时为 null）。 */
+export type GenesisEstimate = AssetEstimate & { text: TextEstimate | null };
 
 /** 配音表里的一个角色（18.8）。 */
 export interface VoiceCastCharacter {
@@ -373,6 +381,8 @@ export interface CallSummary {
   error: string | null;
   /** 回复的前 80 个字。 */
   preview: string;
+  /** 记在哪个世界名下（20.8）；测试、调试台这类为 null。 */
+  worldId: string | null;
 }
 
 export interface CallDetail extends CallSummary {
@@ -383,6 +393,26 @@ export interface CallDetail extends CallSummary {
   responseText: string;
   reasoning: string;
   toolCalls: ToolCall[];
+}
+
+/** 一个世界在某一类上一共用了多少（20.8"创建后"）。 */
+export interface WorldUsageRow {
+  /** genesis：创世和编辑（重抽、让 AI 写、AI 帮忙改剧情图）；assets：素材（图、音乐、语音）；play：游玩。 */
+  category: 'genesis' | 'assets' | 'play';
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** 按币种累计（没填价格的调用不算）。 */
+  costs: Record<string, number>;
+  images: number;
+  music: number;
+  voiceChars: number;
+}
+
+export interface WorldUsage {
+  rows: WorldUsageRow[];
+  /** 图、音乐、语音按设置里"用量估算"的单价折算的钱；没填单价为 null。 */
+  media: { currency: string; value: number } | null;
 }
 
 export interface UsageSummary {
@@ -492,13 +522,27 @@ export interface CreateWorldParams {
   seed: string;
   /** 世界名，留空则自动起名。 */
   title?: string;
-  preset?: GenesisPresetId;
+  /** 题材预设：内置的 id（GENESIS_PRESETS）或你自己的题材预设的 id。只用来取交给模型的题材方向，预设填的选项由界面先合进 options。 */
+  preset?: string;
   /** "更多世界选项"（20.2）：按步骤分组，都可以不填。 */
   options?: GenesisOptionsInput;
   /** 一键（默认）、向导（在停靠点停下来给你看）、手动（不调模型，建一个空世界）。不给按设置。 */
   mode?: GenesisMode;
   /** 向导在哪几步停；不给按设置。 */
   stops?: WizardStopId[];
+}
+
+export interface SavePresetParams {
+  /** 不给是新建。 */
+  id?: string;
+  kind: PresetKind;
+  name: string;
+  /** 题材方向（题材预设）。 */
+  prompt?: string;
+  /** 选项：题材预设存整套（去掉世界名和每一步的模型），风格预设只存画风、文风、音乐。 */
+  options: GenesisOptionsInput;
+  /** 从哪个内置预设复制来的。 */
+  from?: string;
 }
 
 export type GenesisChunk =
@@ -667,6 +711,10 @@ export interface PlayUsage {
   outputTokens: number;
   /** 按币种累计的花费（没配价格的调用不计入）。 */
   costs: Record<string, number>;
+  /** 演了几拍（一次回复、一拍观察模式、一拍剧情 ADV 算一拍）。 */
+  beats?: number;
+  /** 最近几拍平均每拍用了多少（20.8"游玩时"）；还没演过为 null。 */
+  perBeat?: { tokens: number; costs: Record<string, number>; window: number } | null;
 }
 
 export interface PlaythroughInfo {
@@ -873,6 +921,15 @@ export type EngineContract = {
   saveEditorSettings: Unary<{ settings: Partial<EditorSettings> }, void>;
   /** 创世设置：只给要改的项也行。 */
   saveGenesisSettings: Unary<{ settings: Partial<GenesisSettings> }, void>;
+  /** 这个世界一共花了多少（20.8）。 */
+  worldUsage: Unary<{ worldId: string }, WorldUsage>;
+  /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
+  savePreset: Unary<SavePresetParams, PresetView>;
+  deletePreset: Unary<{ id: string }, void>;
+  /** 把几个自己的预设导出成一个 JSON 文件。 */
+  exportPresets: Unary<{ ids: string[]; file: string }, { count: number }>;
+  /** 从 JSON 文件导入预设：都当成新的，重名的在名字后面加"（导入）"。 */
+  importPresets: Unary<{ file: string }, { imported: PresetView[] }>;
   /** 用图像职责（或给的 route）画一张小图试试。会花一张图的额度。 */
   testImage: Unary<{ route?: MediaRoute }, { dataUrl: string; revisedPrompt: string | null; latencyMs: number }>;
   testMusic: Unary<{ route?: MediaRoute }, { dataUrl: string; durationMs: number | null; latencyMs: number }>;
@@ -907,7 +964,8 @@ export type EngineContract = {
   importWorld: Unary<{ path: string }, WorldSummary>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
-  estimateAssets: Unary<{ options: GenesisOptionsInput }, AssetEstimate>;
+  /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */
+  estimateAssets: Unary<{ options: GenesisOptionsInput }, GenesisEstimate>;
   /**
    * 续跑没完成的步骤；给了 from 则从这一步起（含下游）全部重新生成；给了 steps 只重新生成这几步（20.4，锁住的保留）。
    * note 是附给这几步的一句说明。

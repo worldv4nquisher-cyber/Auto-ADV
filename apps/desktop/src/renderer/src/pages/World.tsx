@@ -16,6 +16,7 @@ import {
   Tabs,
   useToast,
 } from '../components/ui.tsx';
+import { perBeatText, WorldUsageCard } from '../components/usage.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatTime, formatTokens } from '../lib/format.ts';
 import { useGenesis } from '../lib/genesis.tsx';
@@ -311,8 +312,9 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                       </div>
                       <p className="mt-1 line-clamp-2 text-xs text-muted">{p.preview}</p>
                       {p.usage.calls > 0 && (
-                        <p className="mt-1 text-[11px] text-faint">
+                        <p className="mt-1 text-[11px] text-faint" data-testid="playthrough-usage">
                           已用 {formatTokens(p.usage.inputTokens + p.usage.outputTokens)} tokens · {p.usage.calls} 次调用
+                          {perBeatText(p.usage) && <span className="block">{perBeatText(p.usage)}</span>}
                         </p>
                       )}
                       <div className="mt-2 flex gap-1.5">
@@ -436,6 +438,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
               )}
             </Card>
             )}
+            <WorldUsageCard worldId={worldId} version={world} />
           </div>
         </div>
       </div>

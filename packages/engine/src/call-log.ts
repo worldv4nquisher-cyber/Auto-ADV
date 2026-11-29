@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ToolCall, Usage } from '@auto-adv/providers';
-import type { CallDetail, CallSummary, UsageSummary } from './api.ts';
+import type { CallDetail, CallSummary, UsageSummary, WorldUsageRow } from './api.ts';
+import type { UsageCategory } from './llm/scope.ts';
 
 export interface CallInsert {
   ts: number;
@@ -28,9 +29,14 @@ export interface CallInsert {
   responseText: string;
   reasoning: string;
   toolCalls: ToolCall[];
+  /** 记在哪个世界名下（20.8）；不属于哪个世界的调用（测试、调试台）为 null。 */
+  worldId?: string | null;
+  category?: UsageCategory | null;
+  /** 语音念了多少字（算语音的花费用）。 */
+  chars?: number;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 /** 调用日志，存在 SQLite 里（Node / Electron 自带的 node:sqlite，不需要编译原生模块）。 */
 export class CallLog {
@@ -79,7 +85,28 @@ export class CallLog {
       `);
     }
     if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 2) {
-      this.db.exec(`ALTER TABLE calls ADD COLUMN tag TEXT; PRAGMA user_version = ${SCHEMA_VERSION};`);
+      this.db.exec('ALTER TABLE calls ADD COLUMN tag TEXT; PRAGMA user_version = 2;');
+    }
+    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 3) {
+      // 调用记在哪个世界名下；每个世界的累计另放一张表，调用日志删旧的时候它不跟着删（20.8）
+      this.db.exec(`
+        ALTER TABLE calls ADD COLUMN world_id TEXT;
+        CREATE TABLE IF NOT EXISTS world_usage (
+          world_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          currency TEXT NOT NULL,
+          calls INTEGER NOT NULL DEFAULT 0,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          cost REAL NOT NULL DEFAULT 0,
+          priced INTEGER NOT NULL DEFAULT 0,
+          images INTEGER NOT NULL DEFAULT 0,
+          music INTEGER NOT NULL DEFAULT 0,
+          voice_chars INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (world_id, category, currency)
+        );
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
     }
   }
 
@@ -89,10 +116,10 @@ export class CallLog {
       .prepare(
         `INSERT INTO calls (id, ts, role, tag, endpoint_id, endpoint_name, model, kind, status, http_status, url, attempt,
           latency_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, reasoning_tokens, estimated, cost, currency,
-          error, request_json, response_text, reasoning, tool_calls_json)
+          error, request_json, response_text, reasoning, tool_calls_json, world_id)
          VALUES (:id, :ts, :role, :tag, :endpoint_id, :endpoint_name, :model, :kind, :status, :http_status, :url, :attempt,
           :latency_ms, :ttft_ms, :input_tokens, :output_tokens, :cached_tokens, :reasoning_tokens, :estimated, :cost,
-          :currency, :error, :request_json, :response_text, :reasoning, :tool_calls_json)`,
+          :currency, :error, :request_json, :response_text, :reasoning, :tool_calls_json, :world_id)`,
       )
       .run({
         id,
@@ -121,9 +148,87 @@ export class CallLog {
         response_text: c.responseText,
         reasoning: c.reasoning,
         tool_calls_json: JSON.stringify(c.toolCalls),
+        world_id: c.worldId ?? null,
       });
+    if (c.worldId && c.category) this.addWorldUsage(c.worldId, c.category, c);
     if (++this.insertsSincePrune >= 50) this.prune();
     return id;
+  }
+
+  private addWorldUsage(worldId: string, category: UsageCategory, c: CallInsert): void {
+    const ok = c.status === 'ok';
+    this.db
+      .prepare(
+        `INSERT INTO world_usage (world_id, category, currency, calls, input_tokens, output_tokens, cost, priced, images, music, voice_chars)
+         VALUES (:w, :cat, :cur, 1, :i, :o, :cost, :priced, :img, :mus, :voice)
+         ON CONFLICT (world_id, category, currency) DO UPDATE SET
+           calls = calls + 1, input_tokens = input_tokens + :i, output_tokens = output_tokens + :o,
+           cost = cost + :cost, priced = priced + :priced, images = images + :img, music = music + :mus, voice_chars = voice_chars + :voice`,
+      )
+      .run({
+        w: worldId,
+        cat: category,
+        cur: c.currency,
+        i: c.usage?.inputTokens ?? 0,
+        o: c.usage?.outputTokens ?? 0,
+        cost: c.cost ?? 0,
+        priced: c.cost === null ? 0 : 1,
+        img: ok && c.kind === 'image' ? 1 : 0,
+        mus: ok && c.kind === 'music' ? 1 : 0,
+        voice: ok && c.kind === 'voice' ? (c.chars ?? 0) : 0,
+      });
+  }
+
+  /** 一个世界一共用了多少，按类别（创世和编辑、素材、游玩）。 */
+  worldUsage(worldId: string): WorldUsageRow[] {
+    const rows = this.db.prepare('SELECT * FROM world_usage WHERE world_id = :w').all({ w: worldId }) as unknown as {
+      category: UsageCategory;
+      currency: string;
+      calls: number;
+      input_tokens: number;
+      output_tokens: number;
+      cost: number;
+      priced: number;
+      images: number;
+      music: number;
+      voice_chars: number;
+    }[];
+    const out = new Map<UsageCategory, WorldUsageRow>();
+    for (const r of rows) {
+      const row = out.get(r.category) ?? { category: r.category, calls: 0, inputTokens: 0, outputTokens: 0, costs: {}, images: 0, music: 0, voiceChars: 0 };
+      row.calls += r.calls;
+      row.inputTokens += r.input_tokens;
+      row.outputTokens += r.output_tokens;
+      if (r.priced > 0) row.costs[r.currency] = (row.costs[r.currency] ?? 0) + r.cost;
+      row.images += r.images;
+      row.music += r.music;
+      row.voiceChars += r.voice_chars;
+      out.set(r.category, row);
+    }
+    const order: UsageCategory[] = ['genesis', 'assets', 'play'];
+    return order.flatMap((c) => (out.has(c) ? [out.get(c) as WorldUsageRow] : []));
+  }
+
+  /** 删掉世界时一起删掉它的累计（调用日志里的记录留着）。 */
+  forgetWorld(worldId: string): void {
+    this.db.prepare('DELETE FROM world_usage WHERE world_id = :w').run({ w: worldId });
+  }
+
+  /**
+   * 这个模型最近的调用里，思考部分是正文的几倍（估算推理模型的输出用，20.8）。
+   * 没有调用记录时为 null。
+   */
+  reasoningRatio(endpointId: string, model: string): number | null {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(reasoning_tokens), 0) AS r, COALESCE(SUM(output_tokens - reasoning_tokens), 0) AS v FROM (
+           SELECT reasoning_tokens, output_tokens FROM calls
+           WHERE endpoint_id = :e AND model = :m AND status = 'ok' AND kind IN ('chat', 'chat_stream') AND output_tokens > 0
+           ORDER BY ts DESC LIMIT 100)`,
+      )
+      .get({ e: endpointId, m: model }) as { n: number; r: number; v: number };
+    if (!r.n) return null;
+    return r.v > 0 ? r.r / r.v : 0;
   }
 
   list(limit = 100, offset = 0): { items: CallSummary[]; total: number } {
@@ -212,6 +317,7 @@ interface Row {
   reasoning: string;
   tool_calls_json: string;
   preview: string;
+  world_id: string | null;
 }
 
 function toSummary(r: Row): CallSummary {
@@ -236,5 +342,6 @@ function toSummary(r: Row): CallSummary {
     currency: r.currency,
     error: r.error,
     preview: r.preview,
+    worldId: r.world_id ?? null,
   };
 }

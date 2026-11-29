@@ -87,7 +87,8 @@ function projection(world: WorldData, input: StepInput): unknown {
   switch (input) {
     case 'seed': {
       const g = world.manifest.genesis;
-      return { seed: g.seed, preset: g.preset ?? '', options: g.options };
+      // 题材方向是 M5 第 5 步才存的：没有的时候不放进去，旧世界的哈希不变
+      return { seed: g.seed, preset: g.preset ?? '', options: g.options, ...(g.presetPrompt ? { presetPrompt: g.presetPrompt } : {}) };
     }
     case 'brief':
       return {

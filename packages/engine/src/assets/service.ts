@@ -25,6 +25,7 @@ import {
 import { z } from 'zod';
 import type { AssetAction, AssetSlotView, AssetsChunk, AssetsControl, AssetsView, BgmView } from '../api.ts';
 import type { ImageHandle, ModelGateway, MusicHandle } from '../llm/gateway.ts';
+import { inWorld } from '../llm/scope.ts';
 import { generateJson } from '../llm/structured.ts';
 import type { PlannedBeat } from '../play/cg.ts';
 import { bgVariantId, variantOfTime } from '../plot/stage.ts';
@@ -260,7 +261,7 @@ export class AssetService {
     const scan = await scanLibrary(dir, w.settings.bgm.moods);
     w.library = { ...scan, moods: moodTableKey(w.settings.bgm.moods) };
     await this.applyCachedMoods(w);
-    if (w.settings.bgm.classifyLibrary) void this.classify(w);
+    if (w.settings.bgm.classifyLibrary) void inWorld(w.id, () => this.classify(w));
   }
 
   private cacheFile() {
@@ -577,7 +578,8 @@ export class AssetService {
     w.running.set(slot.id, ctrl);
     this.active.set(endpointId, (this.active.get(endpointId) ?? 0) + 1);
     this.emit(w);
-    void this.produce(w, slot, ctrl.signal)
+    // 画图、生成音乐的调用记在这个世界名下（排队的循环可能是别的世界启动的）
+    void inWorld(w.id, () => this.produce(w, slot, ctrl.signal))
       .catch((err) => console.error(`[assets] ${w.id} ${slot.id}：`, err))
       .finally(() => {
         w.running.delete(slot.id);

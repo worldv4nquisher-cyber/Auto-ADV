@@ -16,6 +16,10 @@ const bridge = {
   pickImage: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickImage', title),
   /** 选一个音频文件（MP3、Ogg、WAV、FLAC、M4A）；取消时为 null。 */
   pickAudio: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickAudio', title),
+  /** 选一个 JSON 文件；取消时为 null。 */
+  pickJson: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickJson', title),
+  /** 选一个保存 JSON 的位置；取消时为 null。 */
+  saveJson: (title?: string, defaultName?: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveJson', title, defaultName),
   platform: process.platform,
   versions: {
     electron: process.versions.electron,

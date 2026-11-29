@@ -37,7 +37,7 @@ const HELP = `Auto-ADV 命令行工具
   probe                    能力探测
   chat <消息>              流式对话，结束后打印用量
   genesis [灵感]           不开界面跑一遍一键创世，打印结果（调提示词用）
-      --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice
+      --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice，或者设置里你自己的题材预设的 id
       --probe              先做能力探测（支持 json_schema 的模型会用上）
       --data-dir <目录>    世界写到哪里，默认系统临时目录下的 auto-adv-cli
   observe [灵感]           无人值守跑观察模式，打印质量报告并写出全文记录（调导演和演员的提示词用）
@@ -231,8 +231,13 @@ async function makeEngine() {
 
 async function createWorld(engine: Engine, seed: string): Promise<string> {
   const started = Date.now();
-  // 命令行里不停下来等人看：总是一键
-  const gen = engine.createWorld({ seed, preset: values.preset as never, options: {}, mode: 'oneClick' }, { signal: new AbortController().signal });
+  // 命令行里不停下来等人看：总是一键。题材预设（内置的或设置里你自己的）填的选项先合进来，和新建世界页一样
+  const preset = values.preset ? (await engine.getSettingsView()).presets.find((p) => p.id === values.preset && p.kind === 'genre') : undefined;
+  if (values.preset && !preset) throw new Error(`没有这个题材预设：${values.preset}`);
+  const gen = engine.createWorld(
+    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick' },
+    { signal: new AbortController().signal },
+  );
   let worldId = '';
   for (let n = await gen.next(); !n.done; n = await gen.next()) {
     const c = n.value;
