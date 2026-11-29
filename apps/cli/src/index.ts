@@ -231,13 +231,14 @@ async function makeEngine() {
 
 async function createWorld(engine: Engine, seed: string): Promise<string> {
   const started = Date.now();
-  const gen = engine.createWorld({ seed, preset: values.preset as never, options: {} }, { signal: new AbortController().signal });
+  // 命令行里不停下来等人看：总是一键
+  const gen = engine.createWorld({ seed, preset: values.preset as never, options: {}, mode: 'oneClick' }, { signal: new AbortController().signal });
   let worldId = '';
   for (let n = await gen.next(); !n.done; n = await gen.next()) {
     const c = n.value;
     if (c.type === 'world') worldId = c.worldId;
     if (c.type === 'step' && c.state.status !== 'pending') {
-      const mark = { running: '…', done: '✓', failed: '✕' }[c.state.status];
+      const mark = { running: '…', done: '✓', review: '◇', failed: '✕' }[c.state.status];
       console.log(`${mark} ${c.step}${c.state.error ? `：${c.state.error}` : ''}  (${seconds(Date.now() - started)})`);
     }
   }

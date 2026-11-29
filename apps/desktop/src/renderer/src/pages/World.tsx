@@ -25,6 +25,7 @@ import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AssetsTab } from './Assets.tsx';
 import { CollectionView } from './Collection.tsx';
 import { PlotEditor } from './PlotEditor.tsx';
+import { WorldSettingsDialog } from './WorldSettings.tsx';
 import {
   CharactersTab,
   EditProvider,
@@ -75,9 +76,12 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
     else go();
   };
   const { settings } = useSettings();
-  const downstream = settings?.editor.downstream ?? 'prompt';
-  const [rerollStep, setRerollStep] = useState<GenesisStepId | null>(null);
+  // 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）
+  const downstream = world?.editor.downstream ?? settings?.editor.downstream ?? 'prompt';
+  /** 要重抽（或者手动世界里让 AI 写）的步骤；向导停下来时可能是两步一起。 */
+  const [rerollSteps, setRerollSteps] = useState<{ steps: GenesisStepId[]; write?: boolean } | null>(null);
   const [cascade, setCascade] = useState(false);
+  const [worldSettings, setWorldSettings] = useState(false);
   // 保存以后：设置成"自动重写"时，马上重写过期的步骤（锁住的保留，20.4）
   const onSaved = useCallback(
     (w: WorldDetail) => {
@@ -103,8 +107,8 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
     void load();
   }, [load, genesis.finished]);
 
-  // 生成过程中，每完成一步就刷新一次内容
-  const doneCount = GENESIS_STEPS.filter((s) => job?.steps[s.id]?.status === 'done').length;
+  // 生成过程中，每完成一步（或者向导停下来等你看）就刷新一次内容
+  const doneCount = GENESIS_STEPS.filter((s) => job?.steps[s.id]?.status === 'done' || job?.steps[s.id]?.status === 'review').length;
   useEffect(() => {
     if (job) void load();
   }, [doneCount, load, job]);
@@ -161,7 +165,12 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
 
   // 手写的世界（比如导入的示例）没有创世步骤，不能"继续生成"
   const handmade = Object.keys(world.summary.steps).length === 0 && !running;
-  const incomplete = !handmade && GENESIS_STEPS.some((s) => steps[s.id]?.status !== 'done');
+  const manual = world.summary.mode === 'manual';
+  const incomplete = !handmade && !manual && GENESIS_STEPS.some((s) => steps[s.id]?.status !== 'done');
+  // 向导停在这几步等你看（20.3）
+  const review = running ? [] : GENESIS_STEPS.filter((s) => steps[s.id]?.status === 'review').map((s) => s.id as GenesisStepId);
+  const lastStop = review.length > 0 && GENESIS_STEPS.every((s) => steps[s.id]?.status === 'done' || steps[s.id]?.status === 'review');
+  const stepNames = (ids: GenesisStepId[]) => ids.map((id) => `「${GENESIS_STEPS.find((x) => x.id === id)?.name ?? id}」`).join('');
 
   const start = async (p: Omit<StartPlaythroughParams, 'worldId'>) => {
     setStarting(true);
@@ -196,6 +205,9 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
             <Button variant="ghost" onClick={() => guard(() => navigate({ page: 'home' }))}>
               返回
             </Button>
+            <Button variant="ghost" onClick={() => setWorldSettings(true)} data-testid="open-world-settings">
+              世界设置
+            </Button>
             <ConfirmButton size="md" variant="ghost" onConfirm={remove} confirmText="确认删除？" testId="delete-world">
               删除世界
             </ConfirmButton>
@@ -208,6 +220,29 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
       <div className="flex-1 overflow-y-auto">
         <div className={cx('mx-auto grid gap-6 py-6', wide ? 'max-w-[1600px] grid-cols-1 px-6' : 'max-w-6xl grid-cols-[1fr_280px] px-8')}>
           <div className="min-w-0 space-y-4">
+            {review.length > 0 && (
+              <Card className="flex items-center gap-4 border-accent/40 bg-accent-soft px-5 py-3.5" data-testid="wizard-review">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium">写好了{stepNames(review)}，看一下再往下</div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                    哪里不满意直接改（改过的会锁住），或者重抽。满意了点「{lastStop ? '完成' : '继续'}」{lastStop ? '' : '，接着写下一块'}。
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <Button size="sm" variant="ghost" onClick={() => setRerollSteps({ steps: review })} data-testid="wizard-reroll">
+                    重抽
+                  </Button>
+                  {!lastStop && (
+                    <Button size="sm" variant="ghost" onClick={() => genesis.run(worldId, { finish: true })} data-testid="wizard-finish">
+                      剩下的一口气生成完
+                    </Button>
+                  )}
+                  <Button size="sm" variant="primary" onClick={() => genesis.run(worldId, { confirm: true })} data-testid="wizard-continue">
+                    {lastStop ? '完成' : '继续'}
+                  </Button>
+                </div>
+              </Card>
+            )}
             {world.stale.length > 0 && downstream === 'prompt' && !running && (
               <StaleBanner world={world} onUpdate={() => genesis.run(worldId, { steps: world.stale.map((x) => x.step) })} onDismiss={() =>
                 engine.call('acceptStale', { worldId }).then(setWorld, (err) => toast('err', errorMessage(err)))
@@ -319,7 +354,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                   <Button size="sm" variant="ghost" onClick={() => genesis.cancel(worldId)}>
                     停止
                   </Button>
-                ) : (
+                ) : review.length ? null : (
                   incomplete && (
                     <Button size="sm" variant="primary" data-testid="resume-genesis" onClick={() => genesis.run(worldId)}>
                       {world.summary.status === 'failed' ? '重试失败的步骤' : '继续生成'}
@@ -336,7 +371,8 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                     <li key={s.id} className="group" data-step={s.id} data-status={st?.status ?? 'pending'} data-stale={stale ? 'true' : undefined}>
                       <div className="flex h-8 items-center gap-2 text-sm">
                         <StepIcon status={st?.status} />
-                        <span className={cx(st?.status === 'done' ? 'text-fg' : 'text-muted')}>{s.name}</span>
+                        <span className={cx(st?.status === 'done' || st?.status === 'review' ? 'text-fg' : 'text-muted')}>{s.name}</span>
+                        {st?.status === 'review' && <span className="text-[11px] text-accent-strong">等你看</span>}
                         {stale && (
                           <span title="上游改过，这一步还是按改之前写的" className="text-[11px] text-warn">
                             过期
@@ -345,7 +381,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                         {st?.status === 'running' && chars ? (
                           <span className="text-xs text-faint">{chars} 字</span>
                         ) : null}
-                        {st?.status === 'done' && !running && world.editable && (
+                        {(st?.status === 'done' || st?.status === 'review') && !running && world.editable && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -353,11 +389,26 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                             title="重新生成这一步，锁住的内容留下"
                             data-testid={`reroll-step-${s.id}`}
                             onClick={() => {
-                              setCascade(downstream === 'auto');
-                              setRerollStep(s.id as GenesisStepId);
+                              setCascade(downstream === 'auto' && st.status === 'done');
+                              setRerollSteps({ steps: [s.id as GenesisStepId] });
                             }}
                           >
                             重抽
+                          </Button>
+                        )}
+                        {manual && st?.status !== 'done' && st?.status !== 'running' && !running && world.editable && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="ml-auto"
+                            title="按世界里已有的内容让 AI 写这一块，锁住的留下"
+                            data-testid={`write-step-${s.id}`}
+                            onClick={() => {
+                              setCascade(false);
+                              setRerollSteps({ steps: [s.id as GenesisStepId], write: true });
+                            }}
+                          >
+                            让 AI 写
                           </Button>
                         )}
                       </div>
@@ -368,9 +419,14 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                   );
                 })}
               </ul>
-              {ready && incomplete && (
+              {ready && incomplete && !review.length && (
                 <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-faint">
                   这个世界是旧版本生成的，缺少剧情图。点「继续生成」补上，观察模式和剧情 ADV 会按它推进故事；已有的内容不会变。
+                </p>
+              )}
+              {manual && (
+                <p className="mt-3 border-t border-line pt-3 text-xs leading-relaxed text-faint">
+                  手动建的世界：每一块都可以在左边自己写。点「让 AI 写」只写这一块，已经有的、锁住的留下；前面的块没写也行，AI 按已有的内容来。
                 </p>
               )}
               {ready && protagonist && (
@@ -406,26 +462,35 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
           </div>
         </Modal>
       )}
-      {rerollStep && (
-        <RerollDialog
-          testId="reroll-step-dialog"
-          title={`重抽「${GENESIS_STEPS.find((x) => x.id === rerollStep)?.name ?? rerollStep}」这一步`}
-          detail={<StepRerollText world={world} step={rerollStep} />}
-          extra={
-            downstreamOf(rerollStep).length > 0 && (
-              <label className="mt-3 flex items-start gap-2 text-sm text-muted">
-                <input type="checkbox" className="mt-1" checked={cascade} onChange={(e) => setCascade(e.target.checked)} data-testid="reroll-cascade" />
-                <span>
-                  下游的{downstreamOf(rerollStep).map((id) => GENESIS_STEPS.find((x) => x.id === id)?.name).join('、')}也一起重写
-                  <span className="block text-xs text-faint">不勾的话，它们会标成"过期"，之后可以一起更新。</span>
-                </span>
-              </label>
-            )
-          }
-          onClose={() => setRerollStep(null)}
-          onConfirm={(note) => genesis.run(worldId, { ...(cascade ? { from: rerollStep } : { steps: [rerollStep] }), ...(note ? { note } : {}) })}
-        />
-      )}
+      {rerollSteps && (() => {
+        const ids = rerollSteps.steps;
+        const one = ids.length === 1 ? ids[0] : undefined;
+        // 下游已经写过的才问要不要一起重写（向导里下游还没写）
+        const below = one ? downstreamOf(one).filter((id) => steps[id]?.status === 'done') : [];
+        return (
+          <RerollDialog
+            testId="reroll-step-dialog"
+            title={rerollSteps.write ? `让 AI 写${stepNames(ids)}` : `重抽${stepNames(ids)}${one ? '这一步' : ''}`}
+            detail={<StepsRerollText world={world} steps={ids} write={rerollSteps.write} />}
+            confirmLabel={rerollSteps.write ? '写' : '重抽'}
+            extra={
+              one &&
+              below.length > 0 && (
+                <label className="mt-3 flex items-start gap-2 text-sm text-muted">
+                  <input type="checkbox" className="mt-1" checked={cascade} onChange={(e) => setCascade(e.target.checked)} data-testid="reroll-cascade" />
+                  <span>
+                    下游的{below.map((id) => GENESIS_STEPS.find((x) => x.id === id)?.name).join('、')}也一起重写
+                    <span className="block text-xs text-faint">不勾的话，它们会标成"过期"，之后可以一起更新。</span>
+                  </span>
+                </label>
+              )
+            }
+            onClose={() => setRerollSteps(null)}
+            onConfirm={(note) => genesis.run(worldId, { ...(cascade && one ? { from: one } : { steps: ids }), ...(note ? { note } : {}) })}
+          />
+        );
+      })()}
+      {worldSettings && <WorldSettingsDialog world={world} onClose={() => setWorldSettings(false)} onSaved={setWorld} />}
       {dialog && (
         <StartDialog
           hasPlot={!!world.graph}
@@ -573,10 +638,11 @@ function StepIcon({ status }: { status: string | undefined }) {
         'flex size-3.5 items-center justify-center text-xs',
         status === 'done' && 'text-ok',
         status === 'failed' && 'text-err',
+        status === 'review' && 'text-accent-strong',
         (!status || status === 'pending') && 'text-faint',
       )}
     >
-      {status === 'done' ? '✓' : status === 'failed' ? '✕' : '○'}
+      {status === 'done' ? '✓' : status === 'failed' ? '✕' : status === 'review' ? '◆' : '○'}
     </span>
   );
 }
@@ -649,7 +715,8 @@ function StaleBanner({ world, onUpdate, onDismiss }: { world: WorldDetail; onUpd
 }
 
 /** 重抽一整步时说明哪些会留下（20.4 的表）。 */
-function StepRerollText({ world, step }: { world: WorldDetail; step: GenesisStepId }) {
+/** 重抽这一步时留下什么。 */
+function stepKeepText(world: WorldDetail, step: GenesisStepId): string {
   const count = (list: { _meta: { locked: string[] } }[]) => {
     const kept = list.filter((x) => x._meta.locked.length);
     return { kept: kept.length, full: kept.filter((x) => x._meta.locked.includes('*')).length };
@@ -686,9 +753,20 @@ function StepRerollText({ world, step }: { world: WorldDetail; step: GenesisStep
       keep = world.opening?._meta.locked.length ? `开场里锁住的 ${world.opening._meta.locked.length} 项原样留下。` : '';
       break;
   }
+  return keep;
+}
+
+/** 重抽（或者让 AI 写）几步时的说明。 */
+function StepsRerollText({ world, steps, write }: { world: WorldDetail; steps: GenesisStepId[]; write?: boolean }) {
+  const keeps = steps.map((id) => {
+    const keep = stepKeepText(world, id);
+    return keep && steps.length > 1 ? `「${GENESIS_STEPS.find((x) => x.id === id)?.name}」：${keep}` : keep;
+  });
   return (
     <>
-      重新生成这一步，可以附一句要求。{keep}换下来的内容进历史版本，不满意可以退回去。
+      {write ? '按世界里已有的内容写这一块，可以附一句要求。' : `重新生成${steps.length > 1 ? '这几步' : '这一步'}，可以附一句要求。`}
+      {keeps.join('')}
+      {write ? '已经有的、锁住的留下。' : '换下来的内容进历史版本，不满意可以退回去。'}
     </>
   );
 }

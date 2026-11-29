@@ -65,7 +65,7 @@ async function observerReady(observer: Partial<ObserverSettings> = {}, mock: Moc
   await setup(mock);
   const summary = await client.stream(
     'createWorld',
-    { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2, protagonistName: '阿远' } },
+    { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2, protagonistName: '阿远' } } },
     () => {},
   );
   const v = await client.call('startPlaythrough', {

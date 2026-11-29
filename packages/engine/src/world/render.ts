@@ -12,6 +12,18 @@ export function ratingText(rating: WorldBrief['rating']): string {
   return RATING_TEXT[rating];
 }
 
+/** 自由对话和开场的旁白用哪个人称指代主角（风格里的「叙述人称」）。 */
+export function povText(style: StyleGuide | null | undefined, name: string): string {
+  switch (style?.prose.pov) {
+    case 'first':
+      return `用第一人称「我」指代${name}（旁白是${name}的视角）`;
+    case 'third':
+      return `用第三人称，直接写${name}的名字`;
+    default:
+      return `用第二人称「你」指代${name}`;
+  }
+}
+
 /** 文本截断到 max 个字，超出时在末尾标注。 */
 export function clip(text: string, max: number): string {
   const chars = [...text];

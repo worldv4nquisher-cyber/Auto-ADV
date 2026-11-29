@@ -92,6 +92,36 @@ function common(world: WorldData, settings: AssetSettings, kind: keyof typeof AV
   };
 }
 
+/**
+ * 创世还没做完时，哪些内容可以开始画（20.3"素材什么时候开始画"）：一步做完了，它写的东西才进素材清单；
+ * 向导停在这一步等你看的时候，按设置决定（immediate 马上画，默认等你点「继续」，免得重抽以后白画）。
+ * 简报（画风、音乐风格）没定之前什么都不画（返回 null）。世界建好以后、没记步骤状态的世界不受影响。
+ * 手动建的世界一直是建好的：还没有风格（画风、音乐风格）就先不画，免得按默认画风画了又要重画。
+ */
+export function genesisGate(world: WorldData, immediate: boolean): WorldData | null {
+  if (world.manifest.genesis.mode === 'manual' && !world.style) return null;
+  if (world.manifest.status === 'ready') return world;
+  const steps = world.manifest.genesis.steps;
+  const hidden = (step: 'brief' | 'cast' | 'locations' | 'plot') => {
+    const st = steps[step]?.status;
+    return st !== undefined && st !== 'done' && !(st === 'review' && immediate);
+  };
+  if (hidden('brief')) return null;
+  if (!hidden('cast') && !hidden('locations') && !hidden('plot')) return world;
+  return {
+    ...world,
+    characters: hidden('cast') ? [] : world.characters,
+    locations: hidden('locations') ? [] : world.locations,
+    ...(hidden('plot') ? { graph: null, scripts: {} } : {}),
+  };
+}
+
+/** 创世没做完时只算能画的那部分（见 genesisGate）。 */
+export function planWorldAssets(world: WorldData, settings: AssetSettings, index: AssetIndex, immediate: boolean): PlannedSlot[] {
+  const gated = genesisGate(world, immediate);
+  return gated ? planAssets(gated, settings, index) : [];
+}
+
 export function planAssets(world: WorldData, settings: AssetSettings, index: AssetIndex): PlannedSlot[] {
   const out: PlannedSlot[] = [];
   const add = (

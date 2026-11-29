@@ -16,8 +16,14 @@ import {
   ComfySettings,
   comfyUsesModel,
   EditorSettings,
+  EditorSettingsPatch,
   type Endpoint,
+  GenesisOptions,
+  GenesisSettings,
   type GenesisStepId,
+  mergeEditorSettings,
+  migrateGenesisOptions,
+  WIZARD_STOPS,
   checkCustomApi,
   CustomApi,
   MEDIA_ROLE_APIS,
@@ -141,7 +147,7 @@ export class Engine {
     this.worlds = new WorldStore(path.join(opts.dataDir, 'worlds'), {
       historyLimit: () => this.settings.peek()?.editor.historyLimit ?? 20,
     });
-    this.genesis = new GenesisRunner(this.worlds, this.gateway);
+    this.genesis = new GenesisRunner(this.worlds, this.gateway, () => this.settings.get());
     this.play = new PlayService(this.worlds, this.gateway);
     this.assets = new AssetService(this.worlds, this.settings, this.gateway, {
       retryBaseMs: opts.assetRetryBaseMs,
@@ -195,6 +201,7 @@ export class Engine {
       media: s.media,
       assets: s.assets,
       editor: s.editor,
+      genesis: s.genesis,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -329,6 +336,12 @@ export class Engine {
   /** 编辑器设置：只给要改的项也行，没给的留着原来的。 */
   async saveEditorSettings(settings: Partial<EditorSettings>): Promise<void> {
     await this.settings.update((s) => ({ ...s, editor: EditorSettings.parse({ ...s.editor, ...settings }) }));
+  }
+
+  /** 创世设置：只给要改的项也行。改了"素材什么时候画"要让正在创世的世界重算素材清单。 */
+  async saveGenesisSettings(settings: Partial<GenesisSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, genesis: GenesisSettings.parse({ ...s.genesis, ...settings }) }));
+    if (settings.wizardAssets !== undefined) await this.assets.refreshAll();
   }
 
   /** 画一张小图试试图像职责。 */
@@ -479,6 +492,7 @@ export class Engine {
       characterCount: d.characters?.length ?? 0,
       steps: m.genesis.steps,
       running: this.genesis.isRunning(m.id),
+      mode: m.genesis.mode ?? 'oneClick',
     };
   }
 
@@ -488,7 +502,7 @@ export class Engine {
   }
 
   async getWorld(id: string): Promise<WorldDetail> {
-    const world = await this.worlds.load(id);
+    const [world, settings] = await Promise.all([this.worlds.load(id), this.settings.get()]);
     const { scripts, ...d } = world;
     return {
       ...d,
@@ -500,7 +514,71 @@ export class Engine {
       issues: checkWorld(world),
       editable: !this.genesis.isRunning(id),
       stale: staleSteps(world),
+      options: migrateGenesisOptions(world.manifest.genesis.options),
+      editor: mergeEditorSettings(settings.editor, world.manifest.editor),
     };
+  }
+
+  /** 这个世界实际用的编辑器设置。 */
+  private async editorFor(world: WorldData): Promise<EditorSettings> {
+    return mergeEditorSettings((await this.settings.get()).editor, world.manifest.editor);
+  }
+
+  /** 这个世界自己的设置：编辑器设置里和全局不一样的项、每一步的模型和附加要求、向导停在哪几步。 */
+  async saveWorldSettings(p: {
+    worldId: string;
+    editor?: EditorSettingsPatch | null;
+    models?: unknown;
+    notes?: unknown;
+    stops?: string[];
+  }): Promise<WorldDetail> {
+    assertWorldId(p.worldId);
+    // 只收给了的项（解析时会补默认值，补出来的不算你设的）
+    const editor =
+      p.editor === undefined || p.editor === null
+        ? p.editor
+        : Object.fromEntries(Object.entries(EditorSettingsPatch.parse(p.editor)).filter(([k]) => k in (p.editor as object)));
+    // 每一步的模型和附加要求按创世选项的格式校验（坏的整个不收）
+    const shape = GenesisOptions.shape;
+    const models = p.models === undefined ? undefined : shape.models.parse(p.models);
+    const notes =
+      p.notes === undefined
+        ? undefined
+        : Object.fromEntries(Object.entries(shape.notes.parse(p.notes)).filter(([, v]) => typeof v === 'string' && v.trim()));
+    const known = new Set<string>(WIZARD_STOPS.map((x) => x.id));
+    const stops = p.stops?.filter((x) => known.has(x));
+    await this.worlds.updateManifest(p.worldId, (m) => {
+      const next = { ...m };
+      if (editor === null) delete next.editor;
+      else if (editor) {
+        // 只记和全局不一样的项会更好，但全局以后可能变：你在这里设了的就一直按你设的
+        const clean = Object.fromEntries(Object.entries(editor).filter(([k, v]) => v !== undefined && k !== 'historyLimit'));
+        if (Object.keys(clean).length) next.editor = clean;
+        else delete next.editor;
+      }
+      if (models !== undefined || notes !== undefined || stops !== undefined) {
+        const options = migrateGenesisOptions(m.genesis.options);
+        next.genesis = {
+          ...m.genesis,
+          options: { ...options, ...(models !== undefined ? { models } : {}), ...(notes !== undefined ? { notes } : {}) },
+          ...(stops !== undefined ? { stops } : {}),
+        };
+      }
+      return next;
+    });
+    return this.getWorld(p.worldId);
+  }
+
+  /** 让 AI 加一个角色、地点或设定条目（20.3"手动"）。 */
+  addEntity(p: { worldId: string; kind: EntityKind; note?: string }, ctx: CallContext) {
+    return fromCallback<RewriteChunk, { id: string; world: WorldDetail }>(async (emit) => {
+      const world = await this.editableWorld(p.worldId);
+      await this.baseline(world);
+      const id = await this.genesis.addEntity(p.worldId, { kind: p.kind, ...(p.note?.trim() ? { note: p.note.trim() } : {}) }, emit, ctx.signal);
+      await this.worlds.updateManifest(p.worldId, (m) => m);
+      void this.assets.refresh(p.worldId).catch(() => {});
+      return { id, world: await this.getWorld(p.worldId) };
+    });
   }
 
   /** M5 之前生成的世界没有输入哈希：第一次改动之前按现在的内容补上，当作"那时是新的"（20.4"过期"）。 */
@@ -525,7 +603,7 @@ export class Engine {
       const steps = { ...m.genesis.steps };
       for (const id of targets) {
         const st = steps[id];
-        if (st?.status === 'done') steps[id] = { ...st, ...stampInputs(world, id) };
+        if (st?.status === 'done' || st?.status === 'review') steps[id] = { ...st, ...stampInputs(world, id) };
       }
       return { ...m, genesis: { ...m.genesis, steps } };
     });
@@ -666,7 +744,7 @@ export class Engine {
   async saveWorldPart(p: SaveWorldPartParams): Promise<SaveWorldPartResult> {
     const world = await this.editableWorld(p.worldId);
     await this.baseline(world);
-    const { autoLock, rename: renameMode } = (await this.settings.get()).editor;
+    const { autoLock, rename: renameMode } = await this.editorFor(world);
     let rename: { kind: 'character' | 'location'; id: string; from: string; to: string } | null = null;
     const unlocked = new Set(p.unlocked ?? []);
     const now = new Date().toISOString();
@@ -938,7 +1016,8 @@ export class Engine {
     return (c: GenesisChunk) => {
       emit(c);
       const id = c.type === 'world' ? c.worldId : worldIdOf();
-      if (id && c.type === 'step' && c.state.status === 'done') void this.assets.refresh(id).catch(() => {});
+      // 停下来等你看的一步也刷新：设置成"马上画"的话这时就开始画（见 assets/plan.ts 的 genesisGate）
+      if (id && c.type === 'step' && (c.state.status === 'done' || c.state.status === 'review')) void this.assets.refresh(id).catch(() => {});
     };
   }
 
@@ -985,6 +1064,7 @@ export class Engine {
       setMediaRole: (p) => this.setMediaRole(p.role, p.route),
       saveAssetSettings: (p) => this.saveAssetSettings(p.settings),
       saveEditorSettings: (p) => this.saveEditorSettings(p.settings),
+      saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
       testImage: (p, ctx) => this.testImage(p.route, ctx),
       testMusic: (p, ctx) => this.testMusic(p.route, ctx),
       testCutout: (p, ctx) => this.testCutout(p.route, ctx),
@@ -1024,9 +1104,17 @@ export class Engine {
       runGenesis: (p, ctx) =>
         this.runGenesis(
           p.worldId,
-          { ...(p.from ? { from: p.from } : {}), ...(p.steps ? { steps: p.steps } : {}), ...(p.note ? { note: p.note } : {}) },
+          {
+            ...(p.from ? { from: p.from } : {}),
+            ...(p.steps ? { steps: p.steps } : {}),
+            ...(p.note ? { note: p.note } : {}),
+            ...(p.confirm ? { confirm: true } : {}),
+            ...(p.finish ? { finish: true } : {}),
+          },
           ctx,
         ),
+      addEntity: (p, ctx) => this.addEntity(p, ctx),
+      saveWorldSettings: (p) => this.saveWorldSettings(p),
       acceptStale: (p) => this.acceptStale(p),
       rerollEntity: (p, ctx) => this.rerollEntity(p, ctx),
       rewriteField: (p, ctx) => this.rewriteField(p, ctx),

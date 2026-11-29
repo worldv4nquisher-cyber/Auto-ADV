@@ -1,5 +1,5 @@
 import type { CreateWorldParams, GenesisChunk, WorldSummary } from '@auto-adv/engine/api';
-import type { GenesisStepId, GenesisStepState } from '@auto-adv/schema';
+import { GENESIS_STEPS, type GenesisStepId, type GenesisStepState } from '@auto-adv/schema';
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from 'react';
 import { useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from './engine.ts';
@@ -19,9 +19,20 @@ interface GenesisState {
   finished: number;
   /** 开始创世；拿到世界 id 后就返回，生成在后台继续。 */
   create: (p: CreateWorldParams) => Promise<string>;
-  /** 续跑；给了 from 从这一步起（含下游）重新生成；给了 steps 只重新生成这几步，note 是附给它们的一句说明。 */
-  run: (worldId: string, opts?: { from?: GenesisStepId; steps?: GenesisStepId[]; note?: string }) => void;
+  /**
+   * 续跑；给了 from 从这一步起（含下游）重新生成；给了 steps 只重新生成这几步，note 是附给它们的一句说明。
+   * 向导里：confirm 是「继续」，finish 是「剩下的一口气生成完」（20.3）。
+   */
+  run: (worldId: string, opts?: RunOptions) => void;
   cancel: (worldId: string) => void;
+}
+
+export interface RunOptions {
+  from?: GenesisStepId;
+  steps?: GenesisStepId[];
+  note?: string;
+  confirm?: boolean;
+  finish?: boolean;
 }
 
 const GenesisContext = createContext<GenesisState | null>(null);
@@ -52,7 +63,12 @@ export function GenesisProvider({ children }: { children: ReactNode }) {
     (worldId: string, p: Promise<WorldSummary>) => {
       p.then(
         (w) => {
-          if (w.status === 'ready') toast('ok', `「${w.title}」生成完成`);
+          const of = (status: string) => GENESIS_STEPS.filter((s) => w.steps[s.id]?.status === status).map((s) => `「${s.name}」`);
+          // 手动建的世界一直是建好的：只在没写成时说一声
+          if (w.mode === 'manual') {
+            if (of('failed').length) toast('err', `${of('failed').join('')}没写成，可以在世界页面重试`);
+          } else if (w.status === 'ready') toast('ok', `「${w.title}」生成完成`);
+          else if (of('review').length) toast('ok', `「${w.title}」写好了${of('review').join('')}，看一下再继续`);
           else if (w.status === 'failed') toast('err', `「${w.title}」有步骤生成失败，可以在世界页面重试`);
         },
         (err) => {
@@ -102,7 +118,7 @@ export function GenesisProvider({ children }: { children: ReactNode }) {
   );
 
   const run = useCallback(
-    (worldId: string, opts: { from?: GenesisStepId; steps?: GenesisStepId[]; note?: string } = {}) => {
+    (worldId: string, opts: RunOptions = {}) => {
       if (jobsRef.current[worldId]) return;
       const controller = new AbortController();
       setJobs((all) => ({ ...all, [worldId]: { worldId, steps: {}, progress: {}, controller } }));

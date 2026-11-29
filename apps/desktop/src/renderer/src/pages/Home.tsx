@@ -174,13 +174,15 @@ function WorldCard({ world, onOpen }: { world: WorldSummary; onOpen: () => void 
           </Badge>
         ) : world.status === 'failed' ? (
           <Badge tone="err">生成失败</Badge>
+        ) : GENESIS_STEPS.some((s) => steps[s.id]?.status === 'review') ? (
+          <Badge tone="accent">等你看</Badge>
         ) : world.status === 'generating' ? (
           <Badge tone="warn">生成中断</Badge>
         ) : (
           world.genre && <Badge>{world.genre}</Badge>
         )}
       </div>
-      <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted">{world.logline || '（简介生成中）'}</p>
+      <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted">{world.logline || (world.mode === 'manual' ? '（还没写简介）' : '（简介生成中）')}</p>
       <div className="mt-3 text-xs text-faint">
         {world.characterCount > 0 && `${world.characterCount} 个角色 · `}
         {new Date(world.createdAt).toLocaleDateString()}

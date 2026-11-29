@@ -118,7 +118,7 @@ async function advWorld(assets?: Partial<AssetSettings>) {
   const ep = await client.call('saveEndpoint', { name: '模拟服务', baseURL: server.baseURL, models: ['mock-chat'], currency: 'CNY', pricing: {} });
   await client.call('setRole', { role: 'default', route: { endpointId: ep.id, model: 'mock-chat' } });
   if (assets) await client.call('saveAssetSettings', { settings: AssetSettings.parse(assets) });
-  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2, protagonistName: '阿远' } }, () => {});
+  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2, protagonistName: '阿远' } } }, () => {});
   const v = await client.call('startPlaythrough', { worldId: summary.id, mode: 'adv' });
   return { ref: { worldId: summary.id, playthroughId: v.playthrough.id } as PlayRef, v };
 }

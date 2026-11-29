@@ -351,6 +351,14 @@ export class ModelGateway {
     return this.make(endpoint, target.model, 'playground', tag, undefined);
   }
 
+  /** 按给定的路由取模型（创世里某一步另选的模型，20.2）。接入点删掉了就退回这个职责。 */
+  async forRoute(route: RoleRoute, role: RoleId, tag: string | null = null): Promise<ModelHandle> {
+    const s = await this.o.settings.get();
+    const endpoint = s.endpoints.find((e) => e.id === route.endpointId);
+    if (!endpoint) return this.forRole(role, tag);
+    return this.make(endpoint, route.model, role, tag, route);
+  }
+
   async forEndpoint(endpointId: string, model: string, role: string, tag: string | null = null): Promise<ModelHandle> {
     const s = await this.o.settings.get();
     const endpoint = s.endpoints.find((e) => e.id === endpointId);

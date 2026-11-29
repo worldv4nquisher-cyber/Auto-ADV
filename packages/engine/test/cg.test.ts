@@ -239,7 +239,7 @@ describe('素材清单里的 CG 和时段背景', () => {
 
 async function advWorld(endpointId: string) {
   await client.call('setRole', { role: 'default', route: { endpointId, model: 'mock-chat' } });
-  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2, protagonistName: '阿远' } }, () => {});
+  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2, protagonistName: '阿远' } } }, () => {});
   await client.call('setMediaRole', { role: 'image', route: { endpointId, model: 'mock-image', api: 'openai' } });
   const v = await client.call('startPlaythrough', { worldId: summary.id, mode: 'adv' });
   return { worldId: summary.id, ref: { worldId: summary.id, playthroughId: v.playthrough.id } as PlayRef };
@@ -298,14 +298,14 @@ describe('应用里', () => {
 describe('创世前的用量估算', () => {
   it('按角色数和素材设置估算图片、音乐、语音；没配的模型不算', () => {
     const all = { image: true, music: true, voice: true };
-    const e = estimateAssets({ characterCount: 3 }, AssetSettings.parse({}), all);
+    const e = estimateAssets({ cast: { count: 3 } }, AssetSettings.parse({}), all);
     // 4 个角色（含主角）× 6 个表情，或者都是 npc 时 × 3 个
     expect(e.images).toMatchObject({ backgrounds: [4, 6], sprites: [12, 24], cgs: [4, 6], timeOfDay: [0, 12], upfront: [16, 30], cap: 60 });
     expect(e.music).toEqual({ tracks: 6, note: '' });
     expect(e.voice).toEqual({ perBeat: [70, 180] });
     // 不画主角、不画表情差分、关掉 CG 和时段背景、旁白也配
     const lean = estimateAssets(
-      { characterCount: 2 },
+      { cast: { count: 2 } },
       AssetSettings.parse({ spriteProtagonist: false, enabled: { expression: false, cg: false, timeOfDay: false }, voice: { narrator: true } }),
       all,
     );
@@ -319,15 +319,15 @@ describe('创世前的用量估算', () => {
 
   it('估算默认关着；填了单价就折算成钱，没填的项不算', () => {
     const all = { image: true, music: true, voice: true };
-    const plain = estimateAssets({ characterCount: 3 }, AssetSettings.parse({}), all);
+    const plain = estimateAssets({ cast: { count: 3 } }, AssetSettings.parse({}), all);
     expect(plain).toMatchObject({ enabled: false, cost: null });
     const priced = AssetSettings.parse({ estimate: { enabled: true, currency: 'CNY', image: 0.2, music: 1, voice: 2 } });
-    const e = estimateAssets({ characterCount: 3 }, priced, all);
+    const e = estimateAssets({ cast: { count: 3 } }, priced, all);
     // 开局 16～30 张 × 0.2 + 6 首 × 1；每个周目 CG 4～6 张加时段背景最多 12 张；上限 60 张；每 100 拍 7000～18000 字
     expect(e.cost).toEqual({ currency: 'CNY', upfront: [9.2, 12], perPlaythrough: [0.8, 3.6], cap: 12, voicePer100Beats: [1.4, 3.6] });
     // 只填了图的单价：音乐、语音不算；没配图像模型时图也不算
     const imageOnly = AssetSettings.parse({ estimate: { enabled: true, image: 0.2 } });
-    expect(estimateAssets({ characterCount: 3 }, imageOnly, all).cost).toMatchObject({ upfront: [3.2, 6], voicePer100Beats: null });
-    expect(estimateAssets({ characterCount: 3 }, imageOnly, { image: false, music: true, voice: true }).cost).toMatchObject({ upfront: null, cap: null });
+    expect(estimateAssets({ cast: { count: 3 } }, imageOnly, all).cost).toMatchObject({ upfront: [3.2, 6], voicePer100Beats: null });
+    expect(estimateAssets({ cast: { count: 3 } }, imageOnly, { image: false, music: true, voice: true }).cost).toMatchObject({ upfront: null, cap: null });
   });
 });

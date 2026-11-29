@@ -22,7 +22,7 @@ async function setup(options: Record<string, unknown> = {}) {
   client = new RpcClient<EngineContract>(b);
   const ep = await client.call('saveEndpoint', { name: '模拟服务', baseURL: server.baseURL, models: ['mock-chat'], currency: 'CNY', pricing: {} });
   await client.call('setRole', { role: 'default', route: { endpointId: ep.id, model: 'mock-chat' } });
-  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2, ...options } }, () => {});
+  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2 }, ...options } }, () => {});
   return summary.id;
 }
 
@@ -115,7 +115,7 @@ describe('重抽一整步（20.4）', () => {
   });
 
   it('角色：换上来的和被换掉的同名（世界选项定了主角的名字）就用回原来的 id，留下的角色的关系还接得上', async () => {
-    const worldId = await setup({ protagonistName: '阿远' });
+    const worldId = await setup({ cast: { count: 2, protagonistName: '阿远' } });
     let w = await world(worldId);
     const hero = w.characters.find((x) => x.role === 'protagonist');
     const lin = w.characters.find((x) => x.role !== 'protagonist');

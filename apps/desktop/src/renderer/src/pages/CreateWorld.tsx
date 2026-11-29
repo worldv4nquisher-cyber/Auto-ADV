@@ -1,7 +1,18 @@
-import type { AssetEstimate, GenesisOptions } from '@auto-adv/engine/api';
-import { GENESIS_PRESETS, GENESIS_STEPS, type GenesisPresetId, ROLE_LABELS } from '@auto-adv/schema';
-import { useEffect, useState } from 'react';
-import { Button, Card, cx, Field, Input, PageHeader, Select, Textarea, useToast } from '../components/ui.tsx';
+import type { AssetEstimate } from '@auto-adv/engine/api';
+import {
+  GENESIS_PRESETS,
+  GENESIS_STEPS,
+  type GenesisMode,
+  GenesisOptions,
+  type GenesisPresetId,
+  ROLE_LABELS,
+  stopSteps,
+  WIZARD_STOPS,
+  type WizardStopId,
+} from '@auto-adv/schema';
+import { useEffect, useRef, useState } from 'react';
+import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StopsPicker } from '../components/genesis.tsx';
+import { Button, Card, cx, Field, Input, PageHeader, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useGenesis } from '../lib/genesis.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -9,29 +20,54 @@ import { useSettings } from '../lib/settings.tsx';
 
 export function CreateWorldPage() {
   const { navigate } = useRouter();
-  const { settings } = useSettings();
+  const { settings, refresh } = useSettings();
   const genesis = useGenesis();
   const toast = useToast();
   const [seed, setSeed] = useState('');
   const [title, setTitle] = useState('');
   const [preset, setPreset] = useState<GenesisPresetId>('random');
   const [more, setMore] = useState(false);
-  const [opts, setOpts] = useState<GenesisOptions>({ characterCount: 3, rating: 'teen' });
+  const [mode, setMode] = useState<GenesisMode>('oneClick');
+  const [stops, setStops] = useState<WizardStopId[]>(WIZARD_STOPS.map((s) => s.id));
+  const [opts, setOpts] = useState<GenesisOptions>(() => GenesisOptions.parse({}));
   const [busy, setBusy] = useState(false);
+  // 设置里的默认值（创建方式、停靠点、更多世界选项）：页面打开时填一次
+  const inited = useRef(false);
+  useEffect(() => {
+    if (!settings || inited.current) return;
+    inited.current = true;
+    setMode(settings.genesis.mode);
+    setStops(settings.genesis.stops);
+    setOpts(defaultOptions(settings.genesis.defaults));
+  }, [settings]);
 
   const route = settings?.roles.worldgen ?? settings?.roles.default;
   const routeName = route
     ? `${settings?.endpoints.find((e) => e.id === route.endpointId)?.name ?? '?'} / ${route.model}`
     : null;
+  // 每一步的模型和附加要求不存进默认值（设置里另有一张表）
+  const changedFromDefault = !!settings && JSON.stringify(defaultOptions(opts)) !== JSON.stringify(defaultOptions(settings.genesis.defaults));
+  const stopSet = stopSteps(mode === 'wizard' ? stops : []);
 
   const create = async () => {
     setBusy(true);
     try {
-      const worldId = await genesis.create({ seed, title: title.trim() || undefined, preset, options: opts });
+      const worldId = await genesis.create({ seed, title: title.trim() || undefined, preset, options: opts, mode, ...(mode === 'wizard' ? { stops } : {}) });
       navigate({ page: 'world', worldId });
     } catch (err) {
       toast('err', errorMessage(err));
       setBusy(false);
+    }
+  };
+
+  const saveDefaults = async () => {
+    try {
+      const d = defaultOptions(opts);
+      await engine.call('saveGenesisSettings', { settings: { defaults: isBlankOptions(d) ? null : d } });
+      await refresh();
+      toast('ok', '以后新建世界默认按这些选项填');
+    } catch (err) {
+      toast('err', errorMessage(err));
     }
   };
 
@@ -49,7 +85,34 @@ export function CreateWorldPage() {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto grid max-w-5xl grid-cols-[1fr_280px] gap-6 px-8 py-8">
           <div className="space-y-5">
-            <Field label="灵感（可以留空）">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted">怎么建</span>
+              <div className="grid grid-cols-3 gap-2" data-testid="genesis-mode">
+                {(Object.keys(GENESIS_MODE_NAMES) as GenesisMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    data-mode={m}
+                    onClick={() => setMode(m)}
+                    className={cx(
+                      'rounded-lg border px-3 py-2 text-left transition-colors',
+                      mode === m ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
+                    )}
+                  >
+                    <div className="text-sm font-medium">{GENESIS_MODE_NAMES[m].name}</div>
+                    <div className="mt-0.5 text-xs leading-snug text-muted">{GENESIS_MODE_NAMES[m].hint}</div>
+                  </button>
+                ))}
+              </div>
+              {mode === 'wizard' && (
+                <div className="mt-1 flex items-center gap-3">
+                  <span className="shrink-0 text-xs text-faint">写完这几块停下来给你看：</span>
+                  <StopsPicker value={stops} onChange={setStops} />
+                </div>
+              )}
+            </div>
+
+            <Field label={mode === 'manual' ? '灵感（可以留空；之后让 AI 写的时候会参考）' : '灵感（可以留空）'}>
               <Textarea
                 data-testid="seed"
                 rows={4}
@@ -81,8 +144,8 @@ export function CreateWorldPage() {
               </div>
             </div>
 
-            <Field label="世界名（可以留空，自动起名）">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="自动起名" />
+            <Field label={mode === 'manual' ? '世界名' : '世界名（可以留空，自动起名）'}>
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={mode === 'manual' ? '新世界' : '自动起名'} data-testid="world-title" />
             </Field>
 
             <Card>
@@ -90,90 +153,65 @@ export function CreateWorldPage() {
                 type="button"
                 className="flex w-full items-center justify-between px-5 py-3 text-sm text-muted hover:text-fg"
                 onClick={() => setMore((m) => !m)}
+                data-testid="more-options"
               >
-                <span>更多世界选项</span>
+                <span>
+                  更多世界选项
+                  <span className="ml-2 text-xs text-faint">按步骤分组，都可以不填；填了的就是定了的，AI 照着写</span>
+                </span>
                 <span>{more ? '收起' : '展开'}</span>
               </button>
               {more && (
-                <div className="grid grid-cols-2 gap-4 border-t border-line px-5 py-5">
-                  <Field label="主角名字" hint="你在故事里扮演的角色；留空自动生成">
-                    <Input
-                      value={opts.protagonistName ?? ''}
-                      onChange={(e) => setOpts({ ...opts, protagonistName: e.target.value || undefined })}
-                      placeholder="自动生成"
-                    />
-                  </Field>
-                  <Field label="其他角色数量">
-                    <Select
-                      value={opts.characterCount ?? 3}
-                      onChange={(e) => setOpts({ ...opts, characterCount: Number(e.target.value) })}
-                    >
-                      {[1, 2, 3, 4, 5, 6].map((n) => (
-                        <option key={n} value={n}>
-                          {n} 个
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="主角设定" className="col-span-2">
-                    <Input
-                      value={opts.protagonistDescription ?? ''}
-                      onChange={(e) => setOpts({ ...opts, protagonistDescription: e.target.value || undefined })}
-                      placeholder="例如：刚转学来的高二学生，有一台旧相机"
-                    />
-                  </Field>
-                  <Field label="内容分级">
-                    <Select
-                      value={opts.rating ?? 'teen'}
-                      onChange={(e) => setOpts({ ...opts, rating: e.target.value as GenesisOptions['rating'] })}
-                    >
-                      <option value="all">全年龄</option>
-                      <option value="teen">青少年</option>
-                      <option value="mature">成人向</option>
-                    </Select>
-                  </Field>
-                  <div />
-                  <Field label="其他要求" className="col-span-2">
-                    <Textarea
-                      rows={2}
-                      value={opts.notes ?? ''}
-                      onChange={(e) => setOpts({ ...opts, notes: e.target.value || undefined })}
-                      placeholder="例如：不要超自然元素；角色名用日式名字"
-                    />
-                  </Field>
+                <div className="border-t border-line">
+                  <GenesisOptionsForm value={opts} onChange={setOpts} settings={settings} />
+                  <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
+                    <Button size="sm" variant="ghost" onClick={() => setOpts(GenesisOptions.parse({}))}>
+                      全部清空
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={!changedFromDefault} onClick={() => void saveDefaults()} data-testid="options-save-default">
+                      存为默认
+                    </Button>
+                  </div>
                 </div>
               )}
             </Card>
 
             <div className="flex items-center gap-3">
-              <Button variant="primary" data-testid="create-world" loading={busy} disabled={!route} onClick={create}>
-                创建世界
+              <Button variant="primary" data-testid="create-world" loading={busy} disabled={!route && mode !== 'manual'} onClick={create}>
+                {mode === 'manual' ? '建一个空世界' : mode === 'wizard' ? '开始向导' : '创建世界'}
               </Button>
-              {!route && <span className="text-xs text-err">还没有给「默认」职责指定模型</span>}
+              {!route && mode !== 'manual' && <span className="text-xs text-err">还没有给「默认」职责指定模型</span>}
             </div>
           </div>
 
           <div className="space-y-3">
             <Card className="p-5">
-              <div className="text-xs font-medium text-muted">将会生成</div>
-              <ol className="mt-3 space-y-2">
-                {GENESIS_STEPS.map((s, i) => (
-                  <li key={s.id} className="flex gap-2 text-sm">
-                    <span className="w-4 text-faint">{i + 1}</span>
-                    <span>
-                      {s.name}
-                      <span className="ml-1.5 text-xs text-faint">{s.hint}</span>
-                    </span>
-                  </li>
-                ))}
-              </ol>
+              <div className="text-xs font-medium text-muted">{mode === 'manual' ? '建好以后' : '将会生成'}</div>
+              {mode === 'manual' ? (
+                <p className="mt-3 text-sm leading-relaxed text-muted">
+                  不调模型，直接建一个空世界（上面填了的选项先写进去）。每一块都可以自己写，想让 AI 写哪块就在世界页点一下，也可以让 AI 加一个角色、地点或设定。
+                </p>
+              ) : (
+                <ol className="mt-3 space-y-2">
+                  {GENESIS_STEPS.map((s, i) => (
+                    <li key={s.id} className="flex gap-2 text-sm">
+                      <span className="w-4 text-faint">{i + 1}</span>
+                      <span>
+                        {s.name}
+                        <span className="ml-1.5 text-xs text-faint">{s.hint}</span>
+                        {stopSet.has(s.id) && <span className="ml-1.5 text-[11px] text-accent-strong">停下来看</span>}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </Card>
-            <UsageEstimate characterCount={opts.characterCount ?? 3} />
-            {routeName && (
+            {mode !== 'manual' && <UsageEstimate options={opts} />}
+            {routeName && mode !== 'manual' && (
               <p className="px-1 text-xs leading-relaxed text-faint">
                 使用模型：{routeName}
                 <br />
-                （{settings?.roles.worldgen ? ROLE_LABELS.worldgen.name : `${ROLE_LABELS.default.name}职责`}，可在设置 → 职责路由里修改）
+                （{settings?.roles.worldgen ? ROLE_LABELS.worldgen.name : `${ROLE_LABELS.default.name}职责`}，可在设置 → 职责路由里修改；每一步另选的在"更多世界选项"里）
               </p>
             )}
           </div>
@@ -195,19 +233,21 @@ const money = ([a, b]: [number, number], currency: string) => (a === b ? cash(a,
  * 创世前估算新世界的素材用量（6.5、18.3）：按素材设置和角色数量，给出图片张数、音乐首数、每拍念的字数；
  * 设置里填了单价就折算成钱。估算是可选的，设置里没打开就不显示。
  */
-function UsageEstimate({ characterCount }: { characterCount: number }) {
+function UsageEstimate({ options }: { options: GenesisOptions }) {
   const { navigate } = useRouter();
   const [est, setEst] = useState<AssetEstimate | null>(null);
+  // 估算在本地算，很快；选项一变就重新算
+  const key = JSON.stringify(options);
   useEffect(() => {
     let live = true;
-    engine.call('estimateAssets', { options: { characterCount } }).then(
+    engine.call('estimateAssets', { options: JSON.parse(key) as GenesisOptions }).then(
       (e) => live && setEst(e),
       () => live && setEst(null),
     );
     return () => {
       live = false;
     };
-  }, [characterCount]);
+  }, [key]);
   if (!est?.enabled) return null;
   const im = est.images;
   const cost = est.cost;

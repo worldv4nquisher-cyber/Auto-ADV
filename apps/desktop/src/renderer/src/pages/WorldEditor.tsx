@@ -31,7 +31,6 @@ import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
 import { BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
-import { useSettings } from '../lib/settings.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 
 // ───────────── 上下文 ─────────────
@@ -309,8 +308,8 @@ interface PanelProps<T> {
 
 export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDiscard, view, form, save, actions, className, editClassName, partKey, wholeLock, reroll }: PanelProps<T>) {
   const { world, setDirty, onSaved } = useEdit();
-  const { settings } = useSettings();
-  const autoLock = settings?.editor.autoLock ?? true;
+  // 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）
+  const autoLock = world.editor.autoLock;
   const toast = useToast();
   const [editing, setEditing] = useState(!!isNew);
   const [draft, setDraft] = useState<T>(value);
@@ -608,7 +607,7 @@ export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: Wor
 export function Modal({ children, onClose, testId, wide }: { children: ReactNode; onClose: () => void; testId?: string; wide?: boolean }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6" onClick={onClose}>
-      <Card className={cx('w-full p-6', wide ? 'max-w-3xl' : 'max-w-lg')} onClick={(e) => e.stopPropagation()} data-testid={testId}>
+      <Card className={cx('max-h-full w-full overflow-y-auto p-6', wide ? 'max-w-3xl' : 'max-w-lg')} onClick={(e) => e.stopPropagation()} data-testid={testId}>
         {children}
       </Card>
     </div>
@@ -627,6 +626,9 @@ export function RerollDialog({
   run,
   onConfirm,
   testId = 'reroll-dialog',
+  confirmLabel = '重抽',
+  runningLabel = '正在重写',
+  placeholder = '比如：反派再狠一点、更像个老水手',
 }: {
   title: string;
   detail: ReactNode;
@@ -635,6 +637,9 @@ export function RerollDialog({
   run?: (note: string, onChars: (n: number) => void, signal: AbortSignal) => Promise<void>;
   onConfirm?: (note: string) => void;
   testId?: string;
+  confirmLabel?: string;
+  runningLabel?: string;
+  placeholder?: string;
 }) {
   const toast = useToast();
   const [note, setNote] = useState('');
@@ -661,21 +666,21 @@ export function RerollDialog({
       <div className="mb-2 text-base font-semibold">{title}</div>
       <p className="text-sm leading-relaxed text-muted">{detail}</p>
       <Field label="这次的要求（可以不写）" className="mt-4">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="比如：反派再狠一点、更像个老水手" data-testid="reroll-note" autoFocus />
+        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={placeholder} data-testid="reroll-note" autoFocus />
       </Field>
       {extra}
       <div className="mt-5 flex items-center justify-end gap-2">
         {chars !== null && (
           <span className="mr-auto flex items-center gap-2 text-xs text-faint">
             <Spinner className="size-3" />
-            正在重写…… {chars} 字
+            {runningLabel}…… {chars} 字
           </span>
         )}
         <Button variant="ghost" onClick={() => (chars !== null ? ctrl.current?.abort() : onClose())}>
           {chars !== null ? '停止' : '取消'}
         </Button>
         <Button variant="primary" loading={chars !== null} onClick={() => void go()} data-testid="reroll-confirm">
-          重抽
+          {confirmLabel}
         </Button>
       </div>
     </Modal>
@@ -741,10 +746,9 @@ function RenameDialog({ from, to, hits, onDone }: { from: string; to: string; hi
 /** 保存角色、地点时处理改名：按设置问不问、换哪些。返回 null 表示不保存（关掉了对话框）。 */
 function useRename(kind: 'character' | 'location', id: string, oldName: string) {
   const { world } = useEdit();
-  const { settings } = useSettings();
   const [ask, setAsk] = useState<{ to: string; hits: RenameHit[]; resolve: (g: string[] | 'all' | null) => void } | null>(null);
   const resolveGroups = async (to: string, draft: unknown): Promise<{ groups: string[] | 'all' } | undefined | null> => {
-    const mode = settings?.editor.rename ?? 'ask';
+    const mode = world.editor.rename;
     if (!oldName || to.trim() === oldName || mode !== 'ask') return undefined;
     const hits = await engine.call('renameHits', { worldId: world.manifest.id, kind, id, to: to.trim(), draft });
     if (!hits.length) return undefined;
@@ -768,6 +772,42 @@ export class Cancelled extends Error {
 const KIND_TEXT: Record<EntityKind, string> = { character: '角色', location: '地点', lore: '设定' };
 
 /** 删掉的（或者重抽时被换掉的）角色、地点、设定，从历史里找回来。 */
+const KIND_NOUN: Record<EntityKind, string> = { character: '角色', location: '地点', lore: '设定条目' };
+
+/** 「让 AI 加一个」（20.3）：按世界里已有的内容写一个新的，直接加进世界。 */
+function AiAddButton({ kind }: { kind: EntityKind }) {
+  const { world, onSaved } = useEdit();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const noun = KIND_NOUN[kind];
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)} data-testid={`ai-add-${kind}`}>
+        让 AI 加一个
+      </Button>
+      {open && (
+        <RerollDialog
+          testId="ai-add-dialog"
+          title={`让 AI 加一个${noun}`}
+          detail={`按世界里已有的内容写一个新的${noun}，写完直接加进世界，之后可以再改。`}
+          confirmLabel="写一个"
+          runningLabel="正在写"
+          placeholder={kind === 'character' ? '比如：一个藏着秘密的反派' : kind === 'location' ? '比如：一个能躲雨的地方' : '比如：这里的货币'}
+          onClose={() => setOpen(false)}
+          run={async (note, onChars, signal) => {
+            const r = await engine.stream('addEntity', { worldId: world.manifest.id, kind, ...(note ? { note } : {}) }, (c) => onChars(c.chars), signal);
+            onSaved(r.world);
+            const list: { id: string; name?: string; title?: string }[] =
+              kind === 'character' ? r.world.characters : kind === 'location' ? r.world.locations : r.world.lore;
+            const item = list.find((x) => x.id === r.id);
+            toast('ok', `加了${noun}「${item?.name ?? item?.title ?? r.id}」`);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function DeletedButton({ kind }: { kind: EntityKind }) {
   const { world, onSaved } = useEdit();
   const toast = useToast();
@@ -1143,6 +1183,7 @@ export function CharactersTab() {
       {world.editable && (
         <div className="flex justify-end gap-1">
           <DeletedButton kind="character" />
+          <AiAddButton kind="character" />
           <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-character">
             添加角色
           </Button>
@@ -1440,6 +1481,7 @@ export function LocationsTab() {
       {world.editable && (
         <div className="flex justify-end gap-1">
           <DeletedButton kind="location" />
+          <AiAddButton kind="location" />
           <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-location">
             添加地点
           </Button>
@@ -1543,6 +1585,7 @@ export function LoreTab() {
       {world.editable && (
         <div className="flex justify-end gap-1">
           <DeletedButton kind="lore" />
+          <AiAddButton kind="lore" />
           <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-lore">
             添加设定
           </Button>

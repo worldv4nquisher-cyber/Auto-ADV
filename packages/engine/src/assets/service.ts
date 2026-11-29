@@ -43,7 +43,7 @@ import {
   scanLibrary,
 } from './bgm.ts';
 import { anchorBottom, checkAlpha, checkFraming, hasTransparentBackdrop, keyOut } from './cutout.ts';
-import { type AssetFocus, inputHashOf, type PlannedSlot, planAssets, priorityOf, slotState, wantsWork } from './plan.ts';
+import { type AssetFocus, inputHashOf, type PlannedSlot, planWorldAssets, priorityOf, slotState, wantsWork } from './plan.ts';
 
 export type { AssetFocus } from './plan.ts';
 
@@ -64,6 +64,8 @@ interface WorldAssets {
   patch: AssetSettingsPatch;
   settings: AssetSettings;
   global: AssetSettings;
+  /** 向导停下来等你看的那一步，写出来的东西要不要马上画（设置里的 wizardAssets）。 */
+  immediate: boolean;
   plan: PlannedSlot[];
   running: Map<string, AbortController>;
   focus: AssetFocus | null;
@@ -187,7 +189,8 @@ export class AssetService {
           patch,
           settings,
           global: s.assets,
-          plan: planAssets(world, settings, index),
+          immediate: s.genesis.wizardAssets === 'immediate',
+          plan: planWorldAssets(world, settings, index, s.genesis.wizardAssets === 'immediate'),
           running: new Map(),
           focus: null,
           listeners: new Set(),
@@ -214,6 +217,7 @@ export class AssetService {
     w.world = world;
     w.patch = patch;
     w.global = s.assets;
+    w.immediate = s.genesis.wizardAssets === 'immediate';
     w.settings = mergeAssetSettings(s.assets, patch);
     this.musicReady = !!(await this.gateway.musicRoute());
     await this.syncLibrary(w);
@@ -228,7 +232,7 @@ export class AssetService {
   }
 
   private replan(w: WorldAssets) {
-    w.plan = planAssets(w.world, w.settings, w.index);
+    w.plan = planWorldAssets(w.world, w.settings, w.index, w.immediate);
     w.bgm = this.playlists(w);
     this.emit(w);
   }
