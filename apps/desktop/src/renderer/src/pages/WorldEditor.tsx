@@ -542,7 +542,7 @@ export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDi
   );
 }
 
-const REASON_TEXT: Record<HistoryEntry['reason'], string> = { edit: '你改之前', genesis: '重新生成之前', delete: '删掉之前' };
+const REASON_TEXT: Record<HistoryEntry['reason'], string> = { edit: '你改之前', genesis: '重新生成之前', delete: '删掉之前', import: '导入覆盖之前' };
 
 export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: WorldPartKey; onClose: () => void; onPick: (data: unknown) => void }) {
   const { world } = useEdit();

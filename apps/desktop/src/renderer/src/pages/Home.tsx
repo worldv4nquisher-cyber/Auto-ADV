@@ -1,6 +1,7 @@
 import type { WorldSummary } from '@auto-adv/engine/api';
 import { GENESIS_STEPS } from '@auto-adv/schema';
 import { useCallback, useEffect, useState } from 'react';
+import { usePackageImport } from '../components/share.tsx';
 import { Badge, Button, Card, cx, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, onConnectionChange } from '../lib/engine.ts';
 import { useGenesis } from '../lib/genesis.tsx';
@@ -15,9 +16,10 @@ export function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const toast = useToast();
+  const importPackage = usePackageImport();
 
-  /** 从文件夹导入世界（默认打开自带的示例世界）。 */
-  const importWorld = async () => {
+  /** 从文件夹导入世界（比如自带的示例世界、手写的世界）。 */
+  const importFolder = async () => {
     const dir = await window.autoAdv?.pickFolder('选择要导入的世界文件夹（里面有 world.json）');
     if (!dir) return;
     setImporting(true);
@@ -94,8 +96,11 @@ export function HomePage() {
               >
                 ＋ 新建世界
               </Button>
-              <Button data-testid="import-world" loading={importing} onClick={() => void importWorld()}>
+              <Button data-testid="import-world" onClick={() => importPackage()} title="导入别人分享的 .advworld（也可以直接拖进窗口、双击打开）">
                 导入世界
+              </Button>
+              <Button variant="ghost" data-testid="import-world-folder" loading={importing} onClick={() => void importFolder()} title="导入一个世界文件夹（里面有 world.json），比如自带的示例世界">
+                从文件夹导入
               </Button>
               {!ready && <span className="text-xs text-faint">新建世界要先接好模型（见下方）；导入手写的世界不需要</span>}
             </div>

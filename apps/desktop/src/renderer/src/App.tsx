@@ -104,7 +104,7 @@ export function App() {
         {route.page === 'home' && <HomePage />}
         {route.page === 'create' && <CreateWorldPage />}
         {route.page === 'world' && (
-          <WorldPage key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}`} worldId={route.worldId} initialTab={route.tab} initialScene={route.scene} />
+          <WorldPage key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}:${route.reload ?? ''}`} worldId={route.worldId} initialTab={route.tab} initialScene={route.scene} />
         )}
         {route.page === 'play' && (
           <PlayPage key={route.playthroughId} worldId={route.worldId} playthroughId={route.playthroughId} />

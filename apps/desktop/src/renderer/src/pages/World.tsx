@@ -16,6 +16,7 @@ import {
   Tabs,
   useToast,
 } from '../components/ui.tsx';
+import { ExportWorldDialog } from '../components/share.tsx';
 import { perBeatText, WorldUsageCard } from '../components/usage.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatTime, formatTokens } from '../lib/format.ts';
@@ -83,6 +84,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
   const [rerollSteps, setRerollSteps] = useState<{ steps: GenesisStepId[]; write?: boolean } | null>(null);
   const [cascade, setCascade] = useState(false);
   const [worldSettings, setWorldSettings] = useState(false);
+  const [exporting, setExporting] = useState(false);
   // 保存以后：设置成"自动重写"时，马上重写过期的步骤（锁住的保留，20.4）
   const onSaved = useCallback(
     (w: WorldDetail) => {
@@ -208,6 +210,15 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
             </Button>
             <Button variant="ghost" onClick={() => setWorldSettings(true)} data-testid="open-world-settings">
               世界设置
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={running}
+              title={running ? '生成完再导出' : '打成一个 .advworld 文件分享给别人'}
+              onClick={() => setExporting(true)}
+              data-testid="export-world"
+            >
+              导出
             </Button>
             <ConfirmButton size="md" variant="ghost" onConfirm={remove} confirmText="确认删除？" testId="delete-world">
               删除世界
@@ -494,6 +505,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
         );
       })()}
       {worldSettings && <WorldSettingsDialog world={world} onClose={() => setWorldSettings(false)} onSaved={setWorld} />}
+      {exporting && <ExportWorldDialog worldId={worldId} title={world.manifest.title} unsaved={dirty.current.size > 0} onClose={() => setExporting(false)} />}
       {dialog && (
         <StartDialog
           hasPlot={!!world.graph}

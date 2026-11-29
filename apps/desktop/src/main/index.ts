@@ -253,6 +253,51 @@ ipcMain.handle('dialog:saveJson', async (event, title: unknown, defaultName: unk
   return r.canceled ? null : (r.filePath ?? null);
 });
 
+/** 选一个世界包（.advworld；自己压缩的世界文件夹 .zip 也认）。返回 null 表示取消。 */
+ipcMain.handle('dialog:pickWorldPackage', async (event, title: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.OpenDialogOptions = {
+    title: typeof title === 'string' ? title : '选择世界包',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Auto-ADV 世界', extensions: ['advworld', 'zip'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+
+/** 选导出世界包保存到哪。defaultName 是建议的文件名（世界名）。返回 null 表示取消。 */
+ipcMain.handle('dialog:saveWorldPackage', async (event, title: unknown, defaultName: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const name = typeof defaultName === 'string' && defaultName.trim() ? defaultName.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 80) : 'world';
+  const opts: Electron.SaveDialogOptions = {
+    title: typeof title === 'string' ? title : '导出世界',
+    defaultPath: path.join(app.getPath('documents'), /\.advworld$/i.test(name) ? name : `${name}.advworld`),
+    filters: [{ name: 'Auto-ADV 世界', extensions: ['advworld'] }],
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  return r.canceled ? null : (r.filePath ?? null);
+});
+
+// ── 双击 .advworld 打开应用进入导入（20.9）：Windows、Linux 从命令行参数拿到文件，macOS 是 open-file 事件
+let pendingOpen: string | null = null;
+const packageArg = (argv: readonly string[]) => argv.find((a) => /\.advworld$/i.test(a) && existsSync(a)) ?? null;
+
+function openPackage(file: string): void {
+  pendingOpen = file;
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win && !win.webContents.isLoading()) win.webContents.send('app:open-file');
+}
+
+/** 界面取走等着导入的文件（取一次就清掉）。 */
+ipcMain.handle('app:takeOpenedFile', () => {
+  const f = pendingOpen;
+  pendingOpen = null;
+  return f;
+});
+
 /** 界面请求连接引擎：建一条新的 MessageChannel，两端分别交给引擎和界面，之后它们直接通信。 */
 ipcMain.on('engine:connect', (event) => {
   if (!engine) return;
@@ -293,12 +338,21 @@ if (!app.requestSingleInstanceLock()) {
   // 同时开两个会争抢同一份数据文件
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  pendingOpen = packageArg(process.argv.slice(1));
+
+  app.on('second-instance', (_event, argv) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
     }
+    const file = packageArg(argv.slice(1));
+    if (file) openPackage(file);
+  });
+
+  app.on('open-file', (event, file) => {
+    event.preventDefault();
+    if (/\.advworld$/i.test(file)) openPackage(file);
   });
 
   app.setAppUserModelId('com.autoadv.app');

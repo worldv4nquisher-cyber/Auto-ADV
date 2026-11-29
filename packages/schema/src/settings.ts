@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AssetSettings, MediaRoute } from './assets.ts';
 import { GenesisSettings } from './genesis-options.ts';
 import { UserPreset } from './presets.ts';
+import { ShareSettings } from './share.ts';
 
 /** 某个接入点上某个模型的价格，单位：每百万 token。 */
 export const ModelPricing = z.object({
@@ -128,6 +129,8 @@ export const AppSettings = z.object({
   editor: EditorSettings.prefault({}),
   /** 创世：默认的创建方式、向导停在哪几步、每一步的模型和附加要求（M5）。 */
   genesis: GenesisSettings.prefault({}),
+  /** 分享世界（20.9）：导出 .advworld 默认带什么、导入的上限。 */
+  share: ShareSettings.prefault({}),
   /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */
   presets: z
     .array(z.unknown())

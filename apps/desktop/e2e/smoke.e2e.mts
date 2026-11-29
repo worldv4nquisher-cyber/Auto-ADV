@@ -19,7 +19,8 @@
  * → 设置里的创世 → 向导（停下、重抽、继续、剩下的一口气生成完）带着更多世界选项 → 手动建空世界、让 AI 写一块、
  *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）
  * → 世界花了多少 → 设置里复制内置预设、改 → 新建世界选题材和风格（换题材时手改的留着）、创世的文本用量估算、
- *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）。
+ *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）
+ * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -29,6 +30,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ZipReader } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
 import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
 import { _electron as electron, type Page } from 'playwright-core';
@@ -394,7 +396,7 @@ try {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as unknown as typeof dialog.showOpenDialog;
   }, example);
   await page.click('[data-nav="home"]');
-  await page.click('[data-testid="import-world"]');
+  await page.click('[data-testid="import-world-folder"]');
   await page.waitForSelector('text=已导入「旧书库的约定」');
   await page.click('[data-testid="tab-plot"]');
   await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
@@ -1669,6 +1671,90 @@ try {
   assert.equal((await userPresets()).length, 5);
   await shot(page, '77-presets-imported');
   step('预设导出成文件、再导入（重名的加上「（导入）」），删掉一个');
+
+  // ── M5 第 6 步：分享世界（.advworld）
+  // 设置里的「分享」：导出默认也带周目存档，导入上限调小一点
+  await page.click('[data-testid="tab-share"]');
+  await page.waitForSelector('[data-testid="share-settings"]');
+  assert.equal(await page.isChecked('[data-testid="share-default-images"]'), true);
+  assert.equal(await page.isChecked('[data-testid="share-default-voice"]'), false);
+  assert.equal(await page.inputValue('[data-testid="share-conflict"]'), 'ask');
+  await page.check('[data-testid="share-default-playthroughs"]');
+  await page.fill('[data-testid="share-max-mb"]', '1024');
+  await shot(page, '78-share-settings');
+  await page.click('[data-testid="share-settings-save"]');
+  await page.waitForSelector('text=已保存分享设置');
+  const shareSaved = (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { share: { export: Record<string, boolean>; maxImportMB: number } }).share;
+  assert.equal(shareSaved.export.playthroughs, true);
+  assert.equal(shareSaved.maxImportMB, 1024);
+  step('设置里的分享：导出默认带周目存档、导入上限');
+
+  // 世界页「导出」：默认按设置勾好；这次也带上语音缓存（不存成默认）
+  const packageFile = path.join(dataDir, 'share', '旧书库的约定.advworld');
+  await mkdir(path.dirname(packageFile), { recursive: true });
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as unknown as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog;
+  }, packageFile);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=旧书库的约定');
+  const libraryDir = await worldDirOf('旧书库的约定');
+  const libraryFiles = (await readdir(libraryDir, { recursive: true })).map((f) => String(f).split(path.sep).join('/'));
+  const worldCount = (await readdir(path.join(dataDir, 'worlds'))).length;
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  assert.equal(await page.isChecked('[data-testid="export-part-playthroughs"]'), true, '按设置里的默认勾好');
+  assert.equal(await page.isChecked('[data-testid="export-part-history"]'), false);
+  await page.check('[data-testid="export-part-voice"]');
+  await shot(page, '79-export-dialog');
+  await page.click('[data-testid="export-go"]');
+  await page.waitForSelector('text=已导出「旧书库的约定」');
+  const zip = await ZipReader.open(packageFile);
+  const names = zip.entries.map((e) => e.name);
+  await zip.close();
+  for (const must of ['export.json', 'world.json', 'plot/outline.json', 'playthroughs/play.db']) assert.ok(names.includes(must), `包里有 ${must}`);
+  const media = libraryFiles.filter((f) => /^assets\/.+\.(png|webp|jpe?g|mp3|ogg|wav)$/i.test(f));
+  assert.ok(media.some((f) => f.startsWith('assets/voice/')), '这个世界念过台词，有语音缓存');
+  for (const f of media) assert.ok(names.includes(f), `包里有 ${f}`);
+  assert.ok(!names.some((n) => n.startsWith('.history/')), '没带历史版本');
+  assert.equal(
+    (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { share: { export: { voice: boolean } } }).share.export.voice,
+    false,
+    '没勾"以后默认这样选"，设置不变',
+  );
+  step('世界页导出 .advworld：带上图、BGM、周目存档，这次还带了语音缓存');
+
+  // 首页「导入世界」：这台电脑上已经有了，设置是"每次问"，选另存为新世界，名字后面加（2）
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="import-world"]');
+  await page.waitForSelector('[data-testid="package-import-dialog"] [data-testid="package-title"] >> text=旧书库的约定');
+  await page.waitForSelector('[data-testid="package-conflict"]');
+  assert.equal(await page.isChecked('[data-testid="package-conflict-new"]'), false);
+  assert.equal(await page.isDisabled('[data-testid="package-import-go"]'), true, '没选怎么办之前不能导入');
+  await page.check('[data-testid="package-conflict-new"]');
+  assert.equal(await page.inputValue('[data-testid="package-new-title"]'), '旧书库的约定（2）');
+  await shot(page, '80-import-dialog');
+  await page.click('[data-testid="package-import-go"]');
+  await page.waitForSelector('text=已导入「旧书库的约定（2）」');
+  await page.waitForSelector('h1:text-is("旧书库的约定（2）")');
+  await page.waitForSelector('[data-testid="playthrough"]');
+  assert.equal((await readdir(path.join(dataDir, 'worlds'))).length, worldCount + 1);
+  await shot(page, '81-imported-copy');
+  step('首页导入：已经有这个世界，另存为「旧书库的约定（2）」，周目存档也在');
+
+  // 双击 .advworld（应用开着时系统再启动一次，把文件路径交过来）：弹出导入，这次覆盖原来的
+  await app.evaluate(({ app: electronApp }, file) => {
+    electronApp.emit('second-instance', {}, ['Auto-ADV', file], '.', {});
+  }, packageFile);
+  await page.waitForSelector('[data-testid="package-import-dialog"] [data-testid="package-title"] >> text=旧书库的约定');
+  await page.check('[data-testid="package-conflict-overwrite"]');
+  await page.waitForSelector('[data-testid="package-import-go"] >> text=覆盖导入');
+  await shot(page, '82-import-overwrite');
+  await page.click('[data-testid="package-import-go"]');
+  await page.waitForSelector('text=已导入「旧书库的约定」');
+  await page.waitForSelector('h1:text-is("旧书库的约定")');
+  assert.equal((await readdir(path.join(dataDir, 'worlds'))).length, worldCount + 1, '覆盖的不多出一个');
+  step('双击打开 .advworld：弹出导入，覆盖原来的世界');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

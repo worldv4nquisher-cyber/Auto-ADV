@@ -11,3 +11,4 @@ export * from './plot.ts';
 export * from './custom-api.ts';
 export * from './comfy.ts';
 export * from './assets.ts';
+export * from './share.ts';

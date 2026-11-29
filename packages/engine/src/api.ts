@@ -11,6 +11,8 @@ import type {
   AssetSettingsPatch,
   EditorSettings,
   EditorSettingsPatch,
+  ExportParts,
+  ShareSettings,
   AssetToggle,
   BgmSource,
   Capabilities,
@@ -88,6 +90,8 @@ export interface SettingsView {
   genesis: GenesisSettings;
   /** 题材和风格预设（20.7）：内置的在前，然后是你自己的。 */
   presets: PresetView[];
+  /** 分享世界（20.9）：导出默认带什么、导入的上限。 */
+  share: ShareSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -532,6 +536,61 @@ export interface CreateWorldParams {
   stops?: WizardStopId[];
 }
 
+/** 导出 .advworld（20.9）。 */
+export interface ExportWorldParams {
+  worldId: string;
+  /** 保存到哪（完整路径，不是 .advworld 结尾的会补上）。 */
+  file: string;
+  /** 这次带哪些部分；没给的按设置里的默认。 */
+  parts?: Partial<ExportParts>;
+  /** 把这次的选择存成默认。 */
+  remember?: boolean;
+}
+
+export interface ExportWorldResult {
+  file: string;
+  /** 包里的文件数。 */
+  files: number;
+  bytes: number;
+}
+
+/** 打开一个 .advworld 看一眼（还没导入）。 */
+export interface WorldPackageInfo {
+  id: string;
+  title: string;
+  /** 包里带了哪些部分。 */
+  parts: ExportParts;
+  files: number;
+  /** 解压以后多大。 */
+  bytes: number;
+  appVersion: string | null;
+  exportedAt: string | null;
+  /** 世界格式里没有、不会导入的文件。 */
+  skipped: string[];
+  /** 这台电脑上已经有这个世界（同一个 id）：导入时要选另存为新世界还是覆盖。 */
+  exists: { title: string } | null;
+}
+
+export interface ImportWorldPackageParams {
+  path: string;
+  /** 已经有这个世界时：new 另存为一个新世界（换新 id），overwrite 覆盖原来的。不给就按设置里的（设置是"每次问"时报错）。 */
+  conflict?: 'new' | 'overwrite';
+  /** 另存为新世界时用的名字；不给就在原来的名字后面加"（2）"。 */
+  title?: string;
+}
+
+export interface ImportWorldPackageResult {
+  world: WorldSummary;
+  /** 校验不过、没有导入的文件，和导出以后被改过的文件。 */
+  problems: string[];
+  /** 世界格式里没有、没解压的文件。 */
+  skipped: string[];
+  /** 导入以后检查出的问题有几个（世界页上能看到）。 */
+  issues: number;
+  /** 覆盖了原来的世界。 */
+  replaced: boolean;
+}
+
 export interface SavePresetParams {
   /** 不给是新建。 */
   id?: string;
@@ -921,6 +980,7 @@ export type EngineContract = {
   saveEditorSettings: Unary<{ settings: Partial<EditorSettings> }, void>;
   /** 创世设置：只给要改的项也行。 */
   saveGenesisSettings: Unary<{ settings: Partial<GenesisSettings> }, void>;
+  saveShareSettings: Unary<{ settings: Partial<ShareSettings> }, void>;
   /** 这个世界一共花了多少（20.8）。 */
   worldUsage: Unary<{ worldId: string }, WorldUsage>;
   /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
@@ -962,6 +1022,9 @@ export type EngineContract = {
   deleteWorld: Unary<{ id: string }, void>;
   /** 从文件夹导入一个世界（例如 examples/worlds/ 里的示例）。 */
   importWorld: Unary<{ path: string }, WorldSummary>;
+  exportWorld: Unary<ExportWorldParams, ExportWorldResult>;
+  inspectWorldPackage: Unary<{ path: string }, WorldPackageInfo>;
+  importWorldPackage: Unary<ImportWorldPackageParams, ImportWorldPackageResult>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */

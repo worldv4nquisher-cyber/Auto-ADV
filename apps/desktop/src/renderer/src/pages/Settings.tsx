@@ -8,6 +8,8 @@ import {
   type CustomApi,
   DEFAULT_MOODS,
   type EditorSettings,
+  EXPORT_PART_NAMES,
+  EXPORT_PARTS,
   type GenesisOptions,
   GenesisSettings,
   MEDIA_ROLE_APIS,
@@ -18,6 +20,7 @@ import {
   ROLE_LABELS,
   type RoleId,
   type RoleRoute,
+  ShareSettings,
   type VoiceDef,
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -30,7 +33,7 @@ import { AssetSettingsForm } from './AssetSettingsForm.tsx';
 import { ComfyEditor } from './ComfyEditor.tsx';
 import { CustomApiEditor, defaultCustomApi } from './CustomApiEditor.tsx';
 
-type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'about';
+type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'share' | 'about';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('endpoints');
@@ -50,6 +53,7 @@ export function SettingsPage() {
               { value: 'genesis', label: '创世' },
               { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
+              { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
             ]}
           />
@@ -62,6 +66,7 @@ export function SettingsPage() {
         {tab === 'genesis' && <GenesisSettingsTab />}
         {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
+        {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
       </div>
     </div>
@@ -1085,6 +1090,125 @@ const EDITOR_DEFAULTS: EditorSettings = {
   sceneMaxBeats: 8,
   trialAsk: true,
 };
+
+const SHARE_DEFAULTS = ShareSettings.parse({});
+
+/** 分享世界（20.9）：导出默认带什么、导入的上限。 */
+function ShareSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<ShareSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.share);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: ShareSettings) => {
+    try {
+      await engine.call('saveShareSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存分享设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.share);
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">
+        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入世界」，或者把文件拖进窗口、双击打开。
+      </p>
+      <Card className="space-y-5 p-5" data-testid="share-settings">
+        <div>
+          <div className="text-sm font-medium">导出时默认带上</div>
+          <p className="mt-1 text-xs leading-relaxed text-faint">
+            世界本身（简报、风格、世界观、角色、地点、设定集、数值、剧情图、剧本、开场）总是带。导出时还能临时改，也能在那里勾"以后默认这样选"。
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {EXPORT_PARTS.map((id) => (
+              <label key={id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2.5 hover:border-line-strong">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={draft.export[id]}
+                  onChange={(e) => setDraft({ ...draft, export: { ...draft.export, [id]: e.target.checked } })}
+                  data-testid={`share-default-${id}`}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm">{EXPORT_PART_NAMES[id].name}</span>
+                  <span className="mt-0.5 block text-xs leading-relaxed text-faint">{EXPORT_PART_NAMES[id].hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">导入</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">包解压以后最大多少</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">超过的整个不导入，免得坏掉的、或者故意做大的包把硬盘塞满。带了很多图和语音的世界可以调大。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={1}
+              max={4000}
+              className="w-24"
+              value={draft.maxImportMB}
+              onChange={(e) => setDraft({ ...draft, maxImportMB: clamp(e.target.value, 1, 4000) })}
+              data-testid="share-max-mb"
+            />
+            MB
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">包里最多多少个文件</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">一般的世界几百到几千个文件（每张图、每句语音一个）。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={100}
+              max={65535}
+              className="w-24"
+              value={draft.maxImportFiles}
+              onChange={(e) => setDraft({ ...draft, maxImportFiles: clamp(e.target.value, 100, 65535) })}
+              data-testid="share-max-files"
+            />
+            个
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">这台电脑上已经有这个世界时</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              比如把自己导出的世界再导入一次。另存为新世界：两个都留着，导入的换个名字；覆盖：用包里的替换，改之前的存进历史版本，包里没带的周目、图片、音乐留着原来的。
+            </p>
+          </div>
+          <Select
+            className="w-36 shrink-0"
+            value={draft.conflict}
+            onChange={(e) => setDraft({ ...draft, conflict: e.target.value as ShareSettings['conflict'] })}
+            data-testid="share-conflict"
+          >
+            <option value="ask">每次问我</option>
+            <option value="new">另存为新世界</option>
+            <option value="overwrite">覆盖原来的</option>
+          </Select>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(SHARE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SHARE_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="share-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
 
 function EditorSettingsTab() {
   const { settings, refresh } = useSettings();

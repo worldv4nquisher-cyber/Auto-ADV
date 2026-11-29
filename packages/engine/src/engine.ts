@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   ComfyImageClient,
@@ -18,6 +20,8 @@ import {
   EditorSettings,
   EditorSettingsPatch,
   type Endpoint,
+  ExportParts,
+  ShareSettings,
   GENESIS_STEPS,
   GenesisOptions,
   type GenesisOptionsInput,
@@ -50,7 +54,12 @@ import type {
   WorldDetail,
   WorldSummary,
   EngineContract,
+  ExportWorldParams,
+  ExportWorldResult,
   FetchModelsParams,
+  ImportWorldPackageParams,
+  ImportWorldPackageResult,
+  WorldPackageInfo,
   PlaygroundChatParams,
   PlaygroundResult,
   ProbeChunk,
@@ -84,6 +93,7 @@ import { inWorld, inWorldGen } from './llm/scope.ts';
 import { PlayService } from './play/runtime.ts';
 import { checkWorldPlot } from './plot/session.ts';
 import { assertWorldId, type WorldData, type WorldPartKey, WorldStore } from './world/store.ts';
+import { exportWorldPackage, keepLocalSettings, keepMedia, type PackageFileKind, snapshotReplaced, WorldPackage } from './world/package.ts';
 import {
   allRevs,
   changedPaths,
@@ -103,7 +113,7 @@ import {
 import type { CallContext, Handlers } from './rpc/index.ts';
 import { endpointKeyId, type SecretStore } from './secrets.ts';
 import { SettingsStore } from './settings-store.ts';
-import { fromCallback, shortId } from './util.ts';
+import { fromCallback, SerialQueue, shortId } from './util.ts';
 
 export const ENGINE_VERSION = '0.1.0';
 
@@ -137,6 +147,8 @@ export class Engine {
   readonly play: PlayService;
   readonly assets: AssetService;
   readonly voice: VoiceService;
+  /** 导入世界包一个一个来。 */
+  private readonly importQueue = new SerialQueue();
 
   constructor(opts: EngineOptions) {
     this.dataDir = opts.dataDir;
@@ -211,6 +223,7 @@ export class Engine {
       editor: s.editor,
       genesis: s.genesis,
       presets: listPresets(s.presets),
+      share: s.share,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -351,6 +364,14 @@ export class Engine {
   async saveGenesisSettings(settings: Partial<GenesisSettings>): Promise<void> {
     await this.settings.update((s) => ({ ...s, genesis: GenesisSettings.parse({ ...s.genesis, ...settings }) }));
     if (settings.wizardAssets !== undefined) await this.assets.refreshAll();
+  }
+
+  /** 分享世界的设置（20.9）：只给要改的项也行。 */
+  async saveShareSettings(settings: Partial<ShareSettings>): Promise<void> {
+    await this.settings.update((s) => ({
+      ...s,
+      share: ShareSettings.parse({ ...s.share, ...settings, ...(settings.export ? { export: { ...s.share.export, ...settings.export } } : {}) }),
+    }));
   }
 
   /** 画一张小图试试图像职责。 */
@@ -1012,6 +1033,131 @@ export class Engine {
     return this.summarize(await this.worlds.load(id));
   }
 
+  /** 导出 .advworld（20.9）。 */
+  async exportWorld(p: ExportWorldParams): Promise<ExportWorldResult> {
+    assertWorldId(p.worldId);
+    if (!path.isAbsolute(p.file)) throw new Error('请给出完整的保存路径');
+    if (this.genesis.isRunning(p.worldId)) throw new Error('这个世界还在生成，生成完再导出');
+    const s = await this.settings.get();
+    const parts = ExportParts.parse({ ...s.share.export, ...p.parts });
+    if (p.remember) await this.saveShareSettings({ export: parts });
+    const manifest = await this.worlds.getManifest(p.worldId);
+    const file = /\.advworld$/i.test(p.file) ? p.file : `${p.file}.advworld`;
+    return exportWorldPackage({
+      worldDir: this.worlds.dir(p.worldId),
+      manifest,
+      parts,
+      file,
+      appVersion: ENGINE_VERSION,
+      tmpDir: path.join(this.dataDir, 'tmp'),
+    });
+  }
+
+  private async importLimits() {
+    const s = (await this.settings.get()).share;
+    return { maxBytes: s.maxImportMB * 1024 * 1024, maxFiles: s.maxImportFiles };
+  }
+
+  /** 这个 id 的世界在这台电脑上有没有。 */
+  private async existing(id: string): Promise<{ title: string } | null> {
+    if (!/^[a-z0-9_]{1,64}$/.test(id)) return null;
+    const m = await this.worlds.readManifest(id).catch(() => null);
+    if (m) return { title: m.title };
+    return (await fs.stat(this.worlds.dir(id)).catch(() => null)) ? { title: id } : null;
+  }
+
+  /** 打开一个 .advworld 看一眼：带了什么、有多大、这台电脑上有没有这个世界。 */
+  async inspectWorldPackage(file: string): Promise<WorldPackageInfo> {
+    if (!path.isAbsolute(file)) throw new Error('请给出文件的完整路径');
+    const pkg = await WorldPackage.open(file, await this.importLimits());
+    try {
+      return { ...pkg.info, exists: await this.existing(pkg.info.id) };
+    } finally {
+      await pkg.close();
+    }
+  }
+
+  /**
+   * 导入 .advworld（20.9）：先解压到临时目录、逐个校验，再放到位。
+   * 已经有这个世界时按 conflict：另存为新世界（换新 id），或者覆盖原来的。
+   * 覆盖时：改之前的内容存进历史版本；包里没带的周目存档、图片、音乐、语音缓存留着原来的。
+   */
+  async importWorldPackage(p: ImportWorldPackageParams): Promise<ImportWorldPackageResult> {
+    if (!path.isAbsolute(p.path)) throw new Error('请给出文件的完整路径');
+    return this.importQueue.run(async () => {
+      const pkg = await WorldPackage.open(p.path, await this.importLimits());
+      const root = this.worlds.root;
+      const tmp = path.join(root, `.import-${randomBytes(6).toString('hex')}`);
+      try {
+        await fs.mkdir(root, { recursive: true });
+        // 上次没收拾干净的临时目录（比如导入到一半应用被关了）
+        for (const name of await fs.readdir(root)) {
+          if (/^\.(import|replaced)-/.test(name)) await fs.rm(path.join(root, name), { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+        }
+        const exists = await this.existing(pkg.info.id);
+        // 没说怎么办时按设置；设置是"每次问"就要说
+        const rule = (await this.settings.get()).share.conflict;
+        const conflict = p.conflict ?? (rule === 'ask' ? null : rule);
+        if (exists && !conflict) throw new Error(`这台电脑上已经有这个世界（「${exists.title}」）：选另存为新世界，还是覆盖原来的`);
+        const overwrite = !!exists && conflict === 'overwrite';
+        let id = pkg.info.id;
+        if (!overwrite) {
+          const base = /^[a-z0-9_]{1,64}$/.test(id) ? id.slice(0, 56) : 'world';
+          const taken = new Set(await fs.readdir(root));
+          id = base;
+          for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
+        }
+        await fs.mkdir(tmp);
+        // 另存为新世界：名字也换一个，首页上分得清
+        const title = exists && !overwrite ? (p.title?.trim().slice(0, 80) || `${pkg.info.title}（2）`) : undefined;
+        const { problems } = await pkg.extractTo(tmp, id, title);
+        const target = this.worlds.dir(id);
+        if (overwrite) {
+          // 这个世界正在做的事先停下：创世、画素材、周目的数据库
+          await this.genesis.stop(id);
+          await this.assets.closeWorld(id);
+          await this.play.closeWorld(id);
+          if (!pkg.has('playthroughs/play.db') && (await fs.stat(path.join(target, 'playthroughs')).catch(() => null))) {
+            await fs.cp(path.join(target, 'playthroughs'), path.join(tmp, 'playthroughs'), { recursive: true });
+          }
+          if (await fs.stat(path.join(target, '.history')).catch(() => null)) {
+            await fs.cp(path.join(target, '.history'), path.join(tmp, '.history'), { recursive: true, force: false, errorOnExist: false });
+          }
+          await snapshotReplaced(target, tmp, this.settings.peek()?.editor.historyLimit ?? 20);
+          const missing = (['images', 'bgm', 'voice'] as const).filter((k) => !pkg.info.parts[k]);
+          await keepMedia(target, tmp, new Set<PackageFileKind>(missing));
+          await keepLocalSettings(target, tmp);
+          const replaced = path.join(root, `.replaced-${randomBytes(6).toString('hex')}`);
+          await renameRetry(target, replaced);
+          try {
+            await renameRetry(tmp, target);
+            await this.worlds.load(id);
+          } catch (err) {
+            await fs.rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+            await renameRetry(replaced, target);
+            throw err;
+          }
+          await fs.rm(replaced, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+        } else {
+          await renameRetry(tmp, target);
+          try {
+            await this.worlds.load(id);
+          } catch (err) {
+            await fs.rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+            throw err;
+          }
+        }
+        const world = await this.worlds.load(id);
+        return { world: this.summarize(world), problems, skipped: pkg.info.skipped, issues: checkWorld(world).length, replaced: overwrite };
+      } catch (err) {
+        throw new Error(`导入失败：${err instanceof Error ? err.message.replace(/^导入失败：/, '') : String(err)}`);
+      } finally {
+        await pkg.close();
+        await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+      }
+    });
+  }
+
   async deleteWorld(id: string): Promise<void> {
     assertWorldId(id);
     await this.genesis.stop(id);
@@ -1131,6 +1277,7 @@ export class Engine {
       saveAssetSettings: (p) => this.saveAssetSettings(p.settings),
       saveEditorSettings: (p) => this.saveEditorSettings(p.settings),
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
+      saveShareSettings: (p) => this.saveShareSettings(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
@@ -1157,6 +1304,9 @@ export class Engine {
       deleteWorld: (p) => this.deleteWorld(p.id),
       worldUsage: (p) => this.worldUsage(p.worldId),
       importWorld: (p) => this.importWorld(p.path),
+      exportWorld: (p) => this.exportWorld(p),
+      inspectWorldPackage: (p) => this.inspectWorldPackage(p.path),
+      importWorldPackage: (p) => this.importWorldPackage(p),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),
@@ -1250,4 +1400,18 @@ function cutoutSample(): Uint8Array {
 
 function isAsyncIterable(v: unknown): boolean {
   return typeof v === 'object' && v !== null && typeof (v as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function';
+}
+
+/** 改名（Windows 上杀毒软件、索引服务可能短暂占着文件，重试几次）。 */
+async function renameRetry(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (i >= 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
+      await new Promise((r) => setTimeout(r, 100 * 2 ** i));
+    }
+  }
 }
