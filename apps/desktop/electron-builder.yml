@@ -18,6 +18,9 @@ extraResources:
   # 内置曲库（18.7）：每首的来源和授权写在 manifest.json 里
   - from: ../../resources/bgm
     to: bgm
+  # 界面用到的字体、图标、动效参数的授权全文（22.2）
+  - from: ../../resources/licenses
+    to: licenses
 # 双击 .advworld 打开应用进入导入（20.9）；图标用应用自己的
 fileAssociations:
   - ext: advworld

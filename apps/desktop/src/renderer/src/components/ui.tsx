@@ -157,7 +157,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-6 py-12 text-center">
+    <div className="panel-dashed flex flex-col items-center justify-center gap-2 rounded-2xl px-6 py-12 text-center">
       <div className="text-sm font-medium">{title}</div>
       {children && <div className="max-w-md text-sm text-muted">{children}</div>}
     </div>
@@ -201,7 +201,7 @@ export function Segmented<T extends string>({
           className={cx(
             'relative z-10 rounded-[9px] whitespace-nowrap transition-colors duration-200',
             size === 'sm' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-[13px]',
-            value === it.value ? 'text-fg' : 'text-faint hover:text-muted',
+            value === it.value ? 'text-fg' : 'text-muted/80 hover:text-fg',
           )}
         >
           {it.label}

@@ -28,16 +28,17 @@ import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions,
 import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
+import type { SettingsTab } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
 import { AppearanceTab } from './AppearanceSettings.tsx';
 import { AssetSettingsForm } from './AssetSettingsForm.tsx';
 import { ComfyEditor } from './ComfyEditor.tsx';
 import { CustomApiEditor, defaultCustomApi } from './CustomApiEditor.tsx';
 
-type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'appearance' | 'share' | 'about';
+type Tab = SettingsTab;
 
-export function SettingsPage() {
-  const [tab, setTab] = useState<Tab>('endpoints');
+export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'endpoints');
   return (
     <div className="flex h-full flex-col">
       <PageHeader
@@ -246,8 +247,8 @@ function ProbeProgress({ steps }: { steps: ProbeChunk[] }) {
           <div
             key={step}
             className={cx(
-              'flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs',
-              done ? (done.ok ? 'border-ok/30 text-ok' : 'border-line text-faint') : 'border-line text-muted',
+              'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors',
+              done ? (done.ok ? 'panel bg-ok/10 text-ok' : 'panel-dashed text-faint') : running ? 'panel text-fg' : 'panel-dashed text-muted',
             )}
           >
             {running ? <Spinner className="size-3" /> : done ? (done.ok ? '✓' : '✕') : '·'}
@@ -476,7 +477,7 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
           />
         </div>
         {remoteModels && remoteModels.length > 0 && (
-          <div className="rounded-lg border border-line bg-bg p-3">
+          <div className="panel-sunken rounded-lg p-3">
             <div className="mb-2 flex items-center gap-2">
               <span className="text-xs text-muted">服务上的模型（{remoteModels.length}），点击添加：</span>
               <Input
@@ -492,7 +493,7 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
                   key={m}
                   type="button"
                   onClick={() => addModel(m)}
-                  className="rounded-md border border-line px-2 py-1 font-mono text-xs text-muted hover:border-accent hover:text-fg"
+                  className="pill rounded-full px-2.5 py-1 font-mono text-xs text-muted hover:text-fg"
                 >
                   ＋ {m}
                 </button>
@@ -1129,7 +1130,7 @@ function ShareSettingsTab() {
           </p>
           <div className="mt-3 grid grid-cols-2 gap-2">
             {EXPORT_PARTS.map((id) => (
-              <label key={id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2.5 hover:border-line-strong">
+              <label key={id} className="choice-card flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5" data-on={draft.export[id]}>
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -1524,7 +1525,38 @@ function AboutTab() {
         ))}
       </Card>
       <BuiltinBgmCard />
+      <UiCreditsCard />
     </div>
+  );
+}
+
+/** 界面用到的第三方素材（22.2）；授权全文在安装目录的 resources/licenses 里。 */
+const UI_CREDITS: { name: string; use: string; license: string; url: string }[] = [
+  { name: 'Lucide', use: '图标', license: 'ISC（一部分图标来自 Feather，MIT）', url: 'https://lucide.dev' },
+  { name: 'Geist', use: '界面的西文字体', license: 'SIL Open Font License 1.1', url: 'https://github.com/vercel/geist-font' },
+  { name: 'Noto Serif SC（思源宋体）', use: '故事正文、标题、名字牌', license: 'SIL Open Font License 1.1', url: 'https://github.com/notofonts/noto-cjk' },
+  { name: 'ui-moments（观默）', use: '按下回弹的动效曲线、指示条的弹簧、滑块的橡皮筋', license: 'MIT', url: 'https://github.com/guanmo-ai/ui-moments' },
+];
+
+function UiCreditsCard() {
+  return (
+    <Card className="px-5 py-4 text-sm" data-testid="about-ui-credits">
+      <div className="font-medium">界面用到的第三方素材</div>
+      <p className="mt-1 text-muted">字体和图标打包在应用里，不联网。授权全文在安装目录的 resources/licenses 里。</p>
+      <ul className="mt-3 divide-y divide-line">
+        {UI_CREDITS.map((c) => (
+          <li key={c.name} className="py-2">
+            <div>
+              <a href={c.url} target="_blank" rel="noreferrer" className="hover:underline">
+                {c.name}
+              </a>
+              <span className="ml-2 text-xs text-muted">{c.use}</span>
+            </div>
+            <div className="mt-0.5 text-xs text-muted">{c.license}</div>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

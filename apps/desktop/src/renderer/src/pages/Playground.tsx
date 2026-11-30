@@ -113,7 +113,7 @@ export function PlaygroundPage({ onNavigate }: { onNavigate: (p: PageId) => void
         }
       />
       <div className="flex min-h-0 flex-1">
-        <aside className="w-72 shrink-0 space-y-4 overflow-y-auto border-r border-line px-5 py-5">
+        <aside className="glass glass-static mb-6 ml-8 w-72 shrink-0 space-y-4 overflow-y-auto rounded-2xl px-5 py-5">
           <Field label="调用方式">
             <Select value={mode} onChange={(e) => setMode(e.target.value as 'role' | 'endpoint')} data-testid="pg-mode">
               <option value="role">按职责路由</option>
@@ -205,7 +205,7 @@ export function PlaygroundPage({ onNavigate }: { onNavigate: (p: PageId) => void
               </div>
             )}
           </div>
-          <div className="border-t border-line px-8 py-4">
+          <div className="px-8 pt-2 pb-6">
             <div className="mx-auto flex max-w-3xl items-end gap-2">
               <Textarea
                 value={input}
@@ -248,7 +248,7 @@ function TurnView({ turn }: { turn: Turn }) {
   if (turn.role === 'user') {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[80%] rounded-2xl rounded-br-md bg-accent/20 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap">
+        <div className="bubble-me max-w-[80%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap">
           {turn.content}
         </div>
       </div>
@@ -258,15 +258,15 @@ function TurnView({ turn }: { turn: Turn }) {
   return (
     <div className="space-y-1.5" data-testid="pg-assistant">
       {turn.reasoning && (
-        <details className="rounded-lg border border-line bg-panel px-3 py-2 text-xs text-muted" open={turn.pending && !turn.content}>
+        <details className="panel-sunken rounded-lg px-3 py-2 text-xs text-muted" open={turn.pending && !turn.content}>
           <summary className="cursor-pointer select-none">推理过程</summary>
           <div className="mt-2 leading-relaxed whitespace-pre-wrap">{turn.reasoning}</div>
         </details>
       )}
       <div
         className={cx(
-          'rounded-2xl rounded-bl-md border border-line bg-panel px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap',
-          turn.error && 'border-err/40',
+          'panel rounded-2xl rounded-bl-md px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap',
+          turn.error && 'bg-err/8',
         )}
       >
         {turn.content}

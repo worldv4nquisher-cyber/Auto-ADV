@@ -27,7 +27,7 @@ function CgThumb({ id, label, onOpen, testId }: { id: string; label: string; onO
   return (
     <button type="button" className="group text-left" data-testid={testId} data-cg={id} onClick={onOpen}>
       <div
-        className="relative aspect-video overflow-hidden rounded-lg border border-line transition-colors group-hover:border-accent"
+        className="panel relative aspect-video overflow-hidden rounded-lg transition-shadow duration-300 group-hover:shadow-[0_0_0_1px_color-mix(in_oklab,var(--color-accent)_60%,transparent),0_0_26px_-6px_var(--color-accent)]"
         style={{ containerType: 'inline-size' }}
       >
         <CgImage id={id} />
@@ -121,8 +121,8 @@ export function CollectionView({ worldId }: { worldId: string }) {
               <li
                 key={e.id}
                 className={cx(
-                  'flex items-center gap-2 rounded-lg border px-3 py-2 text-sm',
-                  e.reached ? 'border-accent/40' : 'border-line text-faint',
+                  'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
+                  e.reached ? 'panel' : 'panel-dashed text-faint',
                 )}
                 data-testid="collection-ending"
               >
@@ -166,7 +166,7 @@ export function CollectionView({ worldId }: { worldId: string }) {
                 />
               ) : (
                 <div key={c.id} data-testid="collection-cg-locked">
-                  <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-line bg-panel-2 text-faint">
+                  <div className="panel-dashed flex aspect-video items-center justify-center rounded-lg text-faint">
                     ？？？
                   </div>
                   <div className="mt-1 text-xs text-faint">还没看到</div>

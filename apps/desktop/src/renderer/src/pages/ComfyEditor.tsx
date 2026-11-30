@@ -78,7 +78,7 @@ export function ComfyEditor({ value, onChange }: { value: ComfySettings; onChang
 
   return (
     <div className="mt-3 space-y-3 border-t border-line pt-3" data-testid="comfy-editor">
-      <div className="rounded-lg bg-bg px-3 py-2 text-xs leading-relaxed text-muted">
+      <div className="panel-sunken rounded-lg px-3 py-2 text-xs leading-relaxed text-muted">
         <div>
           工作流是 ComfyUI 里「导出（API 格式）」得到的 JSON（要先在设置里打开开发者模式）。要引擎填的地方写成占位符，整个字符串只有一个占位符时按原来的类型放（
           <code>{'"{{width}}"'}</code> 会变成数字）。内置的两个只用 ComfyUI 自带的节点，模型是职责路由里填的 checkpoint。

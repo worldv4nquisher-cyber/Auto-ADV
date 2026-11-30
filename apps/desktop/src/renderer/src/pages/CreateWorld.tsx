@@ -14,7 +14,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StopsPicker } from '../components/genesis.tsx';
 import { PresetChips, PresetEditor, styleOnly } from '../components/presets.tsx';
-import { Button, Card, cx, Field, Input, PageHeader, Textarea, useToast } from '../components/ui.tsx';
+import { Button, Card, Field, Input, PageHeader, Textarea, useToast } from '../components/ui.tsx';
 import { formatTokens } from '../lib/format.ts';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useGenesis } from '../lib/genesis.tsx';
@@ -149,10 +149,8 @@ export function CreateWorldPage({ initialSeed, initialGenre }: { initialSeed?: s
                     type="button"
                     data-mode={m}
                     onClick={() => setMode(m)}
-                    className={cx(
-                      'rounded-lg border px-3 py-2 text-left transition-colors',
-                      mode === m ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-                    )}
+                    data-on={mode === m}
+                    className="choice-card rounded-xl px-3 py-2.5 text-left"
                   >
                     <div className="text-sm font-medium">{GENESIS_MODE_NAMES[m].name}</div>
                     <div className="mt-0.5 text-xs leading-snug text-muted">{GENESIS_MODE_NAMES[m].hint}</div>

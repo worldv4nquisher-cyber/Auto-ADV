@@ -184,7 +184,7 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+        <div className="flex h-14 shrink-0 items-center gap-3 px-6">
           <Button size="sm" variant="ghost" onClick={() => navigate({ page: 'world', worldId })}>
             ‹ {world.manifest.title}
           </Button>
@@ -244,7 +244,7 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-line px-8 py-4">
+        <div className="shrink-0 px-8 pt-2 pb-5">
           <div className="mx-auto flex max-w-3xl items-end gap-2">
             <Textarea
               data-testid="play-input"
@@ -311,7 +311,7 @@ function SidePanel({
   const loc = world.locations.find((l) => l.id === view.scene.locationId);
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-panel/50 p-4">
+    <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto py-4 pr-4">
       <Card className="p-4">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-xs font-medium text-muted">场景</span>
@@ -409,7 +409,7 @@ function SidePanel({
         <div className="mt-3 space-y-2">
           {view.saves.length === 0 && <p className="text-xs text-faint">存档只记录位置，不占空间，可以随便存。</p>}
           {view.saves.map((s) => (
-            <div key={s.id} className="rounded-lg border border-line p-2.5" data-testid="save">
+            <div key={s.id} className="panel rounded-lg p-2.5" data-testid="save">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-sm">{s.name}</span>
                 <span className="shrink-0 text-[11px] text-faint">{formatTime(s.createdAt)}</span>

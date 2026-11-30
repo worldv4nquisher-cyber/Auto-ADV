@@ -21,7 +21,7 @@ import { perBeatText, WorldUsageCard } from '../components/usage.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatTime, formatTokens } from '../lib/format.ts';
 import { useGenesis } from '../lib/genesis.tsx';
-import { useRouter } from '../lib/router.tsx';
+import { useRouter, type WorldTab } from '../lib/router.tsx';
 import { useCrumb } from '../lib/shell.tsx';
 import { useAmbientBase } from '../lib/ambient.tsx';
 import { coverUrl } from '../components/world-art.tsx';
@@ -46,19 +46,9 @@ import {
   WorldviewTab,
 } from './WorldEditor.tsx';
 
-type Tab =
-  | 'overview'
-  | 'worldview'
-  | 'characters'
-  | 'locations'
-  | 'plot'
-  | 'variables'
-  | 'collection'
-  | 'assets'
-  | 'lore'
-  | 'opening';
+type Tab = WorldTab;
 
-export function WorldPage({ worldId, initialTab, initialScene }: { worldId: string; initialTab?: Tab; initialScene?: string }) {
+export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: { worldId: string; initialTab?: Tab; initialScene?: string; initialFocus?: string }) {
   const { navigate } = useRouter();
   const genesis = useGenesis();
   const toast = useToast();
@@ -114,6 +104,20 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
   useEffect(() => {
     void load();
   }, [load, genesis.finished]);
+
+  // 从命令面板跳过来：内容出来以后滚到那一块，闪一下
+  const loaded = !!world;
+  useEffect(() => {
+    if (!loaded || !initialFocus) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-panel="${CSS.escape(initialFocus)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.setAttribute('data-flash', '');
+      setTimeout(() => el.removeAttribute('data-flash'), 1800);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [loaded, initialFocus]);
 
   // 生成过程中，每完成一步（或者向导停下来等你看）就刷新一次内容
   const doneCount = GENESIS_STEPS.filter((s) => job?.steps[s.id]?.status === 'done' || job?.steps[s.id]?.status === 'review').length;
@@ -238,7 +242,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
         <div className={cx('mx-auto grid gap-6 py-6', wide ? 'max-w-[1600px] grid-cols-1 px-6' : 'max-w-6xl grid-cols-[1fr_280px] px-8')}>
           <div className="min-w-0 space-y-4">
             {review.length > 0 && (
-              <Card className="flex items-center gap-4 border-accent/40 bg-accent-soft px-5 py-3.5" data-testid="wizard-review">
+              <Card className="glass-accent flex items-center gap-4 px-5 py-3.5" data-testid="wizard-review">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium">写好了{stepNames(review)}，看一下再往下</div>
                   <p className="mt-0.5 text-xs leading-relaxed text-muted">
@@ -317,7 +321,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                 {plays.length === 0 && <p className="text-sm text-faint">还没有开始过。点右上角「开始新周目」。</p>}
                 <div className="space-y-2">
                   {plays.map((p) => (
-                    <div key={p.id} className="rounded-lg border border-line p-3" data-testid="playthrough">
+                    <div key={p.id} className="panel rounded-lg p-3" data-testid="playthrough">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-sm font-medium">{p.title}</span>
@@ -571,10 +575,8 @@ function StartDialog({
       data-testid={`mode-${value}`}
       disabled={blocked(value)}
       onClick={() => setMode(value)}
-      className={cx(
-        'flex-1 rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-        mode === value ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-      )}
+      data-on={mode === value}
+      className="choice-card flex-1 rounded-xl p-4 text-left disabled:cursor-not-allowed disabled:opacity-40"
     >
       <div className="text-sm font-medium">{title}</div>
       <p className="mt-1 text-xs leading-relaxed text-muted">{desc}</p>

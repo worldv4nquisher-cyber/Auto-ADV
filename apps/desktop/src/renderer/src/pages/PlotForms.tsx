@@ -124,7 +124,7 @@ function CondBlock({ value, onChange, ctx, depth, testId }: { value: Condition; 
       else onChange(kind === 'all' ? { all: next } : { any: next });
     };
     return (
-      <div className={cx('rounded-lg border border-line p-2', depth % 2 ? 'bg-panel' : 'bg-panel-2/60')} data-testid={testId}>
+      <div className={cx('rounded-lg p-2', depth % 2 ? 'panel-sunken' : 'panel')} data-testid={testId}>
         <div className="mb-1.5 flex items-center gap-1.5">
           {head}
           <span className="flex-1 text-[11px] text-faint">{kind === 'all' ? '下面的都成立' : kind === 'any' ? '下面的有一条成立' : '下面这条不成立'}</span>
@@ -668,7 +668,7 @@ export function SceneForm({
                 type="button"
                 onClick={() => onSelectExit(i)}
                 data-testid={`scene-exit-${i}`}
-                className="flex w-full items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-left text-xs transition-colors hover:border-line-strong hover:bg-panel-2"
+                className="choice-card flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs"
               >
                 <span className="min-w-0 flex-1 truncate">
                   → {sceneName(graph, e.to)}
@@ -822,7 +822,7 @@ export function GraphForm({ graph, readOnly, onChange }: { graph: PlotGraph; rea
               up(v ? { ...rest, [k]: v } : rest);
             };
             return (
-              <div key={t.id} className="space-y-1.5 rounded-lg border border-line p-2">
+              <div key={t.id} className="panel space-y-1.5 rounded-lg p-2">
                 <div className="flex items-center gap-1.5">
                   <Input className="h-8 text-sm" value={t.text} placeholder="埋下什么" onChange={(e) => up({ ...t, text: e.target.value })} />
                   <button type="button" className="px-1 text-xs text-faint hover:text-err" onClick={() => onChange({ ...graph, threads: graph.threads.filter((_, j) => j !== i) })}>
@@ -926,7 +926,7 @@ export function ScriptEditor({
         )}
       </div>
       {!text.trim() && (
-        <div className="rounded-lg border border-dashed border-line p-3 text-xs leading-relaxed text-faint">
+        <div className="panel-dashed rounded-lg p-3 text-xs leading-relaxed text-faint">
           这一幕现在由 AI 演出。写了剧本就照着剧本演，不调模型。
           {!readOnly && (
             <button
@@ -941,7 +941,7 @@ export function ScriptEditor({
         </div>
       )}
       {(text.trim() || text) && (
-        <div className="flex max-h-[420px] overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
+        <div className="field flex max-h-[420px] overflow-hidden rounded-lg">
           <div ref={gutter} className="shrink-0 overflow-hidden py-2 pr-2 pl-2 text-right font-mono text-[11px] leading-[18px] text-faint select-none">
             {Array.from({ length: lineCount }, (_, i) => (
               <div key={i} className={cx(bad.has(i + 1) && 'text-err')} title={bad.get(i + 1)} data-bad={bad.has(i + 1) ? 'true' : undefined}>

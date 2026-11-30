@@ -71,7 +71,7 @@ export function ExportWorldDialog({
       <p className="mt-1.5 text-sm leading-relaxed text-muted">
         把「{title}」打成一个 .{WORLD_PACKAGE_EXT} 文件，发给别人，对方在 Auto-ADV 里导入就能玩。
       </p>
-      <div className="mt-4 rounded-lg border border-line bg-bg/40 px-4 py-3 text-xs leading-relaxed text-faint">
+      <div className="panel-sunken mt-4 rounded-lg px-4 py-3 text-xs leading-relaxed text-faint">
         <span className="text-muted">总是带上：</span>
         {ALWAYS}。<br />
         <span className="text-muted">不会带上：</span>
@@ -264,7 +264,7 @@ function ImportPackageDialog({ file, onClose }: { file: string; onClose: () => v
         {baseName(file)}
       </p>
       {error && (
-        <p className="mt-4 rounded-lg border border-err/30 bg-err/8 px-4 py-3 text-sm leading-relaxed text-err" data-testid="package-import-error">
+        <p className="mt-4 rounded-lg bg-err/10 px-4 py-3 text-sm leading-relaxed text-err" data-testid="package-import-error">
           {error}
         </p>
       )}
@@ -275,7 +275,7 @@ function ImportPackageDialog({ file, onClose }: { file: string; onClose: () => v
       )}
       {info && (
         <>
-          <div className="mt-4 rounded-lg border border-line bg-bg/40 px-4 py-3">
+          <div className="panel-sunken mt-4 rounded-lg px-4 py-3">
             <div className="text-base font-semibold tracking-tight" data-testid="package-title">
               {info.title}
             </div>
@@ -361,9 +361,7 @@ function Choice({
   children?: ReactNode;
 }) {
   return (
-    <div
-      className={cx('rounded-lg border px-4 py-3 transition-colors', checked ? 'border-accent/60 bg-accent-soft/40' : 'border-line hover:border-line-strong')}
-    >
+    <div className="choice-card rounded-xl px-4 py-3" data-on={checked}>
       <label className="flex cursor-pointer items-start gap-3">
         <input type="radio" className="mt-1" checked={checked} onChange={onSelect} data-testid={testId} />
         <span className="min-w-0">
@@ -379,7 +377,7 @@ function Choice({
 function FileList({ title, hint, items, tone, testId }: { title: string; hint: string; items: string[]; tone?: 'warn'; testId?: string }) {
   const shown = items.slice(0, 50);
   return (
-    <details className="mt-4 rounded-lg border border-line px-4 py-2.5" data-testid={testId}>
+    <details className="panel mt-4 rounded-lg px-4 py-2.5" data-testid={testId}>
       <summary className={cx('cursor-pointer text-sm', tone === 'warn' ? 'text-warn' : 'text-muted')}>{title}</summary>
       <p className="mt-1.5 text-xs text-faint">{hint}</p>
       <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto font-mono text-[11px] leading-relaxed text-muted">

@@ -80,7 +80,7 @@ export function CustomApiEditor({
           )}
         </div>
       )}
-      <div className="rounded-lg bg-bg px-3 py-2 text-xs leading-relaxed text-muted">
+      <div className="panel-sunken rounded-lg px-3 py-2 text-xs leading-relaxed text-muted">
         <div>
           地址以 <code>/</code> 开头时接在接入点的 Base URL 后面。模板里用 <code>{'{{占位符}}'}</code>：JSON 请求体里整个字符串只有一个占位符时按原来的类型放（数字、布尔），
           夹在文字里时换成文字；表单（multipart）里值是 <code>{'"{{image}}"'}</code> 的字段上传图片文件，换完是空的字段不发。
@@ -124,7 +124,7 @@ function OperationEditor({
   };
   const usesJson = op.responseType === 'json' || !!poll;
   return (
-    <div className="space-y-2 rounded-lg border border-line p-3" data-testid={testId}>
+    <div className="panel space-y-2 rounded-lg p-3" data-testid={testId}>
       <div className="text-xs font-medium text-muted">{title}</div>
       <div className="flex gap-2">
         <Select value={op.method} onChange={(e) => put('method', e.target.value as CustomOperation['method'])} className="w-28 text-xs" title="请求方法">
@@ -212,7 +212,7 @@ function OperationEditor({
         异步任务：提交后返回任务 id，再反复查询直到完成
       </label>
       {poll && (
-        <div className="space-y-2 rounded-lg bg-bg p-3">
+        <div className="panel-sunken space-y-2 rounded-lg p-3">
           <Row label="任务 id">
             <Input value={poll.idPath} onChange={(e) => putPoll('idPath', e.target.value)} placeholder="提交的响应里任务 id 的位置，例如 data.task_id" className="font-mono text-xs" data-testid={`${testId}-poll-id`} />
           </Row>

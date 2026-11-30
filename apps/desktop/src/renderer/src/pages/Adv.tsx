@@ -131,6 +131,8 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
   const [cursor, setCursor] = useState(() => initialCursor(timelineOf(initial.path), initial.playthrough.id));
   const [mode, setMode] = useState<Mode>('normal');
   const [ctrl, setCtrl] = useState(false);
+  // 按住 Ctrl 一小会儿才开始快进：Ctrl+K（命令面板）这类组合键不该顺手快进几句
+  const ctrlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -348,7 +350,11 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
     const down = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Control') return setCtrl(true);
+      if (e.key === 'Control') {
+        if (!ctrlTimer.current) ctrlTimer.current = setTimeout(() => setCtrl(true), 180);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) return stopCtrl();
       if (e.key === 'Escape') {
         if (panel) setPanel(null);
         else setHidden(false);
@@ -367,10 +373,15 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         if (adv?.menu?.options[i]?.enabled) choose(i);
       }
     };
-    const up = (e: KeyboardEvent) => {
-      if (e.key === 'Control') setCtrl(false);
+    const stopCtrl = () => {
+      if (ctrlTimer.current) clearTimeout(ctrlTimer.current);
+      ctrlTimer.current = null;
+      setCtrl(false);
     };
-    const blur = () => setCtrl(false);
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'Control') stopCtrl();
+    };
+    const blur = stopCtrl;
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', blur);

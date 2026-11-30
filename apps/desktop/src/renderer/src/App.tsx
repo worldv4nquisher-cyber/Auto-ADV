@@ -1,7 +1,8 @@
 import type { PingResult, UsageSummary, WorldSummary } from '@auto-adv/engine/api';
 import { GENESIS_STEPS } from '@auto-adv/schema';
-import { ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Settings2, Square, WandSparkles, X } from 'lucide-react';
+import { ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Search, Settings2, Square, WandSparkles, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandPalette, MOD_KEY } from './components/palette.tsx';
 import { cx } from './components/ui.tsx';
 import { WorldThumb } from './components/world-art.tsx';
 import { AmbientBackdrop } from './lib/ambient.tsx';
@@ -53,6 +54,19 @@ export function App() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [worlds, setWorlds] = useState<WorldSummary[]>([]);
   const { jobs, finished } = useGenesis();
+  const [palette, setPalette] = useState(false);
+
+  // Ctrl+K（Mac 上 ⌘K）随时打开命令面板，再按一次关上
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPalette((p) => !p);
+      }
+    };
+    addEventListener('keydown', down);
+    return () => removeEventListener('keydown', down);
+  }, []);
 
   useEffect(() => {
     const check = () =>
@@ -93,7 +107,7 @@ export function App() {
     <CrumbProvider>
       <Window>
         <AmbientBackdrop />
-        <TitleBar section={SECTION[route.page]} />
+        <TitleBar section={SECTION[route.page]} onSearch={() => setPalette(true)} />
         <div className="app-body">
           <ImmersiveEdge />
           <Sidebar page={page} onPage={setPage} worlds={worlds} />
@@ -101,15 +115,22 @@ export function App() {
             {route.page === 'home' && <HomePage />}
             {route.page === 'create' && <CreateWorldPage initialSeed={route.seed} initialGenre={route.genre} />}
             {route.page === 'world' && (
-              <WorldPage key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}:${route.reload ?? ''}`} worldId={route.worldId} initialTab={route.tab} initialScene={route.scene} />
+              <WorldPage
+                key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}:${route.focus ?? ''}:${route.reload ?? ''}`}
+                worldId={route.worldId}
+                initialTab={route.tab}
+                initialScene={route.scene}
+                initialFocus={route.focus}
+              />
             )}
             {route.page === 'play' && <PlayPage key={route.playthroughId} worldId={route.worldId} playthroughId={route.playthroughId} />}
             {route.page === 'playground' && <PlaygroundPage onNavigate={setPage} />}
             {route.page === 'logs' && <LogsPage />}
-            {route.page === 'settings' && <SettingsPage />}
+            {route.page === 'settings' && <SettingsPage key={route.tab ?? ''} initialTab={route.tab} />}
           </main>
         </div>
         <StatusBar connected={connected} ping={ping} usage={usage} worlds={worlds} />
+        <CommandPalette open={palette} onClose={() => setPalette(false)} worlds={worlds} />
       </Window>
     </CrumbProvider>
   );
@@ -151,7 +172,7 @@ function ImmersiveEdge() {
   );
 }
 
-function TitleBar({ section }: { section: string }) {
+function TitleBar({ section, onSearch }: { section: string; onSearch: () => void }) {
   const crumb = useCrumbText();
   const [maximized, setMaximized] = useState(false);
   const win = window.autoAdv?.win;
@@ -181,7 +202,11 @@ function TitleBar({ section }: { section: string }) {
           )}
         </span>
       </div>
-      <div />
+      <button type="button" className="search-box flex w-full min-w-0 items-center gap-2 px-2.5 text-[12.5px]" onClick={onSearch} data-testid="titlebar-search">
+        <Search className="size-3.5 shrink-0" strokeWidth={1.8} />
+        <span className="min-w-0 flex-1 truncate text-left">搜索世界、角色、页面</span>
+        <kbd>{MOD_KEY} K</kbd>
+      </button>
       {win ? (
         <div className="flex h-full items-center justify-end">
           <button type="button" className="win-btn" aria-label="最小化" onClick={() => void win.minimize()}>

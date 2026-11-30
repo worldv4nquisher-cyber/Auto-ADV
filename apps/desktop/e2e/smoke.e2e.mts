@@ -200,7 +200,7 @@ try {
   await page.waitForSelector('[data-testid="start-play"]:not([disabled])');
   await page.waitForSelector('text=雾港谜灯');
   step('一键创世完成：雾港谜灯');
-  await page.click('button:has-text("角色") >> nth=0');
+  await page.click('[data-testid="tab-characters"]');
   await page.waitForSelector('text=主角（你）');
   await shot(page, '09-world-characters');
   await page.click('[data-testid="tab-plot"]');
@@ -1460,7 +1460,7 @@ try {
   // 新建世界页默认选好向导；更多世界选项里定下主角的名字、指定一个角色和一个地点、世界观必须写进去的设定
   await page.click('[data-nav="home"]');
   await page.click('[data-testid="new-world"]');
-  await page.waitForSelector('[data-testid="genesis-mode"] [data-mode="wizard"].border-accent');
+  await page.waitForSelector('[data-testid="genesis-mode"] [data-mode="wizard"][data-on="true"]');
   await page.fill('[data-testid="seed"]', '雾港的另一个故事');
   await page.click('[data-testid="more-options"]');
   await page.click('[data-testid="opt-worldview-toggle"]');
@@ -1645,7 +1645,7 @@ try {
   const fromOptions = ownPresets.find((p) => p.name === '九条设定的奇幻');
   assert.equal(fromOptions?.options.lore?.count, 9);
   assert.match(fromOptions?.prompt ?? '', /剑与魔法/, '题材方向带着当时选的题材');
-  await page.waitForSelector(`[data-testid="genre-presets"] [data-preset="${fromOptions?.id}"].border-accent`);
+  await page.waitForSelector(`[data-testid="genre-presets"] [data-preset="${fromOptions?.id}"][data-on="true"]`);
   step('新建世界：选题材填好规模，换题材时手改的项留着；选自己的风格预设；创世的文本用量按单价估算；把选项存成题材预设');
 
   // 导出选中的预设，再导入：重名的加上「（导入）」
@@ -1760,6 +1760,28 @@ try {
   await page.waitForSelector('h1:text-is("旧书库的约定")');
   assert.equal((await readdir(path.join(dataDir, 'worlds'))).length, worldCount + 1, '覆盖的不多出一个');
   step('双击打开 .advworld：弹出导入，覆盖原来的世界');
+
+  // 命令面板（22.7）：Ctrl+K 打开，找这个世界里的角色，点一下跳过去并闪一下；标题栏的搜索框也能打开，键盘选到设置里的一页
+  await page.keyboard.press('Control+K');
+  await page.waitForSelector('[data-testid="palette"]');
+  await page.fill('[data-testid="palette-input"]', '林夕');
+  const lin = page.locator('[data-testid="palette-item"][data-id^="char:"]', { hasText: '旧书库的约定' }).filter({ hasText: '林夕' });
+  await lin.first().waitFor();
+  await shot(page, '83-palette');
+  await lin.first().click();
+  await page.waitForSelector('[data-testid="palette"]', { state: 'detached' });
+  await page.waitForSelector('[data-testid="tab-characters"][aria-pressed="true"]');
+  await page.waitForSelector('[data-panel^="character:"][data-flash]');
+  await page.click('[data-testid="titlebar-search"]');
+  await page.fill('[data-testid="palette-input"]', '外观');
+  await page.waitForSelector('[data-testid="palette-item"][data-id="cmd:settings:appearance"][data-liquid-active]');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid="tab-appearance"][aria-pressed="true"]');
+  await page.keyboard.press('Control+K');
+  await page.waitForSelector('[data-testid="palette"]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="palette"]', { state: 'detached' });
+  step('命令面板：Ctrl+K 找到「林夕」跳到角色页；标题栏搜索框打开，回车去「外观」设置；Esc 关上');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

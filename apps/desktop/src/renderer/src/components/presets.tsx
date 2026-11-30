@@ -31,12 +31,10 @@ export function PresetChips({
       title={title}
       data-preset={id ?? ''}
       onClick={() => onChange(id)}
-      className={cx(
-        'h-8 rounded-lg border px-3 text-sm transition-colors',
-        value === id ? 'border-accent bg-accent-soft text-fg' : 'border-line text-muted hover:border-line-strong hover:text-fg',
-        mine && value !== id && 'border-dashed',
-      )}
+      data-on={value === id}
+      className={cx('pill flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm', value === id ? 'text-fg' : 'text-muted hover:text-fg')}
     >
+      {mine && <span className="size-1.5 rounded-full bg-accent/80" aria-hidden />}
       {label}
     </button>
   );
@@ -138,7 +136,7 @@ export function PresetEditor({
           ? '下面填了的项，新建世界选了这个题材就会填进"更多世界选项"（还能再改）；每一步的模型不存在预设里。'
           : '选了这个风格，新建世界时就把这几项填进"简报和风格"（还能再改）。'}
       </p>
-      <div className="mt-3 rounded-lg border border-line">
+      <div className="panel mt-3 rounded-xl">
         {kind === 'genre' ? (
           <GenesisOptionsForm value={options} onChange={setOptions} settings={settings} extras="notes" />
         ) : (
@@ -260,7 +258,7 @@ export function PresetsSettings({
   const section = (kind: PresetKind) => {
     const list = settings.presets.filter((p) => p.kind === kind);
     return (
-      <div className="rounded-xl border border-line" data-testid={`presets-${kind}`}>
+      <div className="panel rounded-xl" data-testid={`presets-${kind}`}>
         <div className="border-b border-line px-5 py-3">
           <div className="text-sm font-medium">{kind === 'genre' ? '题材预设' : '风格预设'}</div>
           <p className="mt-1 text-xs text-faint">

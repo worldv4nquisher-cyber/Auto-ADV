@@ -131,6 +131,64 @@
     background: rgb(255 255 255 / 0.06);
     box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.3), 0 0 0 0.5px rgb(0 0 0 / 0.3);
   }
+  /* 复选框、单选框：一个往里凹的小玻璃格，选上时亮起强调色 */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    vertical-align: -3px;
+    border-radius: 5px;
+    background: rgb(0 0 0 / 0.26);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.4),
+      inset 0 0 0 1px rgb(255 255 255 / 0.13);
+    cursor: pointer;
+    transition:
+      background-color 0.2s,
+      box-shadow 0.25s;
+  }
+  input[type='radio'] {
+    border-radius: 50%;
+  }
+  input[type='checkbox']:hover:not(:disabled),
+  input[type='radio']:hover:not(:disabled) {
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.4),
+      inset 0 0 0 1px rgb(255 255 255 / 0.24);
+  }
+  input[type='checkbox']:checked,
+  input[type='radio']:checked {
+    background: linear-gradient(180deg, color-mix(in oklab, var(--color-accent) 72%, white), var(--color-accent));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      0 0 0 0.5px rgb(0 0 0 / 0.35),
+      0 0 12px -2px color-mix(in oklab, var(--color-accent) calc(85% * var(--glow)), transparent);
+  }
+  input[type='checkbox']:checked::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background: #fff;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  input[type='radio']:checked::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 @layer components {
@@ -210,6 +268,17 @@
       0 30px 80px -30px rgb(0 0 0 / 0.85),
       0 0 90px -40px color-mix(in oklab, var(--g1) calc(50% * var(--glow)), transparent);
   }
+  /* 需要你看一眼的卡片（向导停下来等你）：涂层带一点强调色，四周一圈很淡的光 */
+  .glass-accent {
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.012) 38%, rgb(255 255 255 / 0) 70%),
+      color-mix(in oklab, var(--color-accent) 16%, rgb(16 18 26 / calc(var(--tint) * var(--tint-k, 1))));
+    box-shadow:
+      var(--edge),
+      inset 0 -18px 30px -22px color-mix(in oklab, var(--color-accent) 70%, transparent),
+      0 0 40px -14px color-mix(in oklab, var(--color-accent) calc(80% * var(--glow)), transparent),
+      0 20px 50px -22px rgb(0 0 0 / 0.7);
+  }
   .select-chevron {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b1b7c6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
@@ -280,6 +349,92 @@
       var(--edge-sm),
       0 6px 16px -10px rgb(0 0 0 / 0.6),
       0 0 22px -8px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+  }
+
+  /* 卡片里的小块（原来是一圈细线框的地方）：不画线，靠一点点亮的底和很淡的边缘光撑出轮廓 */
+  .panel {
+    background: rgb(255 255 255 / 0.03);
+    box-shadow: var(--edge-sm);
+  }
+  /* 往里凹的一块（代码、预览、编辑区） */
+  .panel-sunken {
+    background: rgb(0 0 0 / 0.24);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.35),
+      0 0.5px 0 rgb(255 255 255 / 0.05);
+  }
+  /* 空位、占位：虚线框，很淡 */
+  .panel-dashed {
+    background: rgb(255 255 255 / 0.015);
+    border: 1px dashed rgb(255 255 255 / 0.09);
+  }
+  /* 可以选的卡片（单选的几种做法、导出的选项……）：选中时带强调色的光 */
+  .choice-card {
+    background: rgb(255 255 255 / 0.03);
+    box-shadow: var(--edge-sm);
+    transition:
+      background-color 0.2s,
+      box-shadow 0.3s,
+      transform 0.5s var(--ease-spring);
+  }
+  .choice-card:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.055);
+  }
+  .choice-card[data-on='true'] {
+    background: color-mix(in oklab, var(--color-accent) 14%, rgb(255 255 255 / 0.04));
+    box-shadow:
+      var(--edge-sm),
+      inset 0 -14px 22px -16px color-mix(in oklab, var(--color-accent) 70%, transparent),
+      0 0 26px -8px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
+  }
+  /* 小的可选标签（表情、筛选）：和主页的题材小标签一样 */
+  .pill {
+    background: rgb(255 255 255 / 0.05);
+    box-shadow:
+      inset 0 6px 8px -7px rgb(255 255 255 / 0.14),
+      0 0 0 0.5px rgb(0 0 0 / 0.35);
+    transition:
+      background-color 0.2s,
+      color 0.2s,
+      box-shadow 0.3s;
+  }
+  .pill:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.09);
+  }
+  .pill[data-on='true'] {
+    color: var(--color-fg);
+    background: color-mix(in oklab, var(--color-accent) 24%, rgb(255 255 255 / 0.05));
+    box-shadow:
+      inset 0 -8px 12px -8px color-mix(in oklab, var(--color-accent) 75%, transparent),
+      0 0 16px -4px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
+  }
+
+  /* 对话气泡：自己说的带强调色的光，模型说的就是 .panel */
+  .bubble-me {
+    background: color-mix(in oklab, var(--color-accent) 22%, rgb(255 255 255 / 0.03));
+    box-shadow:
+      inset 0 10px 14px -11px rgb(255 255 255 / 0.18),
+      0 0 0 0.5px rgb(0 0 0 / 0.35),
+      0 0 24px -10px color-mix(in oklab, var(--color-accent) calc(80% * var(--glow)), transparent);
+  }
+
+  /* 剧情图画布：深色的底，点阵网格，左上和右下透出一点世界的光；不画边框，获得焦点时外面一圈强调色的光 */
+  .plot-canvas {
+    background:
+      radial-gradient(110% 90% at 0% 0%, color-mix(in oklab, var(--g1) calc(16% * var(--glow)), transparent), transparent 62%),
+      radial-gradient(90% 80% at 100% 100%, color-mix(in oklab, var(--g2) calc(13% * var(--glow)), transparent), transparent 60%),
+      rgb(6 7 12 / 0.74);
+    box-shadow:
+      var(--edge),
+      inset 0 0 70px rgb(0 0 0 / 0.45);
+    transition: box-shadow 0.3s;
+  }
+  .plot-canvas:focus {
+    box-shadow:
+      var(--edge),
+      inset 0 0 70px rgb(0 0 0 / 0.45),
+      0 0 0 1px color-mix(in oklab, var(--color-accent) 40%, transparent),
+      0 0 30px -10px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
   }
 
   /* 输入框：一块往里凹的玻璃 */
@@ -453,6 +608,43 @@
   .sheet-in {
     animation: sheet-in 0.55s var(--ease-spring) both;
   }
+
+  /* 命令面板：从上面落下来的一块玻璃，遮罩比对话框淡 */
+  .palette-overlay {
+    align-items: flex-start;
+    padding-top: 9vh;
+  }
+  .palette-overlay::before {
+    background: rgb(3 4 8 / 0.3);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .palette {
+    display: flex;
+    flex-direction: column;
+    width: min(640px, 100%);
+    max-height: min(560px, 76vh);
+    border-radius: 20px;
+    overflow: hidden;
+  }
+
+  /* 从命令面板跳过来的那一块：亮一下再淡掉 */
+  [data-panel][data-flash] {
+    border-radius: 16px;
+    animation: panel-flash 1.8s var(--ease-soft);
+  }
+}
+
+@keyframes panel-flash {
+  0%,
+  35% {
+    outline: 1.5px solid color-mix(in oklab, var(--color-accent) 75%, transparent);
+    outline-offset: 3px;
+  }
+  100% {
+    outline: 1.5px solid transparent;
+    outline-offset: 3px;
+  }
 }
 
 @keyframes overlay-in {
@@ -548,7 +740,8 @@
   inset: -12%;
   background-size: cover;
   background-position: center;
-  filter: blur(70px) saturate(1.7) brightness(0.62);
+  /* 压暗多少按这张图的亮度来（ambient.tsx） */
+  filter: blur(70px) saturate(1.7) brightness(var(--amb-dim, 0.62));
   opacity: 0;
   transition: opacity 1.2s ease;
 }
@@ -679,6 +872,8 @@
   color: #fff;
 }
 .search-box {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   height: 28px;
   border-radius: 9px;
   color: var(--color-faint);

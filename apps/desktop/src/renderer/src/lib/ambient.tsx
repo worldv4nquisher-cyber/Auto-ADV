@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppearance } from './appearance.tsx';
 
 /**
@@ -54,11 +54,31 @@ export function pickPalette(pixels: Uint8ClampedArray): Palette {
   return [ranked[0] ?? DEFAULT_PALETTE[0], ranked[1] ?? DEFAULT_PALETTE[1], ranked[2] ?? DEFAULT_PALETTE[2]];
 }
 
-/** 读一张图的配色（缩到 24×24 再挑），同一张图只算一次。 */
-export function paletteOf(url: string): Promise<Palette> {
-  let p = paletteCache.get(url);
+/** 一张图的配色和平均亮度（0–1）。 */
+interface Analysis {
+  palette: Palette;
+  lum: number;
+}
+const analysisCache = new Map<string, Promise<Analysis>>();
+const FALLBACK: Analysis = { palette: DEFAULT_PALETTE, lum: 0.3 };
+
+/** 平均亮度（粗略的感知亮度，不做线性化）。 */
+export function meanLuminance(pixels: Uint8ClampedArray): number {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if ((pixels[i + 3] ?? 0) < 128) continue;
+    sum += (0.2126 * (pixels[i] ?? 0) + 0.7152 * (pixels[i + 1] ?? 0) + 0.0722 * (pixels[i + 2] ?? 0)) / 255;
+    n += 1;
+  }
+  return n ? sum / n : FALLBACK.lum;
+}
+
+/** 读一张图（缩到 24×24 再算），同一张图只算一次。 */
+function analyze(url: string): Promise<Analysis> {
+  let p = analysisCache.get(url);
   if (!p) {
-    p = new Promise<Palette>((resolve) => {
+    p = new Promise<Analysis>((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.decoding = 'async';
@@ -67,19 +87,33 @@ export function paletteOf(url: string): Promise<Palette> {
           const c = document.createElement('canvas');
           c.width = c.height = 24;
           const ctx = c.getContext('2d', { willReadFrequently: true });
-          if (!ctx) return resolve(DEFAULT_PALETTE);
+          if (!ctx) return resolve(FALLBACK);
           ctx.drawImage(img, 0, 0, 24, 24);
-          resolve(pickPalette(ctx.getImageData(0, 0, 24, 24).data));
+          const data = ctx.getImageData(0, 0, 24, 24).data;
+          resolve({ palette: pickPalette(data), lum: meanLuminance(data) });
         } catch {
-          resolve(DEFAULT_PALETTE);
+          resolve(FALLBACK);
         }
       };
-      img.onerror = () => resolve(DEFAULT_PALETTE);
+      img.onerror = () => resolve(FALLBACK);
       img.src = url;
     });
-    paletteCache.set(url, p);
+    analysisCache.set(url, p);
   }
   return p;
+}
+
+/** 读一张图的配色。 */
+export function paletteOf(url: string): Promise<Palette> {
+  return analyze(url).then((a) => a.palette);
+}
+
+/**
+ * 背景光压暗多少：一般的画面压到 0.62；很亮的画面（白天、浅色、大片纯色）压得更多，
+ * 不然整个窗口被染成一片亮色，玻璃上的字看不清。
+ */
+export function ambientBrightness(lum: number): number {
+  return Math.min(0.62, Math.max(0.34, 0.24 / Math.max(lum, 0.01)));
 }
 
 interface AmbientState {
@@ -170,8 +204,8 @@ export function AmbientBackdrop() {
   }, [pointerLight]);
   return (
     <div ref={ref} className="ambient" aria-hidden>
-      <div className="ambient-img" data-on={front === 'a' && a ? '1' : '0'} style={a ? { backgroundImage: `url("${a}")` } : undefined} />
-      <div className="ambient-img" data-on={front === 'b' && b ? '1' : '0'} style={b ? { backgroundImage: `url("${b}")` } : undefined} />
+      <AmbientImage url={a} on={front === 'a'} />
+      <AmbientImage url={b} on={front === 'b'} />
       <div className="aurora">
         <i />
         <i />
@@ -180,6 +214,29 @@ export function AmbientBackdrop() {
       {pointerLight && <div className="ambient-light" />}
       <div className="ambient-vignette" />
     </div>
+  );
+}
+
+/** 背景光里的一层图：按这张图的亮度决定压暗多少。 */
+function AmbientImage({ url, on }: { url: string | null; on: boolean }) {
+  const [dim, setDim] = useState<number | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let stale = false;
+    void analyze(url).then((a) => {
+      if (!stale) setDim(ambientBrightness(a.lum));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [url]);
+  return (
+    <div
+      className="ambient-img"
+      // 亮度还没算出来时先不显示，免得先闪一下亮的
+      data-on={on && url && dim !== null ? '1' : '0'}
+      style={url ? ({ backgroundImage: `url("${url}")`, '--amb-dim': dim ?? 0.62 } as CSSProperties) : undefined}
+    />
   );
 }
 
