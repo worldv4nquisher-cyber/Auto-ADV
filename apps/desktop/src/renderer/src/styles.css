@@ -686,6 +686,449 @@
   animation: pulse-soft 2.2s ease-in-out infinite;
 }
 
+/* ───────────── 主页（22.5） ───────────── */
+
+/* 继续上次的故事：世界的画面做底，背后透出它自己的光 */
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 340px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 20px;
+  align-items: end;
+  padding: 26px;
+  border-radius: 22px;
+}
+.hero-welcome {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 260px;
+}
+.hero-glow {
+  position: absolute;
+  inset: 4% -2% -16%;
+  z-index: -2;
+  border-radius: 40px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(54px) saturate(2);
+  opacity: calc(0.75 * var(--glow));
+  pointer-events: none;
+}
+.hero-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.55),
+    0 30px 60px -30px rgb(0 0 0 / 0.9);
+}
+.hero-art-img {
+  position: absolute;
+  inset: -4%;
+  background-size: cover;
+  background-position: 50% 45%;
+  transform: translate(var(--hx, 0px), var(--hy, 0px)) scale(1.02);
+  transition: transform 0.9s var(--ease-soft);
+}
+.hero-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(6 8 14 / 0.88) 0%, rgb(6 8 14 / 0.62) 36%, rgb(6 8 14 / 0.1) 66%, transparent 80%),
+    linear-gradient(0deg, rgb(6 8 14 / 0.8), transparent 50%),
+    radial-gradient(70% 90% at 0% 100%, rgb(6 8 14 / 0.5), transparent 70%);
+}
+.hero-body {
+  display: grid;
+  gap: 12px;
+  max-width: 540px;
+  min-width: 0;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--color-muted);
+}
+.eyebrow i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--g2);
+  box-shadow: 0 0 10px var(--g2);
+}
+.hero-title {
+  margin: 0;
+  font: 600 44px/1.12 var(--font-serif);
+  letter-spacing: 0.08em;
+  text-shadow:
+    0 2px 30px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent),
+    0 1px 2px rgb(0 0 0 / 0.5);
+}
+.hero-log {
+  margin: 0;
+  max-width: 34em;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--color-muted);
+  text-wrap: pretty;
+}
+.hero-quote {
+  margin: -4px 0 0;
+  max-width: 34em;
+  overflow: hidden;
+  font: 13px/1.6 var(--font-serif);
+  color: var(--color-faint);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hero-avatar {
+  box-shadow:
+    0 0 0 2px rgb(10 12 18 / 0.9),
+    0 0 0 3px rgb(255 255 255 / 0.12);
+  transition: transform 0.4s var(--ease-spring);
+}
+.hero-avatar:hover {
+  transform: translateY(-3px) scale(1.12);
+}
+.hero-side {
+  align-self: end;
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+}
+.hs-row {
+  display: grid;
+  gap: 6px;
+}
+.hs-row + .hs-row {
+  padding-top: 14px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+.meter {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.08);
+}
+.meter i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-iri-1), var(--color-iri-2), var(--color-iri-3));
+  box-shadow: 0 0 12px -1px color-mix(in oklab, var(--color-iri-2) calc(80% * var(--glow)), transparent);
+  transition: width 0.8s var(--ease-soft);
+}
+.meter-warm i {
+  background: linear-gradient(90deg, #ff9fb8, #ffc7a1);
+  box-shadow: 0 0 12px -2px color-mix(in oklab, #ff9fb8 calc(100% * var(--glow)), transparent);
+}
+
+/* 一句话创世 */
+.seed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 18px;
+  --tint: 0.3;
+}
+.seed:focus-within {
+  box-shadow:
+    var(--edge),
+    inset 0 -16px 24px -16px color-mix(in oklab, var(--color-iri-2) 60%, transparent),
+    0 0 40px -6px color-mix(in oklab, var(--color-iri-2) calc(60% * var(--glow)), transparent),
+    0 20px 50px -22px rgb(0 0 0 / 0.7);
+}
+.seed-orb {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: conic-gradient(from var(--spin), var(--color-iri-1), var(--color-iri-2), var(--color-iri-3), var(--color-iri-4), var(--color-iri-5), var(--color-iri-1));
+  box-shadow: 0 0 18px -2px color-mix(in oklab, var(--color-iri-2) calc(80% * var(--glow)), transparent);
+  animation: spin 6s linear infinite;
+}
+.seed-orb::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 0.55), rgb(20 20 30 / 0.85) 55%);
+}
+.seed-input {
+  flex: 1 1 280px;
+  min-width: 0;
+  height: 38px;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 15px;
+  color: var(--color-fg);
+}
+.seed-input::placeholder {
+  color: var(--color-faint);
+}
+.chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+  background: rgb(255 255 255 / 0.05);
+  box-shadow:
+    inset 0 6px 8px -7px rgb(255 255 255 / 0.14),
+    0 0 0 0.5px rgb(0 0 0 / 0.35);
+}
+.chip:hover:not(:disabled) {
+  color: var(--color-fg);
+  background: rgb(255 255 255 / 0.09);
+}
+.chip[aria-pressed='true'] {
+  color: var(--color-fg);
+  background: color-mix(in oklab, var(--g1) 26%, rgb(255 255 255 / 0.06));
+  box-shadow:
+    inset 0 -8px 12px -8px color-mix(in oklab, var(--g1) 75%, transparent),
+    0 0 18px -4px color-mix(in oklab, var(--g1) calc(80% * var(--glow)), transparent);
+}
+
+/* 世界卡片：竖版，画面做底，下面一块磨砂信息条；悬停时倾斜、背后亮起它自己的光 */
+.world-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 16px;
+}
+.wcard {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  aspect-ratio: 4 / 5;
+  border-radius: 18px;
+  text-align: left;
+  transform-style: preserve-3d;
+  will-change: transform;
+  outline-offset: 4px;
+}
+.wcard-glow {
+  position: absolute;
+  inset: 10% 6% -6%;
+  z-index: -1;
+  border-radius: 26px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(34px) saturate(1.9);
+  opacity: calc(0.22 * var(--glow));
+  transition: opacity 0.5s;
+  pointer-events: none;
+}
+.wcard:hover .wcard-glow,
+.wcard:focus-visible .wcard-glow {
+  opacity: calc(0.85 * var(--glow));
+}
+.wcard-in {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #0b0d14;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.6),
+    0 24px 40px -24px rgb(0 0 0 / 0.9);
+}
+.wcard-art {
+  position: absolute;
+  inset: -6%;
+  display: grid;
+  place-items: center;
+  background-size: cover;
+  background-position: center;
+  transform: translate(var(--cx, 0px), var(--cy, 0px));
+  transition: transform 0.8s var(--ease-soft);
+}
+.wcard-mark {
+  margin-bottom: 22%;
+  font: 600 64px/1 var(--font-serif);
+  color: rgb(255 255 255 / 0.2);
+  mix-blend-mode: plus-lighter;
+}
+.wcard-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.wcard-info {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 7px;
+  z-index: 3;
+  display: grid;
+  gap: 4px;
+  overflow: hidden;
+  padding: 10px 11px 9px;
+  border-radius: 12px;
+}
+.wcard-frost {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+}
+/* 信息条的磨砂：不用背景模糊，直接放一张糊过的画面，便宜 */
+.wcard-frost::before {
+  content: '';
+  position: absolute;
+  inset: -40px;
+  background-image: var(--art);
+  background-size: cover;
+  background-position: center bottom;
+  filter: blur(18px) saturate(1.6) brightness(0.7);
+}
+.wcard-frost::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(10 12 18 / 0.35));
+  box-shadow:
+    inset 0 7px 9px -8px rgb(255 255 255 / 0.16),
+    inset 0 0 0 1px rgb(0 0 0 / 0.12),
+    0 0 0 0.5px rgb(0 0 0 / 0.4);
+}
+.wcard-title {
+  overflow: hidden;
+  font: 600 15.5px/1.3 var(--font-serif);
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.4);
+}
+.wcard-sub {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wcard-steps {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.wcard-steps i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.14);
+}
+.wcard-steps i.done {
+  background: rgb(255 255 255 / 0.85);
+  box-shadow: 0 0 6px rgb(255 255 255 / 0.6);
+}
+.wcard-steps i.now {
+  background: linear-gradient(90deg, var(--color-iri-1), var(--color-iri-3));
+  box-shadow: 0 0 10px var(--color-iri-2);
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
+/* 还在生成的世界：边上流过一圈彩光 */
+.wcard.making .wcard-in::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--spin), var(--color-iri-1), var(--color-iri-2), var(--color-iri-3), var(--color-iri-4), var(--color-iri-5), var(--color-iri-1));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: spin 3.5s linear infinite;
+}
+.wcard.making .wcard-glow {
+  opacity: calc(0.55 * var(--glow));
+  background: conic-gradient(var(--color-iri-1), var(--color-iri-2), var(--color-iri-3), var(--color-iri-4), var(--color-iri-1));
+}
+.wcard.making .wcard-art {
+  filter: saturate(0.7) brightness(0.75);
+}
+.wcard-new .wcard-in {
+  background: rgb(255 255 255 / 0.025);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.wcard-new .wcard-in::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border: 1px dashed rgb(255 255 255 / 0.14);
+  border-radius: 12px;
+}
+.wcard-new:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.new-plus {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  color: var(--color-fg);
+  background: rgb(255 255 255 / 0.06);
+  box-shadow:
+    var(--edge-sm),
+    0 0 28px -8px color-mix(in oklab, var(--g1) calc(70% * var(--glow)), transparent);
+}
+.tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--color-fg);
+  background: rgb(10 12 18 / 0.45);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.tag-err {
+  color: var(--color-err);
+}
+.tag-warn {
+  color: var(--color-warn);
+}
+.tag-accent {
+  color: var(--color-accent-strong);
+}
+
+@media (max-width: 1100px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hero-side {
+    display: none;
+  }
+}
+
 /* 减少动效：系统设置了，或者外观里选了「减少」 */
 @media (prefers-reduced-motion: reduce) {
   html:not([data-motion='full']) *,

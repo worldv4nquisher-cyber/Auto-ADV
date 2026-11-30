@@ -21,12 +21,12 @@ import { useGenesis } from '../lib/genesis.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
 
-export function CreateWorldPage() {
+export function CreateWorldPage({ initialSeed, initialGenre }: { initialSeed?: string; initialGenre?: string } = {}) {
   const { navigate } = useRouter();
   const { settings, refresh } = useSettings();
   const genesis = useGenesis();
   const toast = useToast();
-  const [seed, setSeed] = useState('');
+  const [seed, setSeed] = useState(initialSeed ?? '');
   const [title, setTitle] = useState('');
   // 题材和风格预设（20.7）：选了就把它们填的项合进"更多世界选项"
   const [genre, setGenre] = useState('random');
@@ -45,8 +45,11 @@ export function CreateWorldPage() {
     inited.current = true;
     setMode(settings.genesis.mode);
     setStops(settings.genesis.stops);
-    setOpts(defaultOptions(settings.genesis.defaults));
-  }, [settings]);
+    // 主页一句话创世栏选了题材：像在这里点了那个题材一样，把它填的项盖上去
+    const g = initialGenre && settings.presets.some((p) => p.id === initialGenre && p.kind === 'genre') ? initialGenre : null;
+    setOpts(g ? composeOptions(defaultOptions(settings.genesis.defaults), settings.presets.find((p) => p.id === g)?.options ?? {}) : defaultOptions(settings.genesis.defaults));
+    if (g) setGenre(g);
+  }, [settings, initialGenre]);
 
   const presets = settings?.presets ?? [];
   const genres = presets.filter((p) => p.kind === 'genre');

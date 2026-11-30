@@ -23,6 +23,8 @@ import { formatTime, formatTokens } from '../lib/format.ts';
 import { useGenesis } from '../lib/genesis.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { useCrumb } from '../lib/shell.tsx';
+import { useAmbientBase } from '../lib/ambient.tsx';
+import { coverUrl } from '../components/world-art.tsx';
 import { useSettings } from '../lib/settings.tsx';
 import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AssetsTab } from './Assets.tsx';
@@ -62,6 +64,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
   const toast = useToast();
   const [world, setWorld] = useState<WorldDetail | null>(null);
   useCrumb(world?.summary.title);
+  useAmbientBase(world ? coverUrl(world.summary) : null);
   const [plays, setPlays] = useState<PlaythroughInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab ?? 'overview');

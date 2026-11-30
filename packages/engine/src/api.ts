@@ -451,6 +451,42 @@ export interface WorldSummary {
   running: boolean;
   /** 怎么建的：一键、向导、手动（旧世界当作一键）。 */
   mode: GenesisMode;
+  /**
+   * 封面（22.4）：开场地点的背景；没有就用第一张画好的背景，再没有用 CG。相对世界目录；都没有为 null。
+   * 主页的卡片、背景光的颜色都从它来。
+   */
+  cover: string | null;
+  /** 前几位角色（主角在前，最多 6 位），带画好的基础立绘（相对世界目录，没画为 null）。 */
+  cast: { id: string; name: string; sprite: string | null }[];
+  /** 最近玩的周目（不算试玩）；没玩过为 null。 */
+  lastPlay: LastPlayInfo | null;
+}
+
+export interface LastPlayInfo {
+  id: string;
+  title: string;
+  mode: PlayMode;
+  updatedAt: number;
+  /** 最近一条内容的前几十个字。 */
+  preview: string;
+}
+
+/** 主页「继续上次的故事」（22.5）的简报：演到哪一幕、在哪里、什么时候、几个看得见的数值。 */
+export interface PlayBrief {
+  /** 当前幕和所在章（有剧情图时）。 */
+  scene: { title: string; chapter: string | null } | null;
+  /** 走过几幕、剧情图一共几幕（不算结局，含这个周目续写追加的）。 */
+  visited: number;
+  total: number;
+  /** 达成的结局标题。 */
+  ending: string | null;
+  location: string | null;
+  /** 故事里的时间（导演推进过时间才有）。 */
+  time: string | null;
+  /** 在场的角色 id。 */
+  present: string[];
+  /** 看得见的数字数值，最多 4 个；没定上下限的 min / max 为 null。 */
+  vars: { id: string; label: string; value: number; min: number | null; max: number | null }[];
 }
 
 export interface WorldDetail {
@@ -1117,6 +1153,8 @@ export type EngineContract = {
   saveWorldAssetSettings: Unary<{ worldId: string; patch: AssetSettingsPatch }, AssetsView>;
 
   listPlaythroughs: Unary<{ worldId: string }, PlaythroughInfo[]>;
+  /** 主页「继续上次的故事」用的简报（不触发素材预取）。 */
+  playBrief: Unary<PlayRef, PlayBrief>;
   /** 跨周目的收集：结局、CG 画廊、走过的幕。世界没有剧情图时为 null。 */
   worldProgress: Unary<{ worldId: string }, WorldProgress | null>;
   startPlaythrough: Unary<StartPlaythroughParams, PlayView>;

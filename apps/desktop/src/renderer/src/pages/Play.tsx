@@ -7,6 +7,8 @@ import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useCrumb } from '../lib/shell.tsx';
+import { useAmbientBase } from '../lib/ambient.tsx';
+import { coverUrl } from '../components/world-art.tsx';
 import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AdvPage } from './Adv.tsx';
 import { ObservePage } from './Observe.tsx';
@@ -41,6 +43,7 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
   const ref = { worldId, playthroughId };
   const [world, setWorld] = useState<WorldDetail | null>(null);
   useCrumb(world?.summary.title);
+  useAmbientBase(world ? coverUrl(world.summary) : null);
   const [view, setView] = useState<PlayView | null>(null);
   const [streaming, setStreaming] = useState<Streaming | null>(null);
   const [input, setInput] = useState('');

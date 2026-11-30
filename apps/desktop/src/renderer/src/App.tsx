@@ -3,6 +3,7 @@ import { GENESIS_STEPS } from '@auto-adv/schema';
 import { ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Settings2, Square, WandSparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from './components/ui.tsx';
+import { WorldThumb } from './components/world-art.tsx';
 import { AmbientBackdrop } from './lib/ambient.tsx';
 import { engine, onConnectionChange } from './lib/engine.ts';
 import { formatCost } from './lib/format.ts';
@@ -97,7 +98,7 @@ export function App() {
           <Sidebar page={page} onPage={setPage} worlds={worlds} />
           <main className="relative min-w-0 overflow-hidden">
             {route.page === 'home' && <HomePage />}
-            {route.page === 'create' && <CreateWorldPage />}
+            {route.page === 'create' && <CreateWorldPage initialSeed={route.seed} initialGenre={route.genre} />}
             {route.page === 'world' && (
               <WorldPage key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}:${route.reload ?? ''}`} worldId={route.worldId} initialTab={route.tab} initialScene={route.scene} />
             )}
@@ -171,7 +172,11 @@ function Sidebar({ page, onPage, worlds }: { page: PageId; onPage: (p: PageId) =
   useLiquid(list, pill, 'y', page);
   const creating = Object.keys(jobs).length;
   const openWorld = route.page === 'world' || route.page === 'play' ? route.worldId : null;
-  const recent = useMemo(() => [...worlds].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5), [worlds]);
+  // 最近玩过的在前，没玩过的按改动时间
+  const recent = useMemo(() => {
+    const at = (w: WorldSummary) => w.lastPlay?.updatedAt ?? Date.parse(w.updatedAt);
+    return [...worlds].sort((a, b) => at(b) - at(a)).slice(0, 5);
+  }, [worlds]);
 
   return (
     <nav className="sidebar glass glass-chrome flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2.5 py-3" aria-label="导航">
@@ -203,7 +208,7 @@ function Sidebar({ page, onPage, worlds }: { page: PageId; onPage: (p: PageId) =
 
       {recent.length > 0 && (
         <>
-          <div className="px-2.5 pt-4 pb-1.5 text-[11px] tracking-[.08em] text-faint">最近的世界</div>
+          <div className="px-2.5 pt-4 pb-1.5 text-[11px] tracking-[.08em] text-faint">最近</div>
           <div className="flex flex-col gap-0.5">
             {recent.map((w) => (
               <button
@@ -216,7 +221,7 @@ function Sidebar({ page, onPage, worlds }: { page: PageId; onPage: (p: PageId) =
                   openWorld === w.id ? 'bg-white/[.06] text-fg' : 'text-muted hover:bg-white/[.045] hover:text-fg',
                 )}
               >
-                <WorldMark title={w.title} />
+                <WorldThumb world={w} className="size-[22px] rounded-[6px] text-[11px]" />
                 <span className="min-w-0 truncate">{w.title}</span>
                 {jobs[w.id] && <i className="live-dot ml-auto shrink-0" />}
               </button>
@@ -225,24 +230,6 @@ function Sidebar({ page, onPage, worlds }: { page: PageId; onPage: (p: PageId) =
         </>
       )}
     </nav>
-  );
-}
-
-/** 没有封面时的世界小图标：用名字算一个色相。（第 2 步换成世界的画面。） */
-function WorldMark({ title }: { title: string }) {
-  let h = 0;
-  for (const ch of title) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 360;
-  return (
-    <span
-      aria-hidden
-      className="grid size-[22px] shrink-0 place-items-center rounded-[6px] text-[11px] font-semibold text-white/85"
-      style={{
-        background: `linear-gradient(135deg, hsl(${h} 70% 58%), hsl(${(h + 50) % 360} 70% 42%))`,
-        boxShadow: 'inset 0 0 0 0.5px rgb(255 255 255 / .25), inset 0 1px 0 rgb(255 255 255 / .25)',
-      }}
-    >
-      {[...title][0] ?? '?'}
-    </span>
   );
 }
 
