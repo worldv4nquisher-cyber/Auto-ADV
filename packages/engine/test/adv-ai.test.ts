@@ -70,7 +70,7 @@ async function generated() {
   await setup();
   const summary = await client.stream(
     'createWorld',
-    { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2, protagonistName: '阿远' } },
+    { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2, protagonistName: '阿远' } } },
     () => {},
   );
   const world = await client.call('getWorld', { id: summary.id });

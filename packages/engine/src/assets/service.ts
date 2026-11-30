@@ -25,6 +25,7 @@ import {
 import { z } from 'zod';
 import type { AssetAction, AssetSlotView, AssetsChunk, AssetsControl, AssetsView, BgmView } from '../api.ts';
 import type { ImageHandle, ModelGateway, MusicHandle } from '../llm/gateway.ts';
+import { inWorld } from '../llm/scope.ts';
 import { generateJson } from '../llm/structured.ts';
 import type { PlannedBeat } from '../play/cg.ts';
 import { bgVariantId, variantOfTime } from '../plot/stage.ts';
@@ -43,7 +44,7 @@ import {
   scanLibrary,
 } from './bgm.ts';
 import { anchorBottom, checkAlpha, checkFraming, hasTransparentBackdrop, keyOut } from './cutout.ts';
-import { type AssetFocus, inputHashOf, type PlannedSlot, planAssets, priorityOf, slotState, wantsWork } from './plan.ts';
+import { type AssetFocus, inputHashOf, type PlannedSlot, planWorldAssets, priorityOf, slotState, wantsWork } from './plan.ts';
 
 export type { AssetFocus } from './plan.ts';
 
@@ -64,6 +65,8 @@ interface WorldAssets {
   patch: AssetSettingsPatch;
   settings: AssetSettings;
   global: AssetSettings;
+  /** 向导停下来等你看的那一步，写出来的东西要不要马上画（设置里的 wizardAssets）。 */
+  immediate: boolean;
   plan: PlannedSlot[];
   running: Map<string, AbortController>;
   focus: AssetFocus | null;
@@ -187,7 +190,8 @@ export class AssetService {
           patch,
           settings,
           global: s.assets,
-          plan: planAssets(world, settings, index),
+          immediate: s.genesis.wizardAssets === 'immediate',
+          plan: planWorldAssets(world, settings, index, s.genesis.wizardAssets === 'immediate'),
           running: new Map(),
           focus: null,
           listeners: new Set(),
@@ -214,6 +218,7 @@ export class AssetService {
     w.world = world;
     w.patch = patch;
     w.global = s.assets;
+    w.immediate = s.genesis.wizardAssets === 'immediate';
     w.settings = mergeAssetSettings(s.assets, patch);
     this.musicReady = !!(await this.gateway.musicRoute());
     await this.syncLibrary(w);
@@ -228,7 +233,7 @@ export class AssetService {
   }
 
   private replan(w: WorldAssets) {
-    w.plan = planAssets(w.world, w.settings, w.index);
+    w.plan = planWorldAssets(w.world, w.settings, w.index, w.immediate);
     w.bgm = this.playlists(w);
     this.emit(w);
   }
@@ -256,7 +261,7 @@ export class AssetService {
     const scan = await scanLibrary(dir, w.settings.bgm.moods);
     w.library = { ...scan, moods: moodTableKey(w.settings.bgm.moods) };
     await this.applyCachedMoods(w);
-    if (w.settings.bgm.classifyLibrary) void this.classify(w);
+    if (w.settings.bgm.classifyLibrary) void inWorld(w.id, () => this.classify(w));
   }
 
   private cacheFile() {
@@ -573,7 +578,8 @@ export class AssetService {
     w.running.set(slot.id, ctrl);
     this.active.set(endpointId, (this.active.get(endpointId) ?? 0) + 1);
     this.emit(w);
-    void this.produce(w, slot, ctrl.signal)
+    // 画图、生成音乐的调用记在这个世界名下（排队的循环可能是别的世界启动的）
+    void inWorld(w.id, () => this.produce(w, slot, ctrl.signal))
       .catch((err) => console.error(`[assets] ${w.id} ${slot.id}：`, err))
       .finally(() => {
         w.running.delete(slot.id);

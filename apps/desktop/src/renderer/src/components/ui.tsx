@@ -212,6 +212,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
+            data-toast={t.tone}
             className={cx(
               'pointer-events-auto rounded-lg border px-4 py-3 text-sm shadow-lg backdrop-blur',
               t.tone === 'err' && 'border-err/40 bg-[#2a1618]/95 text-[#fecaca]',

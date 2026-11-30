@@ -87,7 +87,8 @@ function projection(world: WorldData, input: StepInput): unknown {
   switch (input) {
     case 'seed': {
       const g = world.manifest.genesis;
-      return { seed: g.seed, preset: g.preset ?? '', options: g.options };
+      // 题材方向是 M5 第 5 步才存的：没有的时候不放进去，旧世界的哈希不变
+      return { seed: g.seed, preset: g.preset ?? '', options: g.options, ...(g.presetPrompt ? { presetPrompt: g.presetPrompt } : {}) };
     }
     case 'brief':
       return {
@@ -118,9 +119,16 @@ export function inputsOf(world: WorldData, step: GenesisStepId, names: Record<st
   return Object.fromEntries(STEP_INPUTS[step].map((k) => [k, hash(mapStrings(projection(world, k), norm))]));
 }
 
-/** 生成完这一步时要记下的：输入哈希和当时的名字。 */
-export function stampInputs(world: WorldData, step: GenesisStepId): Pick<GenesisStepState, 'inputs' | 'names'> {
-  const names = namesOf(world);
+/**
+ * 生成完这一步时要记下的：输入哈希和当时的名字。names 默认是 world 里的；创世的一步写完时传写完以后的名字，
+ * 因为这一步可能改了已经有的角色（新建时先写进去的角色，这一步补上了别称或者名字），
+ * 拿写之前的名字记，上游正文里碰巧有这些词就会马上算成过期（真实模型短测里发现的）。
+ */
+export function stampInputs(
+  world: WorldData,
+  step: GenesisStepId,
+  names: Record<string, string[]> = namesOf(world),
+): Pick<GenesisStepState, 'inputs' | 'names'> {
   return { inputs: inputsOf(world, step, names), names };
 }
 
@@ -133,7 +141,7 @@ export function staleSteps(world: WorldData): StaleStep[] {
   const out: StaleStep[] = [];
   for (const { id } of GENESIS_STEPS) {
     const st = world.manifest.genesis.steps[id];
-    if (st?.status !== 'done' || !st.inputs) continue;
+    if ((st?.status !== 'done' && st?.status !== 'review') || !st.inputs) continue;
     const names: Record<string, string[]> = {};
     for (const [eid, list] of Object.entries(st.names ?? {})) names[eid] = now[eid] ?? list;
     const cur = inputsOf(world, id, names);

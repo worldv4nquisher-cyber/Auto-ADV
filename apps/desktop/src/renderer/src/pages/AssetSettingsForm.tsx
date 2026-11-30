@@ -77,7 +77,8 @@ type Key =
   | 'estimate.currency'
   | 'estimate.image'
   | 'estimate.music'
-  | 'estimate.voice';
+  | 'estimate.voice'
+  | 'estimate.text';
 
 type Value = string | number | boolean | string[] | ExpressionDef[] | MoodDef[] | TimeVariantDef[] | Record<string, string>;
 
@@ -92,6 +93,7 @@ const GLOBAL_ONLY: Key[] = [
   'estimate.image',
   'estimate.music',
   'estimate.voice',
+  'estimate.text',
 ];
 
 const SOURCE_HINTS: Record<BgmSource, string> = {
@@ -645,7 +647,7 @@ export function AssetSettingsForm({
           {row(
             'estimate.enabled',
             '用量估算',
-            '新建世界页上显示预计的素材用量：开局画多少张、CG 和时段背景、音乐几首、每拍念多少字。按创世的一般规模估，给的是范围。',
+            '新建世界页上显示预计的用量：创世的文本、开局画多少张、CG 和时段背景、音乐几首、每拍念多少字。按选项和创世的一般规模估，给的是范围。',
             toggle('estimate.enabled', '新建世界前估算用量', 'asset-estimate-enabled'),
           )}
           {row(
@@ -660,6 +662,12 @@ export function AssetSettingsForm({
           {row('estimate.image', '每张图', '按你用的图像服务的价目填，重抽的也按张算。0 就是不算钱。', dec('estimate.image', 0, 1_000_000, 'asset-estimate-image', 0.01))}
           {row('estimate.music', '每首曲子', '音乐模型生成一首的价格。内置曲库、本地曲库不花钱。', dec('estimate.music', 0, 1_000_000, 'asset-estimate-music', 0.01))}
           {row('estimate.voice', '每一万字语音', '语音服务大多按字数收费。新建世界页上按每 100 拍估算。', dec('estimate.voice', 0, 1_000_000, 'asset-estimate-voice', 0.01))}
+          {row(
+            'estimate.text',
+            '文本',
+            '创世每一步的输入、输出 token 也算进去，单价用「模型接入点」里给每个模型填的价格（每百万 token）。推理模型按它以前的调用记录估思考的部分。世界页的概览里还能看到这个世界实际花了多少。',
+            toggle('estimate.text', '把创世的文本也算进估算', 'asset-estimate-text'),
+          )}
         </Section>
       )}
 

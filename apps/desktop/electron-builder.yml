@@ -18,6 +18,13 @@ extraResources:
   # 内置曲库（18.7）：每首的来源和授权写在 manifest.json 里
   - from: ../../resources/bgm
     to: bgm
+# 双击 .advworld 打开应用进入导入（20.9）；图标用应用自己的
+fileAssociations:
+  - ext: advworld
+    name: Auto-ADV World
+    description: Auto-ADV 世界
+    mimeType: application/x-auto-adv-world
+    role: Editor
 npmRebuild: false
 publish: null
 win:

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { PackageImportProvider } from './components/share.tsx';
 import { ToastProvider } from './components/ui.tsx';
 import { GenesisProvider } from './lib/genesis.tsx';
 import { RouterProvider } from './lib/router.tsx';
@@ -16,7 +17,9 @@ createRoot(root).render(
       <SettingsProvider>
         <RouterProvider>
           <GenesisProvider>
-            <App />
+            <PackageImportProvider>
+              <App />
+            </PackageImportProvider>
           </GenesisProvider>
         </RouterProvider>
       </SettingsProvider>

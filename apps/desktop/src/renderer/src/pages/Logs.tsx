@@ -13,13 +13,16 @@ export function LogsPage() {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // 调用记在哪个世界名下（20.8）：显示世界名
+  const [worlds, setWorlds] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
-      const [list, sum] = await Promise.all([engine.call('listCalls', { limit: PAGE }), engine.call('usageSummary')]);
+      const [list, sum, ws] = await Promise.all([engine.call('listCalls', { limit: PAGE }), engine.call('usageSummary'), engine.call('listWorlds')]);
       setItems(list.items);
       setTotal(list.total);
       setSummary(sum);
+      setWorlds(Object.fromEntries(ws.map((w) => [w.id, w.title])));
     } catch (err) {
       toast('err', errorMessage(err));
     }
@@ -96,6 +99,7 @@ export function LogsPage() {
                 <tr className="border-b border-line">
                   <th className="py-2 pr-3 pl-8 font-normal">时间</th>
                   <th className="px-3 font-normal">职责</th>
+                  <th className="px-3 font-normal">世界</th>
                   <th className="px-3 font-normal">模型</th>
                   <th className="px-3 font-normal">状态</th>
                   <th className="px-3 text-right font-normal whitespace-nowrap">输入 / 输出</th>
@@ -118,6 +122,9 @@ export function LogsPage() {
                     <td className="px-3 whitespace-nowrap" title={tagName(c.tag)}>
                       {roleName(c.role)}
                       {c.tag && <span className="ml-1.5 text-xs text-faint">{tagName(c.tag).split(' · ').at(-1)}</span>}
+                    </td>
+                    <td className="max-w-32 truncate px-3 text-xs text-muted" title={c.worldId ? (worlds[c.worldId] ?? '已删除的世界') : undefined} data-testid="call-world">
+                      {c.worldId ? (worlds[c.worldId] ?? '已删除的世界') : ''}
                     </td>
                     <td className="max-w-48 truncate px-3 font-mono text-xs" title={`${c.endpointName} / ${c.model}`}>
                       {c.model}

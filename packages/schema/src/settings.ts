@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { AssetSettings, MediaRoute } from './assets.ts';
+import { GenesisSettings } from './genesis-options.ts';
+import { UserPreset } from './presets.ts';
+import { ShareSettings } from './share.ts';
 
 /** 某个接入点上某个模型的价格，单位：每百万 token。 */
 export const ModelPricing = z.object({
@@ -93,6 +96,24 @@ export const EditorSettings = z.object({
 });
 export type EditorSettings = z.infer<typeof EditorSettings>;
 
+/** 世界里的编辑器设置：只写和全局不一样的项。 */
+export const EditorSettingsPatch = EditorSettings.partial();
+export type EditorSettingsPatch = z.infer<typeof EditorSettingsPatch>;
+
+/** 合并全局的编辑器设置和世界里的（世界里写坏的项不算）。 */
+export function mergeEditorSettings(base: EditorSettings, patch: unknown): EditorSettings {
+  if (!patch || typeof patch !== 'object') return base;
+  const out: Record<string, unknown> = { ...base };
+  const shape = EditorSettings.shape;
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    const field = shape[k as keyof typeof shape];
+    if (!field || v === undefined) continue;
+    const r = field.safeParse(v);
+    if (r.success) out[k] = r.data;
+  }
+  return EditorSettings.parse(out);
+}
+
 /** settings.json：应用设置（不含任何密钥，密钥单独加密保存）。 */
 export const AppSettings = z.object({
   formatVersion: z.number().int().default(0),
@@ -106,5 +127,17 @@ export const AppSettings = z.object({
   assets: AssetSettings.prefault({}),
   /** 世界编辑器（M5）。 */
   editor: EditorSettings.prefault({}),
+  /** 创世：默认的创建方式、向导停在哪几步、每一步的模型和附加要求（M5）。 */
+  genesis: GenesisSettings.prefault({}),
+  /** 分享世界（20.9）：导出 .advworld 默认带什么、导入的上限。 */
+  share: ShareSettings.prefault({}),
+  /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */
+  presets: z
+    .array(z.unknown())
+    .default([])
+    .transform((list) => list.flatMap((x) => {
+      const r = UserPreset.safeParse(x);
+      return r.success ? [r.data] : [];
+    })),
 });
 export type AppSettings = z.infer<typeof AppSettings>;

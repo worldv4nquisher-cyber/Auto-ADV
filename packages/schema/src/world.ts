@@ -4,7 +4,8 @@ import { FORMAT_VERSION } from './version.ts';
 
 /** 创世管线中某一步的状态。 */
 export const GenesisStepState = z.object({
-  status: z.enum(['pending', 'running', 'done', 'failed']),
+  /** review：向导里生成完、等你看过点「继续」（20.3）；依赖它的步骤先不开始。 */
+  status: z.enum(['pending', 'running', 'review', 'done', 'failed']),
   error: z.string().optional(),
   updatedAt: z.string().optional(),
   /**
@@ -33,8 +34,15 @@ export const WorldManifest = z.object({
     .object({
       seed: z.string().default(''),
       preset: z.string().optional(),
+      /** 题材预设交给模型的那句话（新建时从内置的或你自己的预设里取出来存下，预设之后删了也不影响）。 */
+      presetPrompt: z.string().optional(),
+      /** 按步骤分组的"更多世界选项"（读的时候用 migrateGenesisOptions，旧世界是一层的）。 */
       options: z.record(z.string(), z.unknown()).default({}),
       steps: z.record(z.string(), GenesisStepState).default({}),
+      /** 怎么建的（20.3）：一键、向导、手动。旧世界没有，当作一键。 */
+      mode: z.enum(['oneClick', 'wizard', 'manual']).optional(),
+      /** 向导在哪几步停（WIZARD_STOPS 的 id）；「剩下的一口气生成完」以后清空。 */
+      stops: z.array(z.string()).optional(),
     })
     .default({ seed: '', options: {}, steps: {} }),
   /** 生成过程中用到的模型，仅作记录。 */
@@ -44,6 +52,8 @@ export const WorldManifest = z.object({
    * `variables`（数值表）。重抽时锁住的不覆盖。
    */
   locked: z.array(z.string()).default([]),
+  /** 这个世界自己的编辑器设置（只写和全局不一样的项，20.11 的世界一层）。 */
+  editor: z.record(z.string(), z.unknown()).optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifest>;
 

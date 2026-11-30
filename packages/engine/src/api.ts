@@ -3,12 +3,16 @@
  */
 import type { ChatMessage, ProbeStep, StreamEvent, ToolCall, Usage } from '@auto-adv/providers';
 import type { AssetEstimate } from './assets/estimate.ts';
+import type { TextEstimate } from './genesis/estimate.ts';
 import type {
   AppSettings,
   AssetKind,
   AssetSettings,
   AssetSettingsPatch,
   EditorSettings,
+  EditorSettingsPatch,
+  ExportParts,
+  ShareSettings,
   AssetToggle,
   BgmSource,
   Capabilities,
@@ -17,7 +21,12 @@ import type {
   MediaRoute,
   Character,
   Endpoint,
-  GenesisPresetId,
+  GenesisMode,
+  GenesisOptions,
+  GenesisOptionsInput,
+  GenesisSettings,
+  PresetKind,
+  PresetView,
   GenesisStepId,
   GenesisStepState,
   Location,
@@ -36,8 +45,11 @@ import type {
   VariableDef,
   VoiceDef,
   WorldBrief,
+  WizardStopId,
   WorldManifest,
 } from '@auto-adv/schema';
+
+export type { GenesisMode, GenesisOptions, GenesisOptionsInput, WizardStopId };
 import type { PlotCheckResult } from './plot/check.ts';
 import type { CheckResult } from './plot/dice.ts';
 import type { VarChange } from './plot/vars.ts';
@@ -74,6 +86,12 @@ export interface SettingsView {
   assets: AssetSettings;
   /** 世界编辑器的设置（20.11）。 */
   editor: EditorSettings;
+  /** 创世的设置（20.11"创世"）：默认怎么建、向导停在哪几步、素材什么时候画、更多世界选项的默认值、每一步的模型和附加要求。 */
+  genesis: GenesisSettings;
+  /** 题材和风格预设（20.7）：内置的在前，然后是你自己的。 */
+  presets: PresetView[];
+  /** 分享世界（20.9）：导出默认带什么、导入的上限。 */
+  share: ShareSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -243,6 +261,10 @@ export interface AssetsView {
 export type AssetsChunk = { type: 'view'; view: AssetsView };
 
 export type { AssetEstimate } from './assets/estimate.ts';
+export type { StepTextEstimate, TextEstimate } from './genesis/estimate.ts';
+
+/** 新建世界页上的用量估算：素材，加上创世每一步的文本（设置里关掉文本时为 null）。 */
+export type GenesisEstimate = AssetEstimate & { text: TextEstimate | null };
 
 /** 配音表里的一个角色（18.8）。 */
 export interface VoiceCastCharacter {
@@ -363,6 +385,8 @@ export interface CallSummary {
   error: string | null;
   /** 回复的前 80 个字。 */
   preview: string;
+  /** 记在哪个世界名下（20.8）；测试、调试台这类为 null。 */
+  worldId: string | null;
 }
 
 export interface CallDetail extends CallSummary {
@@ -373,6 +397,26 @@ export interface CallDetail extends CallSummary {
   responseText: string;
   reasoning: string;
   toolCalls: ToolCall[];
+}
+
+/** 一个世界在某一类上一共用了多少（20.8"创建后"）。 */
+export interface WorldUsageRow {
+  /** genesis：创世和编辑（重抽、让 AI 写、AI 帮忙改剧情图）；assets：素材（图、音乐、语音）；play：游玩。 */
+  category: 'genesis' | 'assets' | 'play';
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** 按币种累计（没填价格的调用不算）。 */
+  costs: Record<string, number>;
+  images: number;
+  music: number;
+  voiceChars: number;
+}
+
+export interface WorldUsage {
+  rows: WorldUsageRow[];
+  /** 图、音乐、语音按设置里"用量估算"的单价折算的钱；没填单价为 null。 */
+  media: { currency: string; value: number } | null;
 }
 
 export interface UsageSummary {
@@ -402,6 +446,8 @@ export interface WorldSummary {
   steps: Partial<Record<GenesisStepId, GenesisStepState>>;
   /** 引擎里正在为它跑创世管线。 */
   running: boolean;
+  /** 怎么建的：一键、向导、手动（旧世界当作一键）。 */
+  mode: GenesisMode;
 }
 
 export interface WorldDetail {
@@ -432,6 +478,10 @@ export interface WorldDetail {
   editable: boolean;
   /** 过期的创世步骤（20.4）：上游改过，这几步还是按改之前写的。 */
   stale: StaleStep[];
+  /** 创世时的"更多世界选项"（按步骤分组；旧世界的一层选项读的时候迁移过来）。 */
+  options: GenesisOptions;
+  /** 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）。 */
+  editor: EditorSettings;
 }
 
 /** 保存一块内容（20.5）。 */
@@ -471,24 +521,87 @@ export interface DeletedEntity {
   restorable: boolean;
 }
 
-/** "更多世界选项"。都可以不填，留给 AI。 */
-export interface GenesisOptions {
-  /** 除主角外的角色数量，默认 3。 */
-  characterCount?: number;
-  protagonistName?: string;
-  protagonistDescription?: string;
-  rating?: WorldBrief['rating'];
-  /** 其他要求，原样交给模型。 */
-  notes?: string;
-}
-
 export interface CreateWorldParams {
   /** 一句话灵感，可以为空。 */
   seed: string;
   /** 世界名，留空则自动起名。 */
   title?: string;
-  preset?: GenesisPresetId;
-  options?: GenesisOptions;
+  /** 题材预设：内置的 id（GENESIS_PRESETS）或你自己的题材预设的 id。只用来取交给模型的题材方向，预设填的选项由界面先合进 options。 */
+  preset?: string;
+  /** "更多世界选项"（20.2）：按步骤分组，都可以不填。 */
+  options?: GenesisOptionsInput;
+  /** 一键（默认）、向导（在停靠点停下来给你看）、手动（不调模型，建一个空世界）。不给按设置。 */
+  mode?: GenesisMode;
+  /** 向导在哪几步停；不给按设置。 */
+  stops?: WizardStopId[];
+}
+
+/** 导出 .advworld（20.9）。 */
+export interface ExportWorldParams {
+  worldId: string;
+  /** 保存到哪（完整路径，不是 .advworld 结尾的会补上）。 */
+  file: string;
+  /** 这次带哪些部分；没给的按设置里的默认。 */
+  parts?: Partial<ExportParts>;
+  /** 把这次的选择存成默认。 */
+  remember?: boolean;
+}
+
+export interface ExportWorldResult {
+  file: string;
+  /** 包里的文件数。 */
+  files: number;
+  bytes: number;
+}
+
+/** 打开一个 .advworld 看一眼（还没导入）。 */
+export interface WorldPackageInfo {
+  id: string;
+  title: string;
+  /** 包里带了哪些部分。 */
+  parts: ExportParts;
+  files: number;
+  /** 解压以后多大。 */
+  bytes: number;
+  appVersion: string | null;
+  exportedAt: string | null;
+  /** 世界格式里没有、不会导入的文件。 */
+  skipped: string[];
+  /** 这台电脑上已经有这个世界（同一个 id）：导入时要选另存为新世界还是覆盖。 */
+  exists: { title: string } | null;
+}
+
+export interface ImportWorldPackageParams {
+  path: string;
+  /** 已经有这个世界时：new 另存为一个新世界（换新 id），overwrite 覆盖原来的。不给就按设置里的（设置是"每次问"时报错）。 */
+  conflict?: 'new' | 'overwrite';
+  /** 另存为新世界时用的名字；不给就在原来的名字后面加"（2）"。 */
+  title?: string;
+}
+
+export interface ImportWorldPackageResult {
+  world: WorldSummary;
+  /** 校验不过、没有导入的文件，和导出以后被改过的文件。 */
+  problems: string[];
+  /** 世界格式里没有、没解压的文件。 */
+  skipped: string[];
+  /** 导入以后检查出的问题有几个（世界页上能看到）。 */
+  issues: number;
+  /** 覆盖了原来的世界。 */
+  replaced: boolean;
+}
+
+export interface SavePresetParams {
+  /** 不给是新建。 */
+  id?: string;
+  kind: PresetKind;
+  name: string;
+  /** 题材方向（题材预设）。 */
+  prompt?: string;
+  /** 选项：题材预设存整套（去掉世界名和每一步的模型），风格预设只存画风、文风、音乐。 */
+  options: GenesisOptionsInput;
+  /** 从哪个内置预设复制来的。 */
+  from?: string;
 }
 
 export type GenesisChunk =
@@ -657,6 +770,10 @@ export interface PlayUsage {
   outputTokens: number;
   /** 按币种累计的花费（没配价格的调用不计入）。 */
   costs: Record<string, number>;
+  /** 演了几拍（一次回复、一拍观察模式、一拍剧情 ADV 算一拍）。 */
+  beats?: number;
+  /** 最近几拍平均每拍用了多少（20.8"游玩时"）；还没演过为 null。 */
+  perBeat?: { tokens: number; costs: Record<string, number>; window: number } | null;
 }
 
 export interface PlaythroughInfo {
@@ -861,6 +978,18 @@ export type EngineContract = {
   saveAssetSettings: Unary<{ settings: AssetSettings }, void>;
   /** 保存世界编辑器的设置。 */
   saveEditorSettings: Unary<{ settings: Partial<EditorSettings> }, void>;
+  /** 创世设置：只给要改的项也行。 */
+  saveGenesisSettings: Unary<{ settings: Partial<GenesisSettings> }, void>;
+  saveShareSettings: Unary<{ settings: Partial<ShareSettings> }, void>;
+  /** 这个世界一共花了多少（20.8）。 */
+  worldUsage: Unary<{ worldId: string }, WorldUsage>;
+  /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
+  savePreset: Unary<SavePresetParams, PresetView>;
+  deletePreset: Unary<{ id: string }, void>;
+  /** 把几个自己的预设导出成一个 JSON 文件。 */
+  exportPresets: Unary<{ ids: string[]; file: string }, { count: number }>;
+  /** 从 JSON 文件导入预设：都当成新的，重名的在名字后面加"（导入）"。 */
+  importPresets: Unary<{ file: string }, { imported: PresetView[] }>;
   /** 用图像职责（或给的 route）画一张小图试试。会花一张图的额度。 */
   testImage: Unary<{ route?: MediaRoute }, { dataUrl: string; revisedPrompt: string | null; latencyMs: number }>;
   testMusic: Unary<{ route?: MediaRoute }, { dataUrl: string; durationMs: number | null; latencyMs: number }>;
@@ -893,14 +1022,47 @@ export type EngineContract = {
   deleteWorld: Unary<{ id: string }, void>;
   /** 从文件夹导入一个世界（例如 examples/worlds/ 里的示例）。 */
   importWorld: Unary<{ path: string }, WorldSummary>;
+  exportWorld: Unary<ExportWorldParams, ExportWorldResult>;
+  inspectWorldPackage: Unary<{ path: string }, WorldPackageInfo>;
+  importWorldPackage: Unary<ImportWorldPackageParams, ImportWorldPackageResult>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
-  estimateAssets: Unary<{ options: GenesisOptions }, AssetEstimate>;
+  /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */
+  estimateAssets: Unary<{ options: GenesisOptionsInput }, GenesisEstimate>;
   /**
    * 续跑没完成的步骤；给了 from 则从这一步起（含下游）全部重新生成；给了 steps 只重新生成这几步（20.4，锁住的保留）。
    * note 是附给这几步的一句说明。
    */
-  runGenesis: Streaming<{ worldId: string; from?: GenesisStepId; steps?: GenesisStepId[]; note?: string }, GenesisChunk, WorldSummary>;
+  runGenesis: Streaming<
+    {
+      worldId: string;
+      from?: GenesisStepId;
+      steps?: GenesisStepId[];
+      note?: string;
+      /** 向导：等你看的步骤算看过了，接着往下生成（20.3「继续」）。 */
+      confirm?: boolean;
+      /** 向导：剩下的一口气生成完，不再停。 */
+      finish?: boolean;
+    },
+    GenesisChunk,
+    WorldSummary
+  >;
+  /** 让 AI 加一个角色、地点或设定条目（20.3"手动"）：按世界里已有的内容写一个新的，写进世界。 */
+  addEntity: Streaming<{ worldId: string; kind: EntityKind; note?: string }, RewriteChunk, { id: string; world: WorldDetail }>;
+  /**
+   * 这个世界自己的设置（20.11 的世界一层）：编辑器设置里和全局不一样的项（null 清掉，全用全局的）、
+   * 创世选项里每一步的模型和附加要求、向导停在哪几步。
+   */
+  saveWorldSettings: Unary<
+    {
+      worldId: string;
+      editor?: EditorSettingsPatch | null;
+      models?: GenesisOptions['models'];
+      notes?: GenesisOptions['notes'];
+      stops?: WizardStopId[];
+    },
+    WorldDetail
+  >;
   /** 过期的步骤不更新了：按现在的上游记下新的输入哈希（不给 steps 就是全部过期的）。 */
   acceptStale: Unary<{ worldId: string; steps?: GenesisStepId[] }, WorldDetail>;
   /** 只重写一个角色、地点或设定条目（20.4）：id 不变，锁住的字段保留，之前的版本进历史。 */

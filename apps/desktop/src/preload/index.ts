@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 // MessagePort 不能通过 contextBridge 传递，按 Electron 推荐的方式用 window.postMessage 转交给页面
 ipcRenderer.on('engine:port', (event) => {
@@ -6,6 +6,10 @@ ipcRenderer.on('engine:port', (event) => {
 });
 ipcRenderer.on('engine:restarted', () => {
   window.postMessage({ type: 'auto-adv:engine-restarted' }, '*');
+});
+// 双击了 .advworld：告诉页面去取（文件路径由页面调 takeOpenedFile 取）
+ipcRenderer.on('app:open-file', () => {
+  window.postMessage({ type: 'auto-adv:open-file' }, '*');
 });
 
 const bridge = {
@@ -16,6 +20,18 @@ const bridge = {
   pickImage: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickImage', title),
   /** 选一个音频文件（MP3、Ogg、WAV、FLAC、M4A）；取消时为 null。 */
   pickAudio: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickAudio', title),
+  /** 选一个 JSON 文件；取消时为 null。 */
+  pickJson: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickJson', title),
+  /** 选一个保存 JSON 的位置；取消时为 null。 */
+  saveJson: (title?: string, defaultName?: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveJson', title, defaultName),
+  /** 选一个世界包（.advworld 或 .zip）；取消时为 null。 */
+  pickWorldPackage: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickWorldPackage', title),
+  /** 选导出世界包保存到哪；取消时为 null。 */
+  saveWorldPackage: (title?: string, defaultName?: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveWorldPackage', title, defaultName),
+  /** 双击打开的 .advworld（启动时或者之后）；没有为 null。取一次就清掉。 */
+  takeOpenedFile: (): Promise<string | null> => ipcRenderer.invoke('app:takeOpenedFile'),
+  /** 拖进窗口的文件在磁盘上的路径（不是磁盘上的文件为空字符串）。 */
+  pathOfFile: (file: File): string => webUtils.getPathForFile(file),
   platform: process.platform,
   versions: {
     electron: process.versions.electron,

@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@auto-adv/providers';
 import type { Character, LoreEntry } from '@auto-adv/schema';
 import type { PlayEvent, SceneState, Segment } from '../api.ts';
-import { clip, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
+import { clip, povText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
 import { segmentsToText } from './script.ts';
 
@@ -80,7 +80,7 @@ export function systemPrompt(p: BuildContextParams): string {
 
 # 输出格式（必须严格遵守）
 - 角色说话：单独一行，以【角色名】开头，动作和神态写在台词前的括号里。例如：【${present[0]?.name ?? '角色名'}】（抬起头）你来晚了。
-- 旁白：不带任何前缀的行。用第二人称「你」指代${pName}。
+- 旁白：不带任何前缀的行。${povText(world.style, pName)}。
 - 绝对不要替${pName}说话、行动、思考或做决定，不要写【${pName}】。
 - 每次回复 1～5 段，大约 100～400 字；推进一点剧情，然后把机会交还给玩家。
 - 在场角色按各自的性格、目标和说话方式行动，不必每人都开口；不在场的角色可以登场，但要先用旁白交代。

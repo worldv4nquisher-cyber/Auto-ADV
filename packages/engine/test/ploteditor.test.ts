@@ -161,7 +161,7 @@ async function setup() {
   client = new RpcClient<EngineContract>(b);
   const ep = await client.call('saveEndpoint', { name: '模拟服务', baseURL: server.baseURL, models: ['mock-chat'], currency: 'CNY', pricing: {} });
   await client.call('setRole', { role: 'default', route: { endpointId: ep.id, model: 'mock-chat' } });
-  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { characterCount: 2 } }, () => {});
+  const summary = await client.stream('createWorld', { seed: '雾中的灯塔', preset: 'mystery', options: { cast: { count: 2 } } }, () => {});
   return summary.id;
 }
 

@@ -56,7 +56,7 @@ async function createWorld(options = {}) {
 describe('一键创世', () => {
   it('从一句话生成完整的世界并写进世界文件夹', async () => {
     await setup();
-    const { summary, chunks } = await createWorld({ characterCount: 2, protagonistName: '阿远' });
+    const { summary, chunks } = await createWorld({ cast: { count: 2, protagonistName: '阿远' } });
     expect(summary.status).toBe('ready');
     expect(summary.title).toBe('雾港谜灯');
     expect(Object.values(summary.steps).every((s) => s?.status === 'done')).toBe(true);
@@ -257,7 +257,7 @@ describe('一键创世', () => {
 describe('自由对话', () => {
   async function ready() {
     await setup();
-    const { summary } = await createWorld({ characterCount: 2 });
+    const { summary } = await createWorld({ cast: { count: 2 } });
     const view = await client.call('startPlaythrough', { worldId: summary.id });
     return { worldId: summary.id, playthroughId: view.playthrough.id, view };
   }

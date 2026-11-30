@@ -1,4 +1,4 @@
-import type { AssetSettings } from '@auto-adv/schema';
+import { type AssetSettings, type GenesisOptionsInput, migrateGenesisOptions } from '@auto-adv/schema';
 
 /**
  * 创世前的素材用量估算（6.5、18.3）：按创世的选项和素材设置估算一个新世界要画多少张图、生成几首曲子、每拍念多少字；
@@ -47,16 +47,21 @@ export interface AssetEstimate {
 }
 
 /** 创世提示词里的规模（genesis/prompts.ts）：地点 4～6 个；中等长度的剧情图 8～12 幕、2～3 章。 */
-const LOCATIONS: Range = [4, 6];
-const SCENES: Range = [8, 12];
-const CHAPTERS: Range = [2, 3];
+const LOCATION_RANGE: Range = [4, 6];
+const SCENE_RANGE: Range = [8, 12];
+const CHAPTER_RANGE: Range = [2, 3];
 
 export function estimateAssets(
-  o: { characterCount?: number | undefined },
+  input: GenesisOptionsInput,
   s: AssetSettings,
   ready: { image: boolean; music: boolean; voice: boolean },
 ): AssetEstimate {
-  const others = Math.max(1, Math.min(8, o.characterCount ?? 3));
+  const o = migrateGenesisOptions(input);
+  // 更多世界选项里给了数量就按它算
+  const others = Math.max(o.cast.characters.length, Math.min(12, o.cast.count ?? 3));
+  const LOCATIONS: Range = o.locations.count ? [Math.max(o.locations.count, o.locations.locations.length), Math.max(o.locations.count, o.locations.locations.length)] : LOCATION_RANGE;
+  const SCENES: Range = o.plot.scenes ? [o.plot.scenes, o.plot.scenes] : SCENE_RANGE;
+  const CHAPTERS: Range = o.plot.chapters ? [o.plot.chapters, o.plot.chapters] : CHAPTER_RANGE;
   const drawn = others + (s.spriteProtagonist ? 1 : 0);
   const per = (set: readonly string[]) => (s.enabled.expression ? new Set(['neutral', ...set]).size : 1);
   const sprites: Range = s.enabled.sprite ? [drawn * Math.min(per(s.spriteSets.other), per(s.spriteSets.main)), drawn * per(s.spriteSets.main)] : [0, 0];

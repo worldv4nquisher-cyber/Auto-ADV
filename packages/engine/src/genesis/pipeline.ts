@@ -1,20 +1,28 @@
 import {
+  type AppSettings,
   Character,
   FORMAT_VERSION,
   GENESIS_DEPS,
   GENESIS_STEPS,
+  type GenesisOptions,
   type GenesisStepId,
   type GenesisStepState,
   Location,
   LoreEntry,
+  migrateGenesisOptions,
   type PlotGraph,
+  presetPrompt,
   StoryOpening,
+  stopSteps,
   StyleGuide,
-  type WorldBrief,
+  WorldBrief,
   WorldManifest,
+  type WizardStopId,
+  WIZARD_STOPS,
 } from '@auto-adv/schema';
-import type { CreateWorldParams, GenesisChunk, GenesisOptions } from '../api.ts';
+import type { CreateWorldParams, GenesisChunk } from '../api.ts';
 import type { ModelGateway, ModelHandle } from '../llm/gateway.ts';
+import { inWorld } from '../llm/scope.ts';
 import { generateJson, stripThinking } from '../llm/structured.ts';
 import type { EntityKind } from '../world/edit.ts';
 import { allLocked, applyLocks, type FixedItem, fixedItems, getAt, isLockedPath } from '../world/locks.ts';
@@ -22,6 +30,7 @@ import { matchByName, renderCharacter, renderLocation } from '../world/render.ts
 import type { WorldData, WorldStore } from '../world/store.ts';
 import { shortId } from '../util.ts';
 import {
+  addPrompt,
   briefPrompt,
   CHARACTER_FIELDS,
   CHARACTER_MODEL_FIELDS,
@@ -41,9 +50,13 @@ import {
   fixedScenesText,
   plotPrompt,
   type SeedInput,
+  locationRange,
+  loreRange,
+  otherCount,
   worldviewPrompt,
 } from './prompts.ts';
 import { checkGraphOut, graphSpec } from './graph.ts';
+import { prefillWorld } from './prefill.ts';
 import { applyAssist, assistPrompt, checkAssistOp, type PlotAssistOp, type PlotAssistResult, specOf } from './plotassist.ts';
 import {
   idAllocator,
@@ -59,7 +72,7 @@ import {
   toLore,
 } from './convert.ts';
 import type { KeepPlan } from './prompts.ts';
-import { stampInputs } from './inputs.ts';
+import { namesOf, stampInputs } from './inputs.ts';
 import {
   briefSpec,
   castRerollSpec,
@@ -94,10 +107,14 @@ interface StepContext {
 export interface GenesisRunOptions {
   /** 从这一步起，连同所有下游一起重新生成。 */
   from?: GenesisStepId;
-  /** 只重新生成这几步（下游不动，之后会标过期）。 */
+  /** 只生成这几步（下游不动，之后会标过期；手动建的世界里依赖的步骤没跑过也行，有内容就行）。 */
   steps?: GenesisStepId[];
   /** 附给这几步的一句说明（"反派再狠一点"）。 */
   note?: string;
+  /** 向导：等你看的步骤算看过了，接着往下生成（20.3「继续」）。 */
+  confirm?: boolean;
+  /** 向导：剩下的一口气生成完，不再停。 */
+  finish?: boolean;
 }
 
 /** 只重写一个实体时推送的进度。 */
@@ -143,11 +160,27 @@ export function downstreamOf(step: GenesisStepId): Set<GenesisStepId> {
 export class GenesisRunner {
   private readonly store: WorldStore;
   private readonly gateway: ModelGateway;
+  private readonly settings: () => Promise<AppSettings>;
   private readonly running = new Map<string, { controller: AbortController; done: Promise<unknown> }>();
 
-  constructor(store: WorldStore, gateway: ModelGateway) {
+  constructor(store: WorldStore, gateway: ModelGateway, settings: () => Promise<AppSettings>) {
     this.store = store;
     this.gateway = gateway;
+    this.settings = settings;
+  }
+
+  /** 这一步用的模型（20.2）：世界里选的，再是设置里这一步的默认，都没有用「创世」职责。 */
+  private async handleFor(step: GenesisStepId, tag: string, o: GenesisOptions): Promise<ModelHandle> {
+    const s = await this.settings();
+    const route = o.models[step] ?? s.genesis.models[step];
+    return route ? this.gateway.forRoute(route, 'worldgen', tag) : this.gateway.forRole('worldgen', tag);
+  }
+
+  /** 这一步的附加要求：世界里写了用世界的，没写用设置里的。 */
+  private async stepNote(step: GenesisStepId, o: GenesisOptions): Promise<string | undefined> {
+    const own = o.notes[step];
+    if (own !== undefined && own.trim()) return own.trim();
+    return (await this.settings()).genesis.notes[step]?.trim() || undefined;
   }
 
   isRunning(worldId: string): boolean {
@@ -166,25 +199,41 @@ export class GenesisRunner {
     for (const job of this.running.values()) job.controller.abort();
   }
 
+  /**
+   * 新建世界（20.2、20.3）。选项里填了的内容（简报和风格的字段、指定的角色和地点）先写进世界并锁住；
+   * 一键和向导接着跑管线，手动的不调模型，直接是一个能编辑的空世界。
+   */
   async create(p: CreateWorldParams, emit: Emit, signal: AbortSignal): Promise<WorldManifest> {
+    const s = await this.settings();
     const now = new Date().toISOString();
     const title = p.title?.trim();
+    const mode = p.mode ?? s.genesis.mode;
+    const options = migrateGenesisOptions({ ...(p.options ?? {}), ...(title ? { title } : {}) });
+    const stops = mode === 'wizard' ? (p.stops ?? s.genesis.stops).filter((x) => WIZARD_STOPS.some((w) => w.id === x)) : undefined;
     const manifest = WorldManifest.parse({
       formatVersion: FORMAT_VERSION,
       id: shortId('w'),
       title: title || '新世界',
-      status: 'generating',
+      status: mode === 'manual' ? 'ready' : 'generating',
       createdAt: now,
       updatedAt: now,
       genesis: {
         seed: p.seed.trim(),
         preset: p.preset,
-        options: { ...(p.options ?? {}), ...(title ? { title } : {}) },
+        // 题材方向存下来：预设之后改了、删了，重抽简报还是按建世界时的
+        ...(presetPrompt(p.preset, s.presets) ? { presetPrompt: presetPrompt(p.preset, s.presets) } : {}),
+        options,
         steps: Object.fromEntries(STEP_IDS.map((id) => [id, { status: 'pending' }])),
+        mode,
+        ...(stops ? { stops } : {}),
       },
+      // 手动建的世界：填了世界名就锁住
+      ...(mode === 'manual' && title ? { locked: ['title'] } : {}),
     });
     await this.store.create(manifest);
+    await prefillWorld(this.store, manifest.id, options, now);
     emit({ type: 'world', worldId: manifest.id });
+    if (mode === 'manual') return this.store.updateManifest(manifest.id, (m) => m);
     return this.run(manifest.id, {}, emit, signal);
   }
 
@@ -200,7 +249,8 @@ export class GenesisRunner {
     const onAbort = () => controller.abort();
     if (outer.aborted) controller.abort();
     outer.addEventListener('abort', onAbort);
-    const done = fn(controller.signal);
+    // 这期间的调用都记在这个世界名下（20.8）
+    const done = inWorld(worldId, () => fn(controller.signal));
     this.running.set(worldId, { controller, done });
     try {
       return await done;
@@ -213,14 +263,33 @@ export class GenesisRunner {
   private async execute(worldId: string, opts: GenesisRunOptions, emit: Emit, signal: AbortSignal): Promise<WorldManifest> {
     const reset = opts.from ? downstreamOf(opts.from) : new Set<GenesisStepId>(opts.steps ?? []);
     const noted = new Set<GenesisStepId>(opts.steps ?? (opts.from ? [opts.from] : []));
+    // 给了 steps 只跑这几步（向导里重抽一步、手动世界里让 AI 写一块），别的没完成的不顺带跑
+    const only = opts.steps && !opts.from ? new Set<GenesisStepId>(opts.steps) : null;
+    const before = await this.store.load(worldId);
+    const manual = before.manifest.genesis.mode === 'manual';
+    // 向导只在世界还没建好时停：建好以后再重抽某一步，直接写完
+    const wizard =
+      before.manifest.genesis.mode === 'wizard' && before.manifest.status !== 'ready' && !opts.finish
+        ? stopSteps((before.manifest.genesis.stops ?? []) as WizardStopId[])
+        : new Set<GenesisStepId>();
+    // 向导按停靠点的顺序给你看：设定集不依赖剧情图，但停在剧情图的时候不先写设定集（不然它会跟着剧情图一起停）
+    const stopOf = (id: GenesisStepId) => WIZARD_STOPS.findIndex((x) => (x.steps as readonly string[]).includes(id));
+    const waitsForStop = (id: GenesisStepId, status: (x: GenesisStepId) => string | undefined) =>
+      [...wizard].some((o) => stopOf(o) < stopOf(id) && status(o) !== 'done');
     let manifest = await this.store.updateManifest(worldId, (m) => {
       const steps = { ...m.genesis.steps };
       for (const id of STEP_IDS) {
         const st = steps[id];
+        // 「继续」「剩下的一口气生成完」：看过了
+        if (st?.status === 'review' && (opts.confirm || opts.finish) && !reset.has(id)) {
+          steps[id] = { ...st, status: 'done' };
+          continue;
+        }
         // 上次运行中途退出（崩溃或关闭）的步骤，状态还停在 running
         if (!st || reset.has(id) || st.status === 'running' || st.status === 'failed') steps[id] = { status: 'pending' };
       }
-      return { ...m, status: 'generating', genesis: { ...m.genesis, steps } };
+      const genesis = { ...m.genesis, steps, ...(opts.finish ? { stops: [] } : {}) };
+      return { ...m, status: manual ? m.status : 'generating', genesis };
     });
     for (const id of STEP_IDS) emit({ type: 'step', step: id, state: manifest.genesis.steps[id] as GenesisStepState });
 
@@ -234,23 +303,38 @@ export class GenesisRunner {
       emit({ type: 'step', step, state: s });
     };
 
+    const ran = new Set<GenesisStepId>();
     while (!signal.aborted) {
       const status = (id: GenesisStepId) => manifest.genesis.steps[id]?.status;
-      const runnable = STEP_IDS.filter(
-        (id) => status(id) !== 'done' && !failed.has(id) && GENESIS_DEPS[id].every((d) => status(d) === 'done'),
-      );
+      const runnable = STEP_IDS.filter((id) => {
+        if (failed.has(id)) return false;
+        if (only) {
+          // 只跑给的这几步：它们之间按依赖的顺序，依赖的别的步骤有内容就行（提示词里缺了会说）
+          return only.has(id) && !ran.has(id) && GENESIS_DEPS[id].every((d) => !only.has(d) || ran.has(d));
+        }
+        return (
+          status(id) !== 'done' &&
+          status(id) !== 'review' &&
+          GENESIS_DEPS[id].every((d) => status(d) === 'done') &&
+          !waitsForStop(id, status)
+        );
+      });
       if (!runnable.length) break;
       // 同一批的步骤都基于同一份快照：它们的依赖都已完成
       const data = await this.store.load(worldId);
       await Promise.all(
         runnable.map(async (step) => {
           await setState(step, { status: 'running' });
+          ran.add(step);
           try {
-            const handle = await this.gateway.forRole('worldgen', `genesis.${step}`);
+            const options = migrateGenesisOptions(data.manifest.genesis.options);
+            const handle = await this.handleFor(step, `genesis.${step}`, options);
+            const stepNote = await this.stepNote(step, options);
             const seed: SeedInput = {
               seed: data.manifest.genesis.seed,
-              preset: data.manifest.genesis.preset as SeedInput['preset'],
-              options: data.manifest.genesis.options as GenesisOptions,
+              preset: data.manifest.genesis.preset,
+              presetPrompt: data.manifest.genesis.presetPrompt,
+              options: { ...options, ...(stepNote ? { stepNote } : {}) },
             };
             const used = await this.runStep(step, {
               worldId,
@@ -267,8 +351,10 @@ export class GenesisRunner {
                 m.models.includes(label) ? m : { ...m, models: [...m.models, label] },
               );
             }
-            // 记下这一步读到的上游内容，之后上游改了能看出来（20.4"过期"）
-            await setState(step, { status: 'done', ...stampInputs(data, step) });
+            // 记下这一步读到的上游内容，之后上游改了能看出来（20.4"过期"）；向导停在这一步就等你看。
+            // 内容按这一步读到的，名字按写完以后的
+            const names = namesOf(await this.store.load(worldId));
+            await setState(step, { status: wizard.has(step) ? 'review' : 'done', ...stampInputs(data, step, names) });
           } catch (err) {
             if (isAbort(err, signal)) {
               await setState(step, { status: 'pending' });
@@ -284,7 +370,8 @@ export class GenesisRunner {
     const allDone = STEP_IDS.every((id) => manifest.genesis.steps[id]?.status === 'done');
     return this.store.updateManifest(worldId, (m) => ({
       ...m,
-      status: allDone ? 'ready' : failed.size ? 'failed' : 'generating',
+      // 手动建的世界一直是能编辑、能玩的（能开哪种周目由检查决定）
+      status: manual ? m.status : allDone ? 'ready' : failed.size ? 'failed' : 'generating',
     }));
   }
 
@@ -352,9 +439,9 @@ export class GenesisRunner {
       logline: value.logline,
       era: value.era,
       themes: value.themes,
-      rating: old?.rating ?? c.seed.options.rating ?? 'teen',
-      length: old?.length ?? 'endless',
-      defaultMode: old?.defaultMode ?? 'chat',
+      rating: old?.rating ?? c.seed.options.brief.rating ?? 'teen',
+      length: old?.length ?? c.seed.options.brief.length ?? 'endless',
+      defaultMode: old?.defaultMode ?? c.seed.options.brief.defaultMode ?? 'chat',
       language: old?.language ?? 'zh-CN',
       _meta: { locked: old?._meta.locked ?? [], generatedBy: c.handle.model },
     };
@@ -403,8 +490,9 @@ export class GenesisRunner {
 
   private async cast(c: StepContext): Promise<boolean> {
     const old = c.data.characters;
-    const n = Math.max(1, Math.min(8, c.seed.options.characterCount ?? 3));
-    const total = Math.max(n + 1, old.filter((x) => x._meta.locked.length).length);
+    const none = c.seed.options.cast.protagonist === 'none';
+    const n = otherCount(c.seed.options);
+    const total = Math.max(n + (none ? 0 : 1), old.filter((x) => x._meta.locked.length).length);
     const plan = keepPlan(old, CHARACTER_FIELDS(old), CHARACTER_MODEL_FIELDS, [total, total]);
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('char', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'character'))]);
@@ -436,20 +524,24 @@ export class GenesisRunner {
     let list = [...kept, ...created];
     if (!list.length) throw new Error('模型没有给出任何角色');
 
-    // 恰好一个主角，排在第一个；锁住了定位的不改
+    // 恰好一个主角，排在第一个；锁住了定位的不改。选了"没有固定主角"的，模型写的主角改成普通角色
     const keptIds = new Set(kept.map((x) => x.id));
     const roleLocked = (x: Character) => keptIds.has(x.id) && isLockedPath(x._meta.locked, 'role');
-    const wanted = c.seed.options.protagonistName?.trim();
-    const protagonist =
-      list.find((x) => x.role === 'protagonist' && roleLocked(x)) ??
-      (wanted ? list.find((x) => x.name === wanted) : undefined) ??
-      list.find((x) => x.role === 'protagonist') ??
-      list.find((x) => !roleLocked(x)) ??
-      (list[0] as Character);
-    for (const x of list) if (x !== protagonist && x.role === 'protagonist' && !roleLocked(x)) x.role = 'npc';
-    if (!roleLocked(protagonist)) protagonist.role = 'protagonist';
-    if (wanted && !keptIds.has(protagonist.id)) protagonist.name = wanted;
-    list = [protagonist, ...list.filter((x) => x !== protagonist)];
+    if (none) {
+      for (const x of list) if (x.role === 'protagonist' && !roleLocked(x)) x.role = 'npc';
+    } else {
+      const wanted = c.seed.options.cast.protagonistName?.trim();
+      const protagonist =
+        list.find((x) => x.role === 'protagonist' && roleLocked(x)) ??
+        (wanted ? list.find((x) => x.name === wanted) : undefined) ??
+        list.find((x) => x.role === 'protagonist') ??
+        list.find((x) => !roleLocked(x)) ??
+        (list[0] as Character);
+      for (const x of list) if (x !== protagonist && x.role === 'protagonist' && !roleLocked(x)) x.role = 'npc';
+      if (!roleLocked(protagonist)) protagonist.role = 'protagonist';
+      if (wanted && !keptIds.has(protagonist.id)) protagonist.name = wanted;
+      list = [protagonist, ...list.filter((x) => x !== protagonist)];
+    }
     list = remapCharacterIds(list, sameNameIds(created, old.filter((x) => !keptIds.has(x.id))));
     await this.store.writeCharacters(c.worldId, pruneCharacterRefs(list));
     return called;
@@ -457,7 +549,7 @@ export class GenesisRunner {
 
   private async locations(c: StepContext): Promise<boolean> {
     const old = c.data.locations;
-    const plan = keepPlan(old, LOCATION_FIELDS(old), LOCATION_MODEL_FIELDS, [4, 6]);
+    const plan = keepPlan(old, LOCATION_FIELDS(old), LOCATION_MODEL_FIELDS, locationRange(c.seed.options));
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('loc', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'location'))]);
     const outs = new Map<string, LocationOut>();
@@ -493,7 +585,13 @@ export class GenesisRunner {
 
   private async lore(c: StepContext): Promise<boolean> {
     const old = c.data.lore;
-    const plan = keepPlan(old, LORE_FIELDS, LORE_MODEL_FIELDS, [8, 12]);
+    const range = loreRange(c.seed.options);
+    // 选了 0 条：不要设定集（锁住的留下）
+    if (range[1] === 0) {
+      await this.store.writeLore(c.worldId, old.filter((x) => x._meta.locked.length));
+      return false;
+    }
+    const plan = keepPlan(old, LORE_FIELDS, LORE_MODEL_FIELDS, range);
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('lore', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'lore'))]);
     const outs = new Map<string, LoreEntryOut>();
@@ -538,7 +636,10 @@ export class GenesisRunner {
           .filter((to) => !fixedById.has(to)),
       ),
     ];
-    const fixedVariables = c.data.manifest.locked.includes('variables') || fixed.length > 0;
+    // 选项里选了不用数值：数值表当作定了的空表
+    const noVariables = c.seed.options.plot.variables === false;
+    const fixedVariables = noVariables || c.data.manifest.locked.includes('variables') || fixed.length > 0;
+    const data: WorldData = noVariables ? { ...c.data, variables: [] } : c.data;
     const merge = (g: PlotGraph): PlotGraph => {
       if (!fixed.length) return g;
       const scenes = g.scenes.map((s) => {
@@ -549,13 +650,13 @@ export class GenesisRunner {
       return { ...g, scenes, start: old && fixedById.has(old.start) ? old.start : g.start };
     };
     const ctx = {
-      world: c.data,
-      ...(fixedVariables ? { variables: c.data.variables } : {}),
+      world: data,
+      ...(fixedVariables ? { variables: data.variables } : {}),
       ...(fixed.length ? { keep: new Set([...fixedById.keys(), ...need]), merge } : {}),
     };
     const { value } = await generateJson(this.gateway, c.handle, {
       system: GENESIS_SYSTEM,
-      user: plotPrompt(c.data, c.seed.options, fixedVariables, c.note, fixedScenesText(c.data, fixed, need)),
+      user: plotPrompt(data, c.seed.options, fixedVariables, c.note, fixedScenesText(c.data, fixed, need)),
       spec: graphSpec,
       signal: c.signal,
       onProgress: c.progress,
@@ -563,7 +664,12 @@ export class GenesisRunner {
     });
     const { graph, variables } = checkGraphOut(value, ctx);
     graph._meta = { locked: old?._meta.locked ?? [], generatedBy: c.handle.model };
+    // 选项里定了推进方式就用它（剧情图里锁住了的除外）
+    const control = c.seed.options.plot.control;
+    if (old && isLockedPath(old._meta.locked, 'control')) graph.control = old.control;
+    else if (control) graph.control = control;
     if (!fixedVariables) await this.store.writeVariables(c.worldId, variables);
+    else if (noVariables && !c.data.manifest.locked.includes('variables')) await this.store.writeVariables(c.worldId, []);
     await this.store.writePlot(c.worldId, graph);
     // 换掉的幕原来的手写剧本不能接到同 id 的新幕上：删掉（进历史）
     for (const s of old?.scenes ?? []) {
@@ -587,8 +693,12 @@ export class GenesisRunner {
     });
     const protagonist = c.data.characters.find((x) => x.role === 'protagonist');
     const others = c.data.characters.filter((x) => x !== protagonist);
-    const location = matchByName(value.location, c.data.locations) ?? c.data.locations[0];
-    const present = [...new Set(value.present.flatMap((n) => matchByName(n, others)?.id ?? []))];
+    // 选项里定了开场地点和在场角色就用它们（20.2）
+    const want = c.seed.options.opening;
+    const wantLoc = want.location?.trim() ? matchByName(want.location, c.data.locations) : undefined;
+    const wantPresent = (want.present ?? []).flatMap((n) => matchByName(n, others)?.id ?? []);
+    const location = wantLoc ?? matchByName(value.location, c.data.locations) ?? c.data.locations[0];
+    const present = [...new Set([...wantPresent, ...(wantPresent.length ? [] : value.present.flatMap((n) => matchByName(n, others)?.id ?? []))])];
     const lines: StoryOpening['lines'] = [];
     for (const line of value.lines) {
       const who = matchByName(line.speaker, others);
@@ -623,7 +733,8 @@ export class GenesisRunner {
   ): Promise<void> {
     return this.exclusive(worldId, outer, async (signal) => {
       const data = await this.store.load(worldId);
-      const handle = await this.gateway.forRole('worldgen', `rewrite.${p.kind}`);
+      const step = ({ character: 'cast', location: 'locations', lore: 'lore' } as const)[p.kind];
+      const handle = await this.handleFor(step, `rewrite.${p.kind}`, migrateGenesisOptions(data.manifest.genesis.options));
       const common = { system: GENESIS_SYSTEM, signal, onProgress: (chars: number) => emit({ type: 'progress', chars }) };
       const model = handle.model;
       if (p.kind === 'character') {
@@ -657,6 +768,42 @@ export class GenesisRunner {
   }
 
   /**
+   * 让 AI 加一个角色、地点或设定条目（20.3"手动"）：世界里已有的当上下文，写一个新的，分配新 id（不用历史里出现过的），写进世界。
+   * 模型写的不加锁。返回新的 id。
+   */
+  addEntity(worldId: string, p: { kind: EntityKind; note?: string }, emit: (c: RewriteChunk) => void, outer: AbortSignal): Promise<string> {
+    return this.exclusive(worldId, outer, async (signal) => {
+      const data = await this.store.load(worldId);
+      const step = ({ character: 'cast', location: 'locations', lore: 'lore' } as const)[p.kind];
+      const options = migrateGenesisOptions(data.manifest.genesis.options);
+      const handle = await this.handleFor(step, `add.${p.kind}`, options);
+      const stepNote = await this.stepNote(step, options);
+      const note = [p.note?.trim(), stepNote].filter(Boolean).join('；');
+      const common = { system: GENESIS_SYSTEM, signal, onProgress: (chars: number) => emit({ type: 'progress', chars }), user: addPrompt(data, p.kind, note) };
+      const model = handle.model;
+      let id: string;
+      if (p.kind === 'character') {
+        id = idAllocator('char', [...data.characters.map((x) => x.id), ...(await this.store.historyIds(worldId, 'character'))])();
+        const { value } = await generateJson(this.gateway, handle, { ...common, spec: characterSpec });
+        const next = toCharacter(value, id, data.characters, model);
+        if (next.role === 'protagonist' && data.characters.some((x) => x.role === 'protagonist')) next.role = 'npc';
+        await this.store.writeCharacter(worldId, pruneCharacterRefs([...data.characters, next]).at(-1) as Character);
+      } else if (p.kind === 'location') {
+        id = idAllocator('loc', [...data.locations.map((x) => x.id), ...(await this.store.historyIds(worldId, 'location'))])();
+        const { value } = await generateJson(this.gateway, handle, { ...common, spec: locationSpec });
+        await this.store.writeLocation(worldId, pruneLocationRefs([...data.locations, toLocation(value, id, data.locations, model)]).at(-1) as Location);
+      } else {
+        id = idAllocator('lore', [...data.lore.map((x) => x.id), ...(await this.store.historyIds(worldId, 'lore'))])();
+        const { value } = await generateJson(this.gateway, handle, { ...common, spec: loreEntrySpec });
+        await this.store.writeLoreEntry(worldId, toLore(value, id, model));
+      }
+      const label = `${handle.endpoint.name} / ${handle.model}`;
+      await this.store.updateManifest(worldId, (m) => (m.models.includes(label) ? m : { ...m, models: [...m.models, label] }));
+      return id;
+    });
+  }
+
+  /**
    * 剧情图编辑器里的「AI 帮忙」（20.6）：重写一幕、插一幕、加一条支线。改的是编辑器里的草稿，
    * 返回改好的草稿，不保存。结构检查在改到的幕上有新错误时反馈给模型重写。
    */
@@ -669,7 +816,7 @@ export class GenesisRunner {
     checkAssistOp(p.graph, p.op);
     const data = await this.store.load(worldId);
     const scripts = p.scripts ?? data.scripts;
-    const handle = await this.gateway.forRole('worldgen', 'rewrite.plot');
+    const handle = await this.handleFor('plot', 'rewrite.plot', migrateGenesisOptions(data.manifest.genesis.options));
     const { value } = await generateJson(this.gateway, handle, {
       system: GENESIS_SYSTEM,
       user: assistPrompt(data, p.graph, p.op, p.note, scripts),
@@ -773,7 +920,7 @@ export const REWRITE_FIELDS: Record<string, Record<string, string>> = {
   },
   location: { description: '描述（这里的样子、氛围、常见的人和事）' },
   lore: { content: '正文' },
-  opening: { narration: '开场叙述（用第二人称「你」指代主角）' },
+  opening: { narration: '开场叙述（按风格里的叙述人称指代主角，默认第二人称「你」）' },
   style: { 'prose.description': '文风', 'art.prompt': '画风（给图像模型看）', 'music.description': '音乐风格' },
   manifest: { logline: '一句话简介' },
 };

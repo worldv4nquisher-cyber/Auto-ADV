@@ -1,7 +1,6 @@
-import { type Character, GENESIS_PRESETS, type GenesisPresetId, type Location, type LoreEntry, type PlotScene } from '@auto-adv/schema';
-import type { GenesisOptions } from '../api.ts';
+import { type Character, GENESIS_PRESETS, type GenesisOptions, type Location, type LoreEntry, type PlotScene } from '@auto-adv/schema';
 import type { FixedItem } from '../world/locks.ts';
-import { clip, ratingText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
+import { clip, povText, ratingText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
 import { GRAPH_RULES } from './graph.ts';
 
@@ -27,10 +26,16 @@ function pick<T>(arr: readonly T[], n: number): T[] {
   return out;
 }
 
+/** 交给提示词的选项：世界的"更多世界选项"，加上这一步的附加要求。 */
+export type StepOptions = GenesisOptions & { stepNote?: string };
+
 export interface SeedInput {
   seed: string;
-  preset?: GenesisPresetId;
-  options: GenesisOptions;
+  /** 题材预设的 id（内置的或你自己的）。 */
+  preset?: string;
+  /** 建世界时存下来的题材方向；旧世界没有，按内置预设的 id 找。 */
+  presetPrompt?: string;
+  options: StepOptions;
 }
 
 // ───────────── 锁住的内容、这次的要求（20.4） ─────────────
@@ -119,40 +124,67 @@ function freshText([min, max]: [number, number]): string {
   return min === max ? `${min}` : `${min}～${max}`;
 }
 
-export function briefPrompt({ seed, preset, options }: SeedInput, fixed: readonly FixedItem[] = [], note?: string): string {
-  const presetPrompt = GENESIS_PRESETS.find((p) => p.id === preset)?.prompt ?? '';
+export function briefPrompt({ seed, preset, presetPrompt: stored, options }: SeedInput, fixed: readonly FixedItem[] = [], note?: string): string {
+  const presetPrompt = stored?.trim() || (GENESIS_PRESETS.find((p) => p.id === preset)?.prompt ?? '');
   const parts = ['请为一个新的互动故事世界写一份世界简报。'];
   if (seed.trim()) parts.push(`玩家给出的灵感：${seed.trim()}`);
   if (presetPrompt) parts.push(`题材方向：${presetPrompt}`);
   if (!seed.trim() && !presetPrompt) {
     parts.push(`玩家没有给出灵感，请自由构思一个新颖、有趣、适合互动故事的世界。可以从这几个词里找灵感（不必全用）：${pick(INSPIRATIONS, 3).join('、')}`);
   }
-  if (options.protagonistName || options.protagonistDescription) {
-    parts.push(`主角（玩家扮演）：${[options.protagonistName, options.protagonistDescription].filter(Boolean).join('，')}`);
+  const cast = options.cast;
+  if (cast.protagonist === 'none') parts.push('这个故事没有固定的主角（玩家以旁观者的身份看故事），围绕一群角色展开。');
+  else if (cast.protagonistName || cast.protagonistGender || cast.protagonistDescription) {
+    parts.push(`主角（玩家扮演）：${[cast.protagonistName, cast.protagonistGender, cast.protagonistDescription].filter(Boolean).join('，')}`);
   }
-  parts.push(`内容分级：${ratingText(options.rating ?? 'teen')}`);
-  if (options.notes?.trim()) parts.push(`其他要求：${options.notes.trim()}`);
-  return parts.join('\n') + fixedText(fixed) + noteText(note);
+  const named = designatedText(options);
+  if (named) parts.push(named);
+  parts.push(`内容分级：${ratingText(options.brief.rating ?? 'teen')}`);
+  return parts.join('\n') + extraNotes(options) + fixedText(fixed) + noteText(note);
 }
 
+/** 选项里指定的角色和地点（给简报、世界观参考，让世界容得下他们）。 */
+function designatedText(o: GenesisOptions): string {
+  const chars = o.cast.characters.filter((c) => c.name?.trim() || c.summary?.trim());
+  const locs = o.locations.locations.filter((l) => l.name?.trim() || l.description?.trim());
+  const lines: string[] = [];
+  if (chars.length) lines.push(`指定的角色：${chars.map((c) => [c.name?.trim(), c.summary?.trim()].filter(Boolean).join('（') + (c.summary?.trim() && c.name?.trim() ? '）' : '')).join('、')}`);
+  if (locs.length) lines.push(`指定的地点：${locs.map((l) => l.name?.trim() || l.description?.trim()).join('、')}`);
+  return lines.join('\n');
+}
+
+/** 手动建的世界里可以先让 AI 写后面的块（20.3"手动"）：前面的还没写就照实说，让模型按已有的内容来。 */
 function briefOf(d: WorldData): string {
-  if (!d.brief) throw new Error('缺少世界简报，请先生成简报');
+  if (!d.brief) {
+    const head = [d.manifest.title && d.manifest.title !== '新世界' ? `标题：${d.manifest.title}` : '', d.manifest.logline ? `一句话简介：${d.manifest.logline}` : '']
+      .filter(Boolean)
+      .join('\n');
+    return `# 世界简报\n${head || '（还没写简报：按下面已有的内容和要求来定题材和基调）'}`;
+  }
   return `# 世界简报\n${renderBrief(d.manifest, d.brief, d.style)}`;
 }
 
 function worldviewOf(d: WorldData, max: number): string {
-  if (!d.worldview.trim()) throw new Error('缺少世界观，请先生成世界观');
+  if (!d.worldview.trim()) return '# 世界观\n（还没写世界观：按简报和已有的角色、地点来）';
   return `# 世界观\n${clip(d.worldview.trim(), max)}`;
 }
 
-function extraNotes(o: GenesisOptions): string {
-  return o.notes?.trim() ? `\n其他要求：${o.notes.trim()}` : '';
+/** 整个世界的其他要求和这一步的附加要求（20.2），原样交给模型。 */
+function extraNotes(o: StepOptions): string {
+  const parts: string[] = [];
+  if (o.extra?.trim()) parts.push(`\n其他要求：${o.extra.trim()}`);
+  if (o.stepNote?.trim()) parts.push(`\n这一步的附加要求：${o.stepNote.trim()}`);
+  return parts.join('');
 }
 
-export function worldviewPrompt(d: WorldData, o: GenesisOptions, note?: string): string {
-  return `${briefOf(d)}
+const WORLDVIEW_LENGTH = { short: '400～800', medium: '800～1500', long: '1500～2500' } as const;
 
-请写出这个世界的世界观正文，用 Markdown，800～1500 字，包含以下小节：
+export function worldviewPrompt(d: WorldData, o: StepOptions, note?: string): string {
+  const must = o.worldview.must?.trim();
+  const named = designatedText(o);
+  return `${briefOf(d)}
+${named ? `\n${named}\n世界观里要给他们留出位置。\n` : ''}
+请写出这个世界的世界观正文，用 Markdown，${WORLDVIEW_LENGTH[o.worldview.length ?? 'medium']} 字，包含以下小节：${must ? `\n（这些设定必须写进去：${must}）` : ''}
 ## 概况
 ## 历史
 ## 社会与势力
@@ -161,14 +193,30 @@ export function worldviewPrompt(d: WorldData, o: GenesisOptions, note?: string):
 要求：具体、可以直接用来讲故事；埋下 2～3 个能发展成剧情的矛盾或谜团。直接输出正文，不要写前言和总结。${extraNotes(o)}${noteText(note)}`;
 }
 
-export function castPrompt(d: WorldData, o: GenesisOptions, plan?: KeepPlan<Character> & { total: number }, note?: string): string {
-  const n = Math.max(1, Math.min(8, o.characterCount ?? 3));
-  const protagonist = [o.protagonistName && `名字是「${o.protagonistName}」`, o.protagonistDescription]
+/** 除主角外几个角色（选项里没给就是 3 个）；没有固定主角时至少 2 个。 */
+export function otherCount(o: GenesisOptions): number {
+  const n = Math.max(0, Math.min(12, o.cast.count ?? 3));
+  return o.cast.protagonist === 'none' ? Math.max(2, n) : n;
+}
+
+export function castPrompt(d: WorldData, o: StepOptions, plan?: KeepPlan<Character> & { total: number }, note?: string): string {
+  const n = otherCount(o);
+  const none = o.cast.protagonist === 'none';
+  const protagonist = [o.cast.protagonistName && `名字是「${o.cast.protagonistName}」`, o.cast.protagonistGender, o.cast.protagonistDescription]
     .filter(Boolean)
     .join('，');
   const common = `- 其他角色要个性鲜明、说话方式各不相同，各有自己的目标，最好各有一个秘密。
 - 角色之间要有张力：爱慕、竞争、误会、利益冲突……relationships 里的 to 填其他角色的名字。${extraNotes(o)}${noteText(note)}`;
   if (!plan || (!plan.full.length && !plan.partial.length)) {
+    if (none) {
+      return `${briefOf(d)}
+
+${worldviewOf(d, 4000)}
+
+请设计这个故事的角色，一共 ${n} 个。这个故事没有固定的主角：玩家以旁观者的身份看故事，所有角色的 role 都不要填 protagonist。
+- 至少两三个角色都能撑起一条故事线，彼此的目标互相牵制。
+${common}`;
+    }
     return `${briefOf(d)}
 
 ${worldviewOf(d, 4000)}
@@ -186,20 +234,26 @@ ${worldviewOf(d, 4000)}
 
 ${keptBlock(plan, '角色', (c) => renderCharacter(c))}
 
-请设计这个故事的角色：一共 ${plan.total} 个（含主角），上面已经定了的 ${keptAll.length} 个算在内。
+请设计这个故事的角色：一共 ${plan.total} 个${none ? '' : '（含主角）'}，上面已经定了的 ${keptAll.length} 个算在内。
 - characters 里写${plan.partial.length ? `上面要补全的 ${plan.partial.length} 个（id 照填）` : ''}${plan.partial.length && fresh ? '，' : ''}${fresh ? `另外再写 ${fresh} 个新角色（id 留空）` : ''}；整个定了的不要再写。
-- ${hasProtagonist ? '主角已经定了，新角色的 role 不要填 protagonist。' : `主角由玩家扮演，role 填 protagonist。${protagonist ? `主角设定：${protagonist}。` : ''}`}
+- ${none ? '这个故事没有固定的主角（玩家以旁观者的身份看故事），所有角色的 role 都不要填 protagonist。' : hasProtagonist ? '主角已经定了，新角色的 role 不要填 protagonist。' : `主角由玩家扮演，role 填 protagonist。${protagonist ? `主角设定：${protagonist}。` : ''}`}
 - 新角色要和已经定了的角色有关系、有张力，不要和他们重复。
 ${common}`;
 }
 
-export function locationsPrompt(d: WorldData, o: GenesisOptions, plan?: KeepPlan<Location>, note?: string): string {
+/** 地点个数：选项里给了就是这么多，没给 4～6 个。 */
+export function locationRange(o: GenesisOptions): [number, number] {
+  return o.locations.count ? [o.locations.count, o.locations.count] : [4, 6];
+}
+
+export function locationsPrompt(d: WorldData, o: StepOptions, plan?: KeepPlan<Location>, note?: string): string {
+  const range = freshText(locationRange(o));
   if (!plan || (!plan.full.length && !plan.partial.length)) {
     return `${briefOf(d)}
 
 ${worldviewOf(d, 4000)}
 
-请列出故事主要发生的 4～6 个地点。第一个地点是故事开始的地方。每个地点都要有鲜明的氛围，并且适合发生对话和事件。${extraNotes(o)}${noteText(note)}`;
+请列出故事主要发生的 ${range} 个地点。第一个地点是故事开始的地方。每个地点都要有鲜明的氛围，并且适合发生对话和事件。${extraNotes(o)}${noteText(note)}`;
   }
   const kept = plan.full.length + plan.partial.length;
   return `${briefOf(d)}
@@ -208,18 +262,25 @@ ${worldviewOf(d, 4000)}
 
 ${keptBlock(plan, '地点', (l) => renderLocation(l))}
 
-请列出故事主要发生的地点，一共 4～6 个，上面已经定了的 ${kept} 个算在内。
+请列出故事主要发生的地点，一共 ${range} 个，上面已经定了的 ${kept} 个算在内。
 - locations 里写${plan.partial.length ? `上面要补全的 ${plan.partial.length} 个（id 照填）` : ''}${plan.partial.length && plan.fresh[1] ? '，' : ''}${plan.fresh[1] ? `另外再写 ${freshText(plan.fresh)} 个新地点（id 留空）` : ''}；整个定了的不要再写。
 - 每个地点都要有鲜明的氛围，并且适合发生对话和事件；connections 可以写已经定了的地点。${extraNotes(o)}${noteText(note)}`;
 }
 
-export function lorePrompt(d: WorldData, o: GenesisOptions, plan?: KeepPlan<LoreEntry>, note?: string): string {
+/** 设定集条目数：选项里给了就是这么多，没给 8～12 条。 */
+export function loreRange(o: GenesisOptions): [number, number] {
+  return o.lore.count !== undefined ? [o.lore.count, o.lore.count] : [8, 12];
+}
+
+export function lorePrompt(d: WorldData, o: StepOptions, plan?: KeepPlan<LoreEntry>, note?: string): string {
   const kept = plan ? plan.full.length + plan.partial.length : 0;
+  const range = freshText(loreRange(o));
+  const must = o.lore.must?.trim() ? `\n这些条目必须有：${o.lore.must.trim()}` : '';
   const ask = !plan || !kept
-    ? '请整理 8～12 条设定集条目。'
+    ? `请整理 ${range} 条设定集条目。${must}`
     : `${keptBlock(plan, '设定条目', (e) => `## ${e.title}\n${e.content}`)}
 
-请整理设定集条目，一共 8～12 条，上面已经定了的 ${kept} 条算在内。entries 里写${plan.partial.length ? `上面要补全的 ${plan.partial.length} 条（id 照填）` : ''}${plan.partial.length && plan.fresh[1] ? '，' : ''}${plan.fresh[1] ? `另外再写 ${freshText(plan.fresh)} 条新的（id 留空），不要和已经有的重复` : ''}；整个定了的不要再写。`;
+请整理设定集条目，一共 ${range} 条，上面已经定了的 ${kept} 条算在内。${must}entries 里写${plan.partial.length ? `上面要补全的 ${plan.partial.length} 条（id 照填）` : ''}${plan.partial.length && plan.fresh[1] ? '，' : ''}${plan.fresh[1] ? `另外再写 ${freshText(plan.fresh)} 条新的（id 留空），不要和已经有的重复` : ''}；整个定了的不要再写。`;
   return `${briefOf(d)}
 
 ${worldviewOf(d, 5000)}
@@ -287,7 +348,37 @@ ${JSON.stringify(sceneOutOf(d, s, keys), null, 1)}`;
 ${blocks.join('\n\n')}${need.length ? `\n\n另外，上面的出口指向 ${need.join('、')}：这几个 id 也要各写一幕（id 照写，内容由你来写）。` : ''}`;
 }
 
-export function plotPrompt(d: WorldData, o: GenesisOptions, fixedVariables = false, note?: string, fixedScenes = ''): string {
+const BRANCHING = { few: '岔路少一些：主线清楚，只在关键处让玩家选', some: '岔路适中', many: '岔路多一些：大部分幕都让玩家做选择，路线差别明显' } as const;
+const CONTROL = {
+  sandbox: '沙盒：幕之间比较松散，玩家可以按自己的顺序去做',
+  guided: '引导：有一条主线，允许绕一点路',
+  linear: '线性：基本按顺序一幕接一幕',
+} as const;
+
+/** 选项里对剧情图的要求（20.2）：规模、结局、岔路、数值和检定。 */
+export function plotOptionsText(d: Pick<WorldData, 'brief'>, o: GenesisOptions): string {
+  const p = o.plot;
+  const length = d.brief?.length ?? 'medium';
+  const base = GRAPH_SIZE[length] ?? (GRAPH_SIZE.medium as string);
+  const scenes = { short: '5～7', medium: '8～12', long: '12～16', endless: '8～12' }[length] ?? '8～12';
+  const size =
+    p.scenes || p.chapters || p.endings
+      ? `${p.scenes ? `大约 ${p.scenes}` : scenes} 幕${p.endings ? `（含 ${p.endings} 个结局）` : ''}，${p.chapters ? `${p.chapters} 章` : '章数自己定'}`
+      : base;
+  const lines = [`- 规模：${size}。至少有一处让玩家做选择的岔路，不同的选择${p.variables === false ? '' : '和数值'}通往不同的结局。`];
+  if (p.variables === false) lines.push('- 这个故事不用数值：variables 写空数组，出口不要写 if 条件，岔路只靠玩家的选择。');
+  if (p.control) lines.push(`- 推进方式：${CONTROL[p.control]}（control 填 ${p.control}）。`);
+  if (p.branching) lines.push(`- ${BRANCHING[p.branching]}。`);
+  if (p.hiddenEnding === true) lines.push('- 要有一个隐藏结局（ending.hidden 为 true），条件苛刻一些。');
+  if (p.hiddenEnding === false) lines.push('- 不要隐藏结局。');
+  if (p.badEnding === true) lines.push('- 要有坏结局（ending.kind 为 bad）。');
+  if (p.badEnding === false) lines.push('- 不要坏结局。');
+  if (p.variables !== false && p.variableHints?.trim()) lines.push(`- 想要的数值：${p.variableHints.trim()}。`);
+  if (p.variables === false || p.checks === false) lines.push('- 不用掷骰检定：出口不要写 check。');
+  return lines.join('\n');
+}
+
+export function plotPrompt(d: WorldData, o: StepOptions, fixedVariables = false, note?: string, fixedScenes = ''): string {
   const vars = fixedVariables
     ? `- variables 已经定了，只能用下面这些（variables 字段原样照抄）：
 ${d.variables.map((v) => `  - ${v.id}（${v.label}，${v.type === 'boolean' ? '开关' : `数值${v.min !== undefined || v.max !== undefined ? ` ${v.min ?? ''}～${v.max ?? ''}` : ''}`}，初始 ${String(v.initial)}）`).join('\n') || '  （没有数值）'}`
@@ -313,13 +404,13 @@ ${d.locations.map((l) => renderLocation(l)).join('\n')}
 ${GRAPH_RULES}
 
 这一次的要求：
-- 规模：${GRAPH_SIZE[d.brief?.length ?? 'medium'] ?? GRAPH_SIZE.medium}。至少有一处让玩家做选择的岔路，不同的选择和数值通往不同的结局。
+${plotOptionsText(d, o)}
 ${vars}
 - 充分利用角色的目标、秘密和彼此之间的张力，让每个重要角色都有自己的戏份。埋下 2～4 条伏笔，写明在哪一幕回收。
 - 第一幕要能在开场后马上展开。${extraNotes(o)}${fixedScenes}${noteText(note)}`;
 }
 
-export function openingPrompt(d: WorldData, o: GenesisOptions, fixed: readonly FixedItem[] = [], note?: string): string {
+export function openingPrompt(d: WorldData, o: StepOptions, fixed: readonly FixedItem[] = [], note?: string): string {
   const protagonist = d.characters.find((c) => c.role === 'protagonist');
   const others = d.characters.filter((c) => c !== protagonist);
   return `${briefOf(d)}
@@ -340,9 +431,19 @@ ${d.locations.map((l) => renderLocation(l)).join('\n')}
 ${openingPlotHint(d)}
 请设计故事的开场场景。
 - location 必须是上面的地点之一；present 是在场的其他角色（不含主角），1～3 个。
-- narration 是开场叙述，200～400 字，用第二人称「你」指代主角${protagonist ? `${protagonist.name}` : ''}：交代时间、地点、氛围和主角的处境，以一个需要主角回应的钩子收尾。
+- narration 是开场叙述，200～400 字，${povText(d.style, protagonist ? `主角${protagonist.name}` : '主角')}：交代时间、地点、氛围和主角的处境，以一个需要主角回应的钩子收尾。
 - lines 是在场角色的 1～3 句台词，最后一句最好直接对主角说，让玩家自然地接话。
-- 不要替主角说话或做决定。${extraNotes(o)}${fixedText(fixed, '开场里这些已经定了，照着写（原样放进对应的字段，不要改）：')}${noteText(note)}`;
+- 不要替主角说话或做决定。${openingOptionsText(o)}${extraNotes(o)}${fixedText(fixed, '开场里这些已经定了，照着写（原样放进对应的字段，不要改）：')}${noteText(note)}`;
+}
+
+/** 选项里对开场的要求：地点、在场角色、要发生什么。 */
+function openingOptionsText(o: GenesisOptions): string {
+  const x = o.opening;
+  const lines: string[] = [];
+  if (x.location?.trim()) lines.push(`- 开场地点：${x.location.trim()}（location 填它）`);
+  if (x.present?.length) lines.push(`- 在场角色：${x.present.join('、')}（present 填他们）`);
+  if (x.what?.trim()) lines.push(`- 开场要发生的事：${x.what.trim()}`);
+  return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
 function openingPlotHint(d: WorldData): string {
@@ -412,6 +513,37 @@ ${others.map((x) => `- ${x.title}`).join('\n') || '（没有）'}
 ${e.content}
 
 请${rewriteAsk(note, '这一条设定')}。content 50～200 字，自成一体；keys 是对话里可能出现的词，2～5 个；不要和其他条目重复。${fixedText(fixed)}`;
+}
+
+// ───────────── 让 AI 加一个（20.3"手动"） ─────────────
+
+/** 新加一个角色、地点或设定条目：世界里已有的当上下文，写一个不重复的新的。缺简报、世界观也能写（手动的世界可能还没有）。 */
+export function addPrompt(d: WorldData, kind: 'character' | 'location' | 'lore', note?: string): string {
+  const parts: string[] = [];
+  if (d.brief) parts.push(briefOf(d));
+  else parts.push(`# 世界\n${d.manifest.title}${d.manifest.logline ? `：${d.manifest.logline}` : ''}`);
+  if (d.worldview.trim()) parts.push(worldviewOf(d, 3000));
+  parts.push(`# 已有的角色\n${d.characters.map((c) => renderCharacter(c, 'short')).join('\n') || '（还没有）'}`);
+  parts.push(`# 已有的地点\n${d.locations.map((l) => renderLocation(l, 'short')).join('\n') || '（还没有）'}`);
+  if (kind === 'lore') parts.push(`# 已有的设定条目\n${d.lore.map((x) => `- ${x.title}`).join('\n') || '（还没有）'}`);
+  const ask = note?.trim() ? `要求：${note.trim()}` : '';
+  if (kind === 'character') {
+    const hasHero = d.characters.some((c) => c.role === 'protagonist');
+    parts.push(`# 要新加的角色
+请为这个世界新加一个角色，和已有的角色不重复，并且和他们有关系、有张力。${ask}
+- ${hasHero ? '主角已经有了，role 不要填 protagonist。' : '如果这个世界需要一个由玩家扮演的主角，可以把 role 填 protagonist。'}
+- relationships 里的 to 填已有角色的名字。`);
+  } else if (kind === 'location') {
+    parts.push(`# 要新加的地点
+请为这个世界新加一个地点，和已有的地点不重复，要有鲜明的氛围，适合发生对话和事件。${ask}
+- connections 填已有地点的名字。`);
+  } else {
+    parts.push(`# 要新加的设定条目
+请为这个世界新加一条设定集条目，不要和已有的重复。${ask}
+- content 50～200 字，自成一体；keys 是对话里可能出现的词，2～5 个。
+- 不要为角色本身建条目（角色另有角色卡），可以写组织、物品、事件、规则。`);
+  }
+  return parts.join('\n\n');
 }
 
 /** 只重写一个字段：context 是这块内容给模型看的样子。直接输出新的文字。 */

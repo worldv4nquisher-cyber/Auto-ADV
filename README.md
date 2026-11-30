@@ -53,12 +53,19 @@ pnpm cli observe --base-url https://api.deepseek.com/v1 --key sk-... --model dee
 pnpm cli observe --mock --beats 20     # 用内置模拟服务走一遍流程，不需要 API Key
 ```
 
-生成的世界开始新周目时选「剧情 ADV」就能玩（需要配好模型）。也可以先玩手写的示例世界，不需要模型。在应用里：首页「导入世界」→ 选 `examples/worlds/old_library`（安装包自带，对话框默认打开那里）→「开始新周目」→「剧情 ADV」。也可以在命令行玩：
+生成的世界开始新周目时选「剧情 ADV」就能玩（需要配好模型）。也可以先玩手写的示例世界，不需要模型。在应用里：首页「从文件夹导入」→ 选 `examples/worlds/old_library`（安装包自带，对话框默认打开那里）→「开始新周目」→「剧情 ADV」。也可以在命令行玩：
 
 ```bash
 pnpm cli check-plot examples/worlds/old_library               # 剧情图的结构检查
 pnpm cli adv examples/worlds/old_library                      # 在终端里从头玩到结局（每次是一个新周目）
 pnpm cli adv examples/worlds/old_library --choose 1,1,2,1,3   # 按给定的选项走（这条是隐藏结局）
+```
+
+世界可以打成一个 `.advworld` 文件分享给别人：世界页「导出」，勾选带不带图片、BGM、语音缓存、周目存档等；对方在首页「导入世界」选这个文件，或者直接把它拖进窗口、双击打开（安装版注册了文件关联）。密钥、接入点和本地曲库的位置不会带出去。命令行也能做：
+
+```bash
+pnpm cli export examples/worlds/old_library --out old_library.advworld          # 世界文件夹，或者 --data-dir 里的世界 id
+pnpm cli import old_library.advworld --data-dir ./my-data --conflict new        # 已经有这个世界时另存为新世界（overwrite 覆盖）
 ```
 
 端到端测试会真正启动应用并走一遍完整流程（需要先 `pnpm build`；Linux 无显示环境用 `xvfb-run -a`）：

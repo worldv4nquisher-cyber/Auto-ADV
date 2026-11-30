@@ -334,6 +334,8 @@ export const EstimateSettings = z.object({
   music: z.number().min(0).max(1_000_000).default(0),
   /** 每一万字语音。 */
   voice: z.number().min(0).max(1_000_000).default(0),
+  /** 文本也算进估算（20.8）：创世每一步的 token，单价用接入点里填的模型价格。 */
+  text: z.boolean().default(true),
 });
 export type EstimateSettings = z.infer<typeof EstimateSettings>;
 

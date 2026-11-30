@@ -29,6 +29,7 @@ import {
 import { useColorOf } from '../components/story.tsx';
 import { useStageVoice, VoiceTag, voiceCps } from '../components/voice.tsx';
 import { Button, ConfirmButton, cx, Input, Select, Spinner, useToast } from '../components/ui.tsx';
+import { PlaythroughUsageLine } from '../components/usage.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -761,6 +762,11 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                 空格 / 回车 / 点击：继续 · 按住 Ctrl：快进（到选项停下） · A：自动 · H 或右键：隐藏文本框 · PageUp 或滚轮向上：回想 ·
                 数字键：选选项 · Esc：关闭面板。配音的音量、谁配音在世界的素材设置里改，工具栏的「配音」只管这台电脑上放不放。
               </p>
+              {!trial && (
+                <div className="col-span-2">
+                  <PlaythroughUsageLine worldId={ref.worldId} playthroughId={ref.playthroughId} />
+                </div>
+              )}
             </div>
           </Overlay>
         )}

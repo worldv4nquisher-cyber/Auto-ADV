@@ -8,6 +8,10 @@ import {
   type CustomApi,
   DEFAULT_MOODS,
   type EditorSettings,
+  EXPORT_PART_NAMES,
+  EXPORT_PARTS,
+  type GenesisOptions,
+  GenesisSettings,
   MEDIA_ROLE_APIS,
   MEDIA_ROLE_LABELS,
   type MediaRoleId,
@@ -16,9 +20,12 @@ import {
   ROLE_LABELS,
   type RoleId,
   type RoleRoute,
+  ShareSettings,
   type VoiceDef,
 } from '@auto-adv/schema';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
+import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useSettings } from '../lib/settings.tsx';
@@ -26,7 +33,7 @@ import { AssetSettingsForm } from './AssetSettingsForm.tsx';
 import { ComfyEditor } from './ComfyEditor.tsx';
 import { CustomApiEditor, defaultCustomApi } from './CustomApiEditor.tsx';
 
-type Tab = 'endpoints' | 'roles' | 'assets' | 'editor' | 'about';
+type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'share' | 'about';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('endpoints');
@@ -43,7 +50,10 @@ export function SettingsPage() {
               { value: 'endpoints', label: '模型接入点' },
               { value: 'roles', label: '职责路由' },
               { value: 'assets', label: '素材' },
+              { value: 'genesis', label: '创世' },
+              { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
+              { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
             ]}
           />
@@ -53,7 +63,10 @@ export function SettingsPage() {
         {tab === 'endpoints' && <EndpointsTab />}
         {tab === 'roles' && <RolesTab />}
         {tab === 'assets' && <AssetsSettingsTab />}
+        {tab === 'genesis' && <GenesisSettingsTab />}
+        {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
+        {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
       </div>
     </div>
@@ -937,6 +950,134 @@ function AssetsSettingsTab() {
   );
 }
 
+// ───────────── 创世（20.11） ─────────────
+
+const GENESIS_DEFAULTS: GenesisSettings = { ...GenesisSettings.parse({}), defaults: null };
+/** 两份创世设置一样不一样（逐项比，不管键的顺序）。 */
+const sameGenesis = (a: GenesisSettings, b: GenesisSettings) =>
+  (['mode', 'stops', 'wizardAssets', 'models', 'notes', 'defaults'] as const).every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
+
+function GenesisSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<GenesisSettings | null>(null);
+  const [options, setOptions] = useState<GenesisOptions | null>(null);
+  useEffect(() => {
+    if (!settings) return;
+    setDraft(settings.genesis);
+    setOptions(defaultOptions(settings.genesis.defaults));
+  }, [settings]);
+  if (!settings || !draft || !options) return <Spinner />;
+  const next: GenesisSettings = { ...draft, defaults: isBlankOptions(options) ? null : options };
+  const saved = defaultOptions(settings.genesis.defaults);
+  const changed = !sameGenesis(next, { ...settings.genesis, defaults: isBlankOptions(saved) ? null : saved });
+  const save = async () => {
+    try {
+      await engine.call('saveGenesisSettings', { settings: next });
+      await refresh();
+      toast('ok', '已保存创世设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const row = (title: string, hint: string, control: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      <div className="shrink-0">{control}</div>
+    </div>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">新建世界时的默认做法。新建世界页上都还能改；每个世界的「世界设置」里还能另选每一步的模型和附加要求。</p>
+      <Card className="space-y-5 p-5" data-testid="genesis-settings">
+        {row(
+          '默认怎么建',
+          '一键：一口气生成完；向导：在几个地方停下来给你看；手动：建一个空世界自己写。',
+          <Select className="w-32" value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as GenesisSettings['mode'] })} data-testid="genesis-default-mode">
+            {(Object.keys(GENESIS_MODE_NAMES) as GenesisSettings['mode'][]).map((m) => (
+              <option key={m} value={m}>
+                {GENESIS_MODE_NAMES[m].name}
+              </option>
+            ))}
+          </Select>,
+        )}
+        <div>
+          <div className="text-sm font-medium">向导停在哪几步</div>
+          <p className="mt-1 mb-2 text-xs leading-relaxed text-faint">写完这几块停下来给你看，改好了点「继续」。一个都不选就和一键一样。</p>
+          <StopsPicker value={draft.stops} onChange={(stops) => setDraft({ ...draft, stops })} />
+        </div>
+        {row(
+          '向导里素材什么时候开始画',
+          '点了「继续」以后：看过、改好了再画，重抽不会白画；写完就画：停下来的时候就开始画，等的时间短一些。',
+          <Select className="w-40" value={draft.wizardAssets} onChange={(e) => setDraft({ ...draft, wizardAssets: e.target.value as GenesisSettings['wizardAssets'] })} data-testid="genesis-wizard-assets">
+            <option value="confirm">点了「继续」以后</option>
+            <option value="immediate">写完就画</option>
+          </Select>,
+        )}
+        <div className="border-t border-line pt-4">
+          <div className="text-sm font-medium">每一步默认用的模型和附加要求</div>
+          <p className="mt-1 mb-3 text-xs leading-relaxed text-faint">
+            没选的用「创世」职责（再退回「默认」）。比如角色和剧情图用强一点的模型，设定集用便宜的。附加要求原样交给模型。
+          </p>
+          <StepExtrasTable
+            settings={settings}
+            models={draft.models}
+            notes={draft.notes}
+            layer="settings"
+            onChange={(models, notes) => setDraft({ ...draft, models, notes })}
+          />
+        </div>
+      </Card>
+      <Card data-testid="genesis-default-options">
+        <div className="px-5 pt-4 pb-2">
+          <div className="text-sm font-medium">"更多世界选项"的默认值</div>
+          <p className="mt-1 text-xs leading-relaxed text-faint">新建世界页一打开就按这些填好。新建世界页上的「存为默认」也存到这里。</p>
+        </div>
+        <GenesisOptionsForm value={options} onChange={setOptions} settings={settings} extras="none" />
+      </Card>
+      <div className="flex justify-end gap-2">
+        <Button
+          variant="ghost"
+          onClick={() => {
+            setDraft(GENESIS_DEFAULTS);
+            setOptions(defaultOptions(undefined));
+          }}
+          disabled={sameGenesis(next, GENESIS_DEFAULTS)}
+        >
+          恢复默认
+        </Button>
+        <Button variant="primary" disabled={!changed} onClick={() => void save()} data-testid="genesis-settings-save">
+          保存
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ───────────── 预设（20.7） ─────────────
+
+function PresetsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  if (!settings) return <Spinner />;
+  return (
+    <PresetsSettings
+      settings={settings}
+      refresh={refresh}
+      toast={toast}
+      call={{
+        save: (p) => engine.call('savePreset', p),
+        remove: (id) => engine.call('deletePreset', { id }),
+        exportTo: (ids, file) => engine.call('exportPresets', { ids, file }),
+        importFrom: (file) => engine.call('importPresets', { file }),
+      }}
+    />
+  );
+}
+
 // ───────────── 编辑器（20.11） ─────────────
 
 const EDITOR_DEFAULTS: EditorSettings = {
@@ -949,6 +1090,125 @@ const EDITOR_DEFAULTS: EditorSettings = {
   sceneMaxBeats: 8,
   trialAsk: true,
 };
+
+const SHARE_DEFAULTS = ShareSettings.parse({});
+
+/** 分享世界（20.9）：导出默认带什么、导入的上限。 */
+function ShareSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<ShareSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.share);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: ShareSettings) => {
+    try {
+      await engine.call('saveShareSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存分享设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.share);
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">
+        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入世界」，或者把文件拖进窗口、双击打开。
+      </p>
+      <Card className="space-y-5 p-5" data-testid="share-settings">
+        <div>
+          <div className="text-sm font-medium">导出时默认带上</div>
+          <p className="mt-1 text-xs leading-relaxed text-faint">
+            世界本身（简报、风格、世界观、角色、地点、设定集、数值、剧情图、剧本、开场）总是带。导出时还能临时改，也能在那里勾"以后默认这样选"。
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {EXPORT_PARTS.map((id) => (
+              <label key={id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3 py-2.5 hover:border-line-strong">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={draft.export[id]}
+                  onChange={(e) => setDraft({ ...draft, export: { ...draft.export, [id]: e.target.checked } })}
+                  data-testid={`share-default-${id}`}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm">{EXPORT_PART_NAMES[id].name}</span>
+                  <span className="mt-0.5 block text-xs leading-relaxed text-faint">{EXPORT_PART_NAMES[id].hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">导入</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">包解压以后最大多少</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">超过的整个不导入，免得坏掉的、或者故意做大的包把硬盘塞满。带了很多图和语音的世界可以调大。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={1}
+              max={4000}
+              className="w-24"
+              value={draft.maxImportMB}
+              onChange={(e) => setDraft({ ...draft, maxImportMB: clamp(e.target.value, 1, 4000) })}
+              data-testid="share-max-mb"
+            />
+            MB
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">包里最多多少个文件</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">一般的世界几百到几千个文件（每张图、每句语音一个）。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={100}
+              max={65535}
+              className="w-24"
+              value={draft.maxImportFiles}
+              onChange={(e) => setDraft({ ...draft, maxImportFiles: clamp(e.target.value, 100, 65535) })}
+              data-testid="share-max-files"
+            />
+            个
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">这台电脑上已经有这个世界时</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              比如把自己导出的世界再导入一次。另存为新世界：两个都留着，导入的换个名字；覆盖：用包里的替换，改之前的存进历史版本，包里没带的周目、图片、音乐留着原来的。
+            </p>
+          </div>
+          <Select
+            className="w-36 shrink-0"
+            value={draft.conflict}
+            onChange={(e) => setDraft({ ...draft, conflict: e.target.value as ShareSettings['conflict'] })}
+            data-testid="share-conflict"
+          >
+            <option value="ask">每次问我</option>
+            <option value="new">另存为新世界</option>
+            <option value="overwrite">覆盖原来的</option>
+          </Select>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(SHARE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SHARE_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="share-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
 
 function EditorSettingsTab() {
   const { settings, refresh } = useSettings();

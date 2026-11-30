@@ -36,6 +36,7 @@ import type { ChatTarget } from '../api.ts';
 import type { CallLog } from '../call-log.ts';
 import { endpointKeyId, type SecretStore } from '../secrets.ts';
 import type { SettingsStore } from '../settings-store.ts';
+import { categoryOf, currentWorld } from './scope.ts';
 
 /** 一次（或一组）模型调用需要的一切：用哪个接入点、哪个模型、什么参数，调用记在谁名下。 */
 export interface ModelHandle {
@@ -273,21 +274,29 @@ export class ModelGateway {
     if (!endpoint) throw new Error('语音职责指向的接入点已被删除，请重新配置');
     if (r.api !== 'custom' && !r.model.trim()) throw new Error('没有指定语音模型');
     const apiKey = await this.o.secrets.get(endpointKeyId(endpoint.id));
+    // 念了多少字记进调用日志（世界的语音花费按字数算）
+    let chars = 0;
     const cfg = {
       baseURL: endpoint.baseURL,
       apiKey,
       headers: endpoint.headers,
       fetch: this.o.fetch,
       onExchange: (rec: MediaRecord) => {
-        this.logImage(rec, endpoint, r.model, tag, 'voice');
+        this.logImage(rec, endpoint, r.model, tag, 'voice', chars);
       },
     };
-    const client: SpeechClient =
+    const inner: SpeechClient =
       r.api === 'custom'
         ? new CustomSpeechClient(customOf(r, '语音'), cfg)
         : r.api === 'minimax'
           ? new MiniMaxSpeechClient(cfg)
           : new OpenAISpeechClient(cfg);
+    const client: SpeechClient = {
+      speak: (req, signal) => {
+        chars = [...req.text].length;
+        return inner.speak(req, signal);
+      },
+    };
     return { endpoint, model: r.model, api: r.api, client, route: r };
   }
 
@@ -308,6 +317,7 @@ export class ModelGateway {
     model: string,
     tag: string | null,
     role = 'image',
+    chars = 0,
   ): string | null {
     const ok =
       rec.kind === 'image'
@@ -336,6 +346,9 @@ export class ModelGateway {
         responseText: rec.status === 'ok' ? ok : '',
         reasoning: '',
         toolCalls: [],
+        worldId: currentWorld(),
+        category: categoryOf(tag),
+        chars,
       });
     } catch (err) {
       console.error('[engine] 写调用日志失败：', err);
@@ -349,6 +362,14 @@ export class ModelGateway {
     const endpoint = s.endpoints.find((e) => e.id === target.endpointId);
     if (!endpoint) throw new Error('接入点不存在，可能已被删除');
     return this.make(endpoint, target.model, 'playground', tag, undefined);
+  }
+
+  /** 按给定的路由取模型（创世里某一步另选的模型，20.2）。接入点删掉了就退回这个职责。 */
+  async forRoute(route: RoleRoute, role: RoleId, tag: string | null = null): Promise<ModelHandle> {
+    const s = await this.o.settings.get();
+    const endpoint = s.endpoints.find((e) => e.id === route.endpointId);
+    if (!endpoint) return this.forRole(role, tag);
+    return this.make(endpoint, route.model, role, tag, route);
   }
 
   async forEndpoint(endpointId: string, model: string, role: string, tag: string | null = null): Promise<ModelHandle> {
@@ -426,6 +447,8 @@ export class ModelGateway {
         responseText: result?.text ?? rec.partialText,
         reasoning: result?.reasoning ?? '',
         toolCalls: result?.toolCalls ?? [],
+        worldId: currentWorld(),
+        category: categoryOf(tag),
       });
     } catch (err) {
       console.error('[engine] 写调用日志失败：', err);

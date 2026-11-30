@@ -14,6 +14,14 @@ export function formatTokens(n: number): string {
   return String(n);
 }
 
+/** 文件大小：B、KB、MB、GB。 */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
 export function formatMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return '—';
   if (ms < 1000) return `${ms} ms`;
@@ -59,6 +67,19 @@ const TAG_NAMES: Record<string, string> = {
   'assets.expression': '素材 · 表情差分',
   'assets.cutout': '素材 · 抠图',
   'assets.test': '素材 · 测试',
+  'assets.bgm': '素材 · 音乐',
+  'assets.cg': '素材 · CG',
+  'assets.library': '素材 · 给曲库挑情绪',
+  'voice.cast': '语音 · 分配音色',
+  'voice.line': '语音 · 念台词',
+  'rewrite.character': '编辑 · 重写角色',
+  'rewrite.location': '编辑 · 重写地点',
+  'rewrite.lore': '编辑 · 重写设定',
+  'rewrite.plot': '编辑 · AI 改剧情图',
+  'rewrite.field': '编辑 · 重写一项',
+  'add.character': '编辑 · 加一个角色',
+  'add.location': '编辑 · 加一个地点',
+  'add.lore': '编辑 · 加一条设定',
 };
 
 /** 调用用途的显示名。 */

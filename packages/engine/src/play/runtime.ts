@@ -20,6 +20,7 @@ import type {
 } from '../api.ts';
 import { freshStamps } from '../genesis/inputs.ts';
 import type { Meter, ModelGateway } from '../llm/gateway.ts';
+import { inWorld } from '../llm/scope.ts';
 import { generateJson, stripThinking } from '../llm/structured.ts';
 import type { AdvAction } from '../plot/runner.ts';
 import { AdvSession, advView, loadAdvWorld, recordCgShown, worldProgress } from '../plot/session.ts';
@@ -31,7 +32,7 @@ import { buildMessages, eventText, protagonistOf, sceneAt, summaryPrompt } from 
 import { runAdvBeat, runAdvDetour } from './adv.ts';
 import type { CgRules, PlannedBeat } from './cg.ts';
 import { extraCharacter, extraPrompt, extrasOf, extraSpec } from './extras.ts';
-import { PlayDb, type PlaythroughRow } from './db.ts';
+import { PlayDb, type PlaythroughRow, type StoredUsage } from './db.ts';
 import { runBeat } from './observer/beat.ts';
 import { memoryPrompt, memorySpec } from './observer/prompts.ts';
 import { ObserverService } from './observer/runner.ts';
@@ -87,8 +88,32 @@ function openingSegments(world: WorldData): Segment[] {
   return segs;
 }
 
-export const emptyUsage = (): PlayUsage => ({ calls: 0, inputTokens: 0, outputTokens: 0, costs: {} });
-const usageOf = (pt: PlaythroughRow): PlayUsage => pt.data.usage ?? emptyUsage();
+export const emptyUsage = (): StoredUsage => ({ calls: 0, inputTokens: 0, outputTokens: 0, costs: {} });
+/** 最近几拍平均：按记下的累计算最近最多 20 拍（中间写记忆这类后台调用也摊进去）。 */
+const MARKS = 21;
+/** 是不是这个周目的画面（exclusive 里返回的东西不一定是）。 */
+const isViewOf = (v: unknown, ref: PlayRef): v is { playthrough: { id: string; usage: PlayUsage } } =>
+  typeof v === 'object' && v !== null && 'playthrough' in v && (v as { playthrough?: { id?: unknown } }).playthrough?.id === ref.playthroughId;
+const usageOf = (pt: PlaythroughRow): PlayUsage => {
+  const { marks = [], ...u } = pt.data.usage ?? emptyUsage();
+  const beats = u.beats ?? 0;
+  let perBeat: PlayUsage['perBeat'] = null;
+  const first = marks[0];
+  const last = marks.at(-1);
+  if (first && last && last.beats > first.beats) {
+    const n = last.beats - first.beats;
+    const costs: Record<string, number> = {};
+    for (const [c, v] of Object.entries(last.costs)) costs[c] = (v - (first.costs[c] ?? 0)) / n;
+    perBeat = { tokens: Math.round((last.tokens - first.tokens) / n), costs, window: n };
+  } else if (beats > 0) {
+    perBeat = {
+      tokens: Math.round((u.inputTokens + u.outputTokens) / beats),
+      costs: Object.fromEntries(Object.entries(u.costs).map(([c, v]) => [c, v / beats])),
+      window: beats,
+    };
+  }
+  return { ...u, beats, perBeat };
+};
 const settingsOf = (pt: PlaythroughRow): ObserverSettings => ObserverSettings.parse(pt.data.observer ?? {});
 export const totalCost = (u: PlayUsage) => Object.values(u.costs).reduce((a, b) => a + b, 0);
 
@@ -505,10 +530,42 @@ export class PlayService {
         onWait?.();
         await job;
       }
-      return await fn();
+      const before = this.usageCalls(ref);
+      // 这期间的调用记在这个世界名下（20.8）；观察模式自动演出的循环不经过 RPC，也在这里包上
+      const out = await inWorld(ref.worldId, fn);
+      // 返回的画面是这一拍记下之前做的：把用量换成记下之后的（演了几拍、每拍平均）
+      if (this.markBeat(ref, before) && isViewOf(out, ref)) out.playthrough.usage = usageOf(this.pt(ref));
+      return out;
     } finally {
       this.busy.delete(key);
     }
+  }
+
+  private usageCalls(ref: PlayRef): number {
+    try {
+      return this.pt(ref).data.usage?.calls ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** 这次调了模型就算演了一拍：记下现在的累计，算最近几拍的平均用。记下了返回 true。 */
+  private markBeat(ref: PlayRef, callsBefore: number): boolean {
+    let marked = false;
+    try {
+      this.db(ref.worldId).updateData(ref.playthroughId, (d) => {
+        const u = d.usage ?? emptyUsage();
+        if (u.calls <= callsBefore) return d;
+        marked = true;
+        const beats = (u.beats ?? 0) + 1;
+        const marks = [...(u.marks ?? []), { beats, tokens: u.inputTokens + u.outputTokens, costs: { ...u.costs } }].slice(-MARKS);
+        return { ...d, usage: { ...u, beats, marks } };
+      });
+    } catch (err) {
+      console.error('[engine] 记录这一拍的用量失败：', err);
+      marked = false;
+    }
+    return marked;
   }
 
   /** 每次模型调用后累计这个周目的用量（预算按它算）。 */
@@ -522,6 +579,7 @@ export class PlayService {
           return {
             ...d,
             usage: {
+              ...u,
               calls: u.calls + 1,
               inputTokens: u.inputTokens + usage.inputTokens,
               outputTokens: u.outputTokens + usage.outputTokens,

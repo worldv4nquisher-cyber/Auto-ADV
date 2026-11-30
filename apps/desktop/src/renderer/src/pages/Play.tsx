@@ -2,6 +2,7 @@ import type { PathEvent, PlayChunk, PlayView, SceneState, Segment, WorldDetail }
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EventBlock, Segments, useColorOf } from '../components/story.tsx';
 import { Button, Card, ConfirmButton, cx, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { perBeatText } from '../components/usage.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -182,7 +183,10 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
             ‹ {world.manifest.title}
           </Button>
           <span className="text-sm text-faint">{view.playthrough.title}</span>
-          {protagonist && <span className="ml-auto text-xs text-faint">你扮演：{protagonist.name}</span>}
+          <span className="ml-auto flex items-center gap-3 text-xs text-faint">
+            {perBeatText(view.playthrough.usage) && <span data-testid="play-per-beat">{perBeatText(view.playthrough.usage)}</span>}
+            {protagonist && <span>你扮演：{protagonist.name}</span>}
+          </span>
         </div>
 
         <div

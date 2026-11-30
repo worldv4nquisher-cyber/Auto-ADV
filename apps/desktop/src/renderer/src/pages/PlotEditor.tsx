@@ -13,7 +13,6 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Badge, Button, cx, Input, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
-import { useSettings } from '../lib/settings.tsx';
 import { ENDING_KIND, ExitForm, GraphForm, sceneName, SceneForm, ScenePreview, ScriptEditor } from './PlotForms.tsx';
 import { HistoryDialog, type LockApi, LockIcon, Modal, same, useEdit } from './WorldEditor.tsx';
 
@@ -29,11 +28,11 @@ const expandKeys = (keys: Iterable<string>) => [...keys].flatMap((k) => (k.endsW
 
 export function PlotEditor({ initialScene }: { initialScene?: string }) {
   const { world, onSaved, setDirty } = useEdit();
-  const { settings } = useSettings();
   const { navigate } = useRouter();
   const toast = useToast();
-  const ed = settings?.editor;
-  const autoLock = ed?.autoLock ?? true;
+  // 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）
+  const ed = world.editor;
+  const autoLock = ed.autoLock;
   const readOnly = !world.editable;
   const worldId = world.manifest.id;
 
@@ -134,8 +133,8 @@ export function PlotEditor({ initialScene }: { initialScene?: string }) {
       id,
       title: '新的一幕',
       ...(ch ? { chapter: ch } : {}),
-      minBeats: ed?.sceneMinBeats ?? 2,
-      maxBeats: Math.max(ed?.sceneMinBeats ?? 2, ed?.sceneMaxBeats ?? 8),
+      minBeats: ed.sceneMinBeats,
+      maxBeats: Math.max(ed.sceneMinBeats, ed.sceneMaxBeats),
     });
     const next = { ...graph, scenes: [...graph.scenes, scene], ...(graph.scenes.length ? {} : { start: id }) };
     setGraph(() => next);
@@ -307,7 +306,7 @@ export function PlotEditor({ initialScene }: { initialScene?: string }) {
   const openTrial = async (scene: string) => {
     if (!check.ok) return toast('err', `剧情图有 ${check.errors.length} 个错误，修好之前不能试玩（列在图下面）`);
     if (dirty && !(await save())) return;
-    if (ed?.trialAsk === false) return void startTrial(scene, {}).catch((err) => toast('err', errorMessage(err)));
+    if (!ed.trialAsk) return void startTrial(scene, {}).catch((err) => toast('err', errorMessage(err)));
     setTrial(scene);
   };
 
@@ -382,7 +381,7 @@ export function PlotEditor({ initialScene }: { initialScene?: string }) {
               changed={aiChanged}
               scripts={draft.scripts}
               readOnly={readOnly}
-              snap={ed?.plotSnap ?? true}
+              snap={ed.plotSnap}
               onSelect={(s) => {
                 setSel(s);
                 setMenu(null);

@@ -61,9 +61,9 @@ export type WorldPartKey =
   /** 手写剧本（plot/scenes/<名字>.adv，名字不带扩展名）。 */
   | `script:${string}`;
 
-/** 历史版本是为什么留下的：你改之前、重新生成之前、删掉之前。 */
-export type HistoryReason = 'edit' | 'genesis' | 'delete';
-export const HISTORY_REASONS: readonly HistoryReason[] = ['edit', 'genesis', 'delete'];
+/** 历史版本是为什么留下的：你改之前、重新生成之前、删掉之前、导入覆盖之前（20.9）。 */
+export type HistoryReason = 'edit' | 'genesis' | 'delete' | 'import';
+export const HISTORY_REASONS: readonly HistoryReason[] = ['edit', 'genesis', 'delete', 'import'];
 
 export interface HistoryEntry {
   /** 历史文件名，读取时原样传回来。 */
@@ -104,8 +104,8 @@ export function partFile(key: WorldPartKey): string {
 
 const ENTITY_DIRS = { character: 'characters', location: 'locations', lore: 'setting/lore' } as const;
 export type EntityDirKind = keyof typeof ENTITY_DIRS;
-const HISTORY_DIR = '.history';
-const HISTORY_NAME = /^(\d{8}T\d{9}Z)(?:_(\d+))?-(edit|genesis|delete)\.(json|md|adv)$/;
+export const HISTORY_DIR = '.history';
+export const HISTORY_NAME = /^(\d{8}T\d{9}Z)(?:_(\d+))?-(edit|genesis|delete|import)\.(json|md|adv)$/;
 
 function stamp(d: Date): string {
   return d.toISOString().replace(/[-:.]/g, '');
@@ -114,6 +114,21 @@ function stamp(d: Date): string {
 function stampTime(s: string): string {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/.exec(s);
   return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7]}Z` : s;
+}
+
+/** 把一个内容文件的旧版本存进 <世界目录>/.history/<相对路径>/，只留最近 limit 个。 */
+export async function addHistory(worldDir: string, rel: string, content: string, reason: HistoryReason, limit: number): Promise<void> {
+  if (limit <= 0) return;
+  const dir = path.join(worldDir, HISTORY_DIR, rel);
+  await fs.mkdir(dir, { recursive: true });
+  const ext = rel.endsWith('.md') ? 'md' : rel.endsWith('.adv') ? 'adv' : 'json';
+  const base = stamp(new Date());
+  const taken = new Set(await fs.readdir(dir));
+  let name = `${base}-${reason}.${ext}`;
+  for (let i = 2; taken.has(name); i++) name = `${base}_${i}-${reason}.${ext}`;
+  await writeFileAtomic(path.join(dir, name), content);
+  const all = (await fs.readdir(dir)).filter((n) => HISTORY_NAME.test(n)).sort();
+  for (const n of all.slice(0, Math.max(0, all.length - limit))) await fs.rm(path.join(dir, n), { force: true });
 }
 
 export interface WorldStoreOptions {
@@ -337,16 +352,7 @@ export class WorldStore {
       throw err;
     }
     if (next !== undefined && old === next) return;
-    const dir = path.join(this.dir(id), HISTORY_DIR, rel);
-    await fs.mkdir(dir, { recursive: true });
-    const ext = rel.endsWith('.md') ? 'md' : rel.endsWith('.adv') ? 'adv' : 'json';
-    const base = stamp(new Date());
-    const taken = new Set(await fs.readdir(dir));
-    let name = `${base}-${reason}.${ext}`;
-    for (let i = 2; taken.has(name); i++) name = `${base}_${i}-${reason}.${ext}`;
-    await writeFileAtomic(path.join(dir, name), old);
-    const all = (await fs.readdir(dir)).filter((n) => HISTORY_NAME.test(n)).sort();
-    for (const n of all.slice(0, Math.max(0, all.length - limit))) await fs.rm(path.join(dir, n), { force: true });
+    await addHistory(this.dir(id), rel, old, reason, limit);
   }
 
   /** 一块内容的历史版本，新的在前。 */

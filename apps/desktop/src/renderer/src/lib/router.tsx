@@ -4,7 +4,8 @@ import { createContext, type ReactNode, useCallback, useContext, useState } from
 export type Route =
   | { page: 'home' }
   | { page: 'create' }
-  | { page: 'world'; worldId: string; tab?: 'collection' | 'assets' | 'plot'; scene?: string }
+  /** reload：换一个值就重新打开（比如覆盖导入了正开着的世界）。 */
+  | { page: 'world'; worldId: string; tab?: 'collection' | 'assets' | 'plot'; scene?: string; reload?: number }
   | { page: 'play'; worldId: string; playthroughId: string }
   | { page: 'playground' }
   | { page: 'logs' }

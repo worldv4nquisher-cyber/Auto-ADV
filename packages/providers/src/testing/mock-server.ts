@@ -608,6 +608,8 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
         completion_tokens: [...text].length + [...reasoning].length + (toolCall ? 10 : 0),
         total_tokens: 0,
         prompt_tokens_details: { cached_tokens: 0 },
+        // 推理内容算在输出里，另外标出来（和 OpenAI 一样）
+        ...(reasoning ? { completion_tokens_details: { reasoning_tokens: [...reasoning].length } } : {}),
       };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const finish = toolCall ? 'tool_calls' : 'stop';

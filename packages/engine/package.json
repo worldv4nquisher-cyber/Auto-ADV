@@ -14,7 +14,8 @@
     "./plotedit": "./src/plot/edit.ts",
     "./plotcheck": "./src/plot/check.ts",
     "./adv": "./src/plot/adv.ts",
-    "./conditions": "./src/plot/conditions.ts"
+    "./conditions": "./src/plot/conditions.ts",
+    "./zip": "./src/world/zip.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

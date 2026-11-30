@@ -13,6 +13,7 @@ import type { ObserverSettings } from '@auto-adv/schema';
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EventBlock, Segments, useColorOf } from '../components/story.tsx';
 import { Badge, Button, Card, cx, Field, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { perBeatText } from '../components/usage.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatCost, formatTokens } from '../lib/format.ts';
 import { ObserveStage } from './ObserveStage.tsx';
@@ -936,6 +937,11 @@ function BudgetCard({ view, status }: { view: PlayView; status: ObserverStatus |
         {currencies.length ? ` · 花费 ${formatCost(cost, currencies[0] ?? 'CNY')}` : ''}
         {s?.budgetCost ? `（上限 ${formatCost(s.budgetCost, currencies[0] ?? 'CNY')}）` : ''}
       </div>
+      {perBeatText(u) && (
+        <div className="mt-1 text-xs text-faint" data-testid="observe-per-beat">
+          {perBeatText(u)}
+        </div>
+      )}
     </Card>
   );
 }

@@ -4,6 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ObserverSettings, PlayMode } from '@auto-adv/schema';
 import type { PlayEvent, PlayUsage, SaveInfo } from '../api.ts';
 
+/** 存下来的周目用量。 */
+export type StoredUsage = Omit<PlayUsage, 'perBeat'> & {
+  /** 每拍演完时的累计（最近 21 个），用来算最近几拍的平均。 */
+  marks?: { beats: number; tokens: number; costs: Record<string, number> }[];
+};
+
 /** 周目的附加数据（JSON 列，加字段不用改表）。 */
 export interface PlaythroughData {
   observer?: ObserverSettings;
@@ -11,7 +17,7 @@ export interface PlaythroughData {
   controlledId?: string | null;
   /** 观察模式下观众读到的位置。 */
   readId?: string;
-  usage?: PlayUsage;
+  usage?: StoredUsage;
   /** 生成中途收到、还没写进事件树的导演指令和悄悄话。 */
   pending?: { kind: 'directive' | 'whisper'; text: string; characterId?: string; createdAt: number }[];
   /** 升级过的临时人物（18.5）：名字 → done 升级好了 / failed 失败了（不再自动重试）。 */

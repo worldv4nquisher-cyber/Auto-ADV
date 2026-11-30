@@ -209,6 +209,16 @@ function plotGraph(user: string, sequel: boolean, count: number): string {
     });
   }
   const aff = `affinity.${heroine.id}`;
+  // 选了不用数值（20.2）：没有数值，出口不带条件
+  if (user.includes('这个故事不用数值')) {
+    const g = JSON.parse(plotGraph(user.replace(/这个故事不用数值/g, ''), false, count)) as {
+      variables: unknown[];
+      scenes: { exits?: { if?: unknown; check?: unknown }[]; default?: string }[];
+    };
+    g.variables = [];
+    for (const s of g.scenes) for (const e of s.exits ?? []) delete e.if, delete e.check;
+    return JSON.stringify(g);
+  }
   return JSON.stringify({
     premise: '灯塔重新亮起，牵出十年前守灯人失踪的真相，以及整个雾港守护的秘密。',
     chapters: [{ title: '归乡' }, { title: '雾潮之夜' }],
@@ -269,42 +279,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       const n = Number(/加上 (\d+) 个其他角色/.exec(firstUser)?.[1] ?? 3);
       const pName = /名字是「(.+?)」/.exec(firstUser)?.[1] ?? '沈默';
       const npcs = NPC_NAMES.slice(0, n);
-      return JSON.stringify({
-        characters: [
-          {
-            name: pName,
-            role: 'protagonist',
-            gender: '男',
-            age: '24',
-            summary: '离开雾港多年后回乡的年轻记者',
-            appearance: '风衣、旧相机，眼神总在找什么',
-            imagePrompt: '黑色短发，深棕色眼睛，瘦高，灰色长风衣，脖子上挂着旧相机',
-            traits: ['好奇', '固执'],
-            speechStyle: '简短直接',
-            background: '十年前父亲在灯塔失踪，此后离开雾港。',
-            goals: ['查清灯塔重新亮起的原因'],
-            relationships: npcs[0] ? [{ to: npcs[0], type: '青梅竹马', affinity: 40 }] : [],
-          },
-          ...npcs.map((name, i) => ({
-            name,
-            role: i === 0 ? 'heroine' : 'npc',
-            gender: i % 2 ? '男' : '女',
-            age: String(20 + i * 7),
-            summary: `${name}，雾港的居民，似乎知道些什么`,
-            appearance: '被海风吹得有些凌乱的头发',
-            imagePrompt: i === 0 ? '栗色及肩长发，琥珀色眼睛，深蓝色呢子大衣，白色围巾' : `${i % 2 ? '短发' : '马尾'}，灰色眼睛，粗布外套`,
-            traits: ['谨慎', '善良'],
-            values: ['家人'],
-            fears: ['大雾'],
-            speechStyle: '说话前总要停顿一下',
-            speechExamples: ['……你还是回来了。'],
-            background: `${name}一直住在雾港。`,
-            goals: ['守住一个秘密'],
-            secret: `${name}在灯塔亮起那晚见过一个人影`,
-            relationships: [{ to: pName, type: i === 0 ? '青梅竹马' : '旧识', affinity: 20 }],
-          })),
-        ],
-      });
+      return JSON.stringify({ characters: [heroOf(pName, npcs), ...npcs.map((name, i) => npcOf(name, i, pName))] });
     }
     case 'world_locations':
       if (firstUser.includes('# 已经定了的地点')) return locationsReroll(firstUser, info.count);
@@ -317,7 +292,9 @@ export function storyReply(info: MockRequestInfo): string | undefined {
     case 'world_character': {
       const fixedName = /- 名字：(.+)/.exec(firstUser)?.[1]?.trim();
       const was = /# 要重写的角色（原来的样子）\n## ([^\s（\n]+)/.exec(firstUser)?.[1] ?? '';
-      const name = fixedName ?? `${was || '无名'}·改`;
+      // 「让 AI 加一个」（20.3）：新角色
+      const added = firstUser.includes('# 要新加的角色');
+      const name = fixedName ?? (added ? `新角色 #${info.count}` : `${was || '无名'}·改`);
       return JSON.stringify({
         name,
         role: firstUser.includes('这是主角') ? 'protagonist' : 'npc',
@@ -338,7 +315,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
     case 'world_location': {
       const fixedName = /- 名字：(.+)/.exec(firstUser)?.[1]?.trim();
       return JSON.stringify({
-        name: fixedName ?? `新码头（模拟 #${info.count}）`,
+        name: fixedName ?? (firstUser.includes('# 要新加的地点') ? `新地点 #${info.count}` : `新码头（模拟 #${info.count}）`),
         description: `重写过的地点：潮水拍打着新修的石阶（模拟 #${info.count}）。`,
         connections: [],
       });
@@ -346,7 +323,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
     case 'world_lore_entry': {
       const fixedTitle = /- 条目名：(.+)/.exec(firstUser)?.[1]?.trim();
       return JSON.stringify({
-        title: fixedTitle ?? `重写的设定 #${info.count}`,
+        title: fixedTitle ?? (firstUser.includes('# 要新加的设定条目') ? `新设定 #${info.count}` : `重写的设定 #${info.count}`),
         category: '传说',
         content: `重写过的设定正文（模拟 #${info.count}）。`,
         keys: ['传说'],
@@ -519,15 +496,70 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   return undefined;
 }
 
+/** 第一次写角色时的主角。 */
+function heroOf(name: string, npcs: readonly string[]) {
+  return {
+    name,
+    role: 'protagonist',
+    gender: '男',
+    age: '24',
+    summary: '离开雾港多年后回乡的年轻记者',
+    appearance: '风衣、旧相机，眼神总在找什么',
+    imagePrompt: '黑色短发，深棕色眼睛，瘦高，灰色长风衣，脖子上挂着旧相机',
+    traits: ['好奇', '固执'],
+    speechStyle: '简短直接',
+    background: '十年前父亲在灯塔失踪，此后离开雾港。',
+    goals: ['查清灯塔重新亮起的原因'],
+    relationships: npcs[0] ? [{ to: npcs[0], type: '青梅竹马', affinity: 40 }] : [],
+  };
+}
+
+/** 第一次写角色时的其他角色（第一个是女主角）。 */
+function npcOf(name: string, i: number, hero: string) {
+  return {
+    name,
+    role: i === 0 ? 'heroine' : 'npc',
+    gender: i % 2 ? '男' : '女',
+    age: String(20 + i * 7),
+    summary: `${name}，雾港的居民，似乎知道些什么`,
+    appearance: '被海风吹得有些凌乱的头发',
+    imagePrompt: i === 0 ? '栗色及肩长发，琥珀色眼睛，深蓝色呢子大衣，白色围巾' : `${i % 2 ? '短发' : '马尾'}，灰色眼睛，粗布外套`,
+    traits: ['谨慎', '善良'],
+    values: ['家人'],
+    fears: ['大雾'],
+    speechStyle: '说话前总要停顿一下',
+    speechExamples: ['……你还是回来了。'],
+    background: `${name}一直住在雾港。`,
+    goals: ['守住一个秘密'],
+    secret: `${name}在灯塔亮起那晚见过一个人影`,
+    relationships: [{ to: hero, type: i === 0 ? '青梅竹马' : '旧识', affinity: 20 }],
+  };
+}
+
 /** 重抽角色这一步、有锁住的角色：要补全的照填 id，新角色用没出现过的名字。 */
 function castReroll(prompt: string, count: number): string {
   const partial = [...prompt.matchAll(/## 要补全的角色（id：(\w+)）\n[^\n]*\n((?:- .+\n?)*)/g)].map((m) => ({
     id: m[1] as string,
     name: /- 名字：(.+)/.exec(m[2] ?? '')?.[1]?.trim(),
+    hero: /- 定位（role）：protagonist/.test(m[2] ?? ''),
   }));
   const fresh = Number(/另外再写 (\d+) 个新角色/.exec(prompt)?.[1] ?? 0);
   const used = new Set([...prompt.matchAll(/^## ([^\s（\n]+)/gm)].map((m) => m[1]));
   const pool = NPC_NAMES.filter((n) => !used.has(n));
+  // 新建世界时选项里定了主角（或者指定了几个角色）：和第一次写角色一样写，定了的照填 id
+  if (!NPC_NAMES.some((n) => used.has(n) || partial.some((p) => p.name === n))) {
+    const npcs = pool.slice(0, fresh);
+    const hero = partial.find((p) => p.hero)?.name ?? '沈默';
+    return JSON.stringify({
+      characters: [
+        ...partial.map((p, i) =>
+          // 指定的角色补一个别称：世界观里正好有这个词，测"这一步自己补的别称不算上游改过"
+          p.hero ? { ...heroOf(hero, npcs), id: p.id } : { ...npcOf(p.name ?? `补全的角色${i}`, npcs.length + i, hero), aliases: ['守灯人'], id: p.id },
+        ),
+        ...npcs.map((name, i) => ({ ...npcOf(name, i, hero), id: '' })),
+      ],
+    });
+  }
   const pick = (i: number) => pool[(count + i) % Math.max(1, pool.length)] ?? `新角色${i}`;
   const one = (name: string, i: number, id = '') => ({
     id,

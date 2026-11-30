@@ -3,7 +3,7 @@
  * Auto-ADV 命令行工具。直接用 Node 运行 TypeScript 源码（Node 22.18+）：
  *   pnpm cli <命令> [参数]
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -37,7 +37,7 @@ const HELP = `Auto-ADV 命令行工具
   probe                    能力探测
   chat <消息>              流式对话，结束后打印用量
   genesis [灵感]           不开界面跑一遍一键创世，打印结果（调提示词用）
-      --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice
+      --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice，或者设置里你自己的题材预设的 id
       --probe              先做能力探测（支持 json_schema 的模型会用上）
       --data-dir <目录>    世界写到哪里，默认系统临时目录下的 auto-adv-cli
   observe [灵感]           无人值守跑观察模式，打印质量报告并写出全文记录（调导演和演员的提示词用）
@@ -56,6 +56,14 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
       --choose <1,2,1>     按顺序使用的选项编号；用完后在终端里交互选择，不是终端就选第一个能选的
       --db <文件>          周目数据放在哪里，默认 <世界>/playthroughs/play.db（跨周目的结局进度也记在这里）
   <世界> 是世界文件夹的路径（例如 examples/worlds/old_library），或者 --data-dir 里的世界 id。
+
+  export <世界>            把一个世界导出成 .advworld（<世界> 和 check-plot 一样：文件夹路径或者 --data-dir 里的 id）
+      --out <文件>         默认 ./<世界文件夹名>.advworld
+      --parts <列表>       除了世界本身还带哪些，逗号分隔：images,bgm,voice,playthroughs,progress,history；
+                           none 表示都不带；不给按设置里的默认（图片、BGM）
+  import <文件>            把 .advworld 导入到 --data-dir
+      --conflict <方式>    已经有这个世界时：new 另存为新世界，overwrite 覆盖原来的；不给按设置里的
+      --title <名字>       另存为新世界时用的名字，默认在原来的后面加（2）
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
@@ -89,6 +97,9 @@ const { positionals, values } = parseArgs({
     out: { type: 'string' },
     choose: { type: 'string' },
     db: { type: 'string' },
+    parts: { type: 'string' },
+    conflict: { type: 'string' },
+    title: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -181,12 +192,81 @@ async function main() {
       process.exitCode = await advCommand(rest[0], { dataDir: values['data-dir'], choose: values.choose, db: values.db });
       return;
     }
+    case 'export': {
+      await exportCommand();
+      return;
+    }
+    case 'import': {
+      await importCommand();
+      return;
+    }
     default:
       fail(`未知命令：${command}\n\n${HELP}`);
   }
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+const megabytes = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** 不连模型的引擎：导出导入用。 */
+function plainEngine(): Engine {
+  const dataDir = path.resolve(values['data-dir'] ?? path.join(os.tmpdir(), 'auto-adv-cli'));
+  mkdirSync(dataDir, { recursive: true });
+  return new Engine({ dataDir, secrets: new MemorySecretStore() });
+}
+
+async function exportCommand() {
+  const target = rest[0] ?? fail('缺少要导出的世界（文件夹路径或者 --data-dir 里的 id）');
+  // 给的是世界文件夹：先导入到一个临时的数据目录再导出
+  const folder = existsSync(path.join(path.resolve(target), 'world.json')) ? path.resolve(target) : null;
+  const tmp = folder ? mkdtempSync(path.join(os.tmpdir(), 'auto-adv-export-')) : null;
+  const engine = tmp ? new Engine({ dataDir: tmp, secrets: new MemorySecretStore() }) : plainEngine();
+  try {
+    const id = folder ? (await engine.importWorld(folder)).id : target;
+    let parts: Record<string, boolean> | undefined;
+    if (values.parts !== undefined) {
+      const known = Object.keys((await engine.getSettingsView()).share.export);
+      const list = values.parts
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x && x !== 'none');
+      for (const x of list) if (!known.includes(x)) fail(`不认识的部分：${x}（可以用 ${known.join(',')}）`);
+      parts = Object.fromEntries(known.map((k) => [k, list.includes(k)]));
+    }
+    const out = values.out ?? `${folder ? path.basename(folder) : id}.advworld`;
+    const r = await engine.exportWorld({ worldId: id, file: path.resolve(out), ...(parts ? { parts } : {}) });
+    console.log(`已导出：${r.file}（${r.files} 个文件，${megabytes(r.bytes)}）`);
+  } finally {
+    engine.close();
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function importCommand() {
+  const file = path.resolve(rest[0] ?? fail('缺少要导入的 .advworld 文件'));
+  const conflict = values.conflict;
+  if (conflict !== undefined && conflict !== 'new' && conflict !== 'overwrite') fail('--conflict 只能是 new 或 overwrite');
+  const engine = plainEngine();
+  try {
+    const info = await engine.inspectWorldPackage(file);
+    const parts = Object.entries(info.parts)
+      .filter(([, on]) => on)
+      .map(([k]) => k);
+    console.log(`「${info.title}」：${info.files} 个文件，解压后 ${megabytes(info.bytes)}，${parts.length ? `还带了 ${parts.join(',')}` : '只有世界本身'}`);
+    const r = await engine
+      .importWorldPackage({ path: file, ...(conflict ? { conflict } : {}), ...(values.title ? { title: values.title } : {}) })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        fail(msg.includes('还是覆盖原来的') ? `${msg}（加上 --conflict new 或者 --conflict overwrite）` : msg);
+      });
+    console.log(`已导入「${r.world.title}」（id：${r.world.id}${r.replaced ? '，覆盖了原来的' : ''}）`);
+    for (const p of r.problems) console.log(`  ! ${p}`);
+    if (r.skipped.length) console.log(`  有 ${r.skipped.length} 个不是世界格式里的文件，没有导入`);
+    if (r.issues) console.log(`  检查出 ${r.issues} 个问题（pnpm cli check-plot ${r.world.id} 看剧情图的）`);
+  } finally {
+    engine.close();
+  }
+}
 
 /** 起一个引擎并配好接入点（--mock 时连内置模拟服务）。 */
 async function makeEngine() {
@@ -231,13 +311,19 @@ async function makeEngine() {
 
 async function createWorld(engine: Engine, seed: string): Promise<string> {
   const started = Date.now();
-  const gen = engine.createWorld({ seed, preset: values.preset as never, options: {} }, { signal: new AbortController().signal });
+  // 命令行里不停下来等人看：总是一键。题材预设（内置的或设置里你自己的）填的选项先合进来，和新建世界页一样
+  const preset = values.preset ? (await engine.getSettingsView()).presets.find((p) => p.id === values.preset && p.kind === 'genre') : undefined;
+  if (values.preset && !preset) throw new Error(`没有这个题材预设：${values.preset}`);
+  const gen = engine.createWorld(
+    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick' },
+    { signal: new AbortController().signal },
+  );
   let worldId = '';
   for (let n = await gen.next(); !n.done; n = await gen.next()) {
     const c = n.value;
     if (c.type === 'world') worldId = c.worldId;
     if (c.type === 'step' && c.state.status !== 'pending') {
-      const mark = { running: '…', done: '✓', failed: '✕' }[c.state.status];
+      const mark = { running: '…', done: '✓', review: '◇', failed: '✕' }[c.state.status];
       console.log(`${mark} ${c.step}${c.state.error ? `：${c.state.error}` : ''}  (${seconds(Date.now() - started)})`);
     }
   }

@@ -48,6 +48,8 @@ jobs:
         run: pnpm build
       - name: 端到端测试（开发构建）
         run: pnpm --filter @auto-adv/desktop e2e
+        env:
+          E2E_FAIL_DIR: ${{ runner.temp }}/e2e-fail/dev
       - name: 打包安装程序
         working-directory: apps/desktop
         run: pnpm exec electron-builder --win --publish never
@@ -56,6 +58,15 @@ jobs:
         run: pnpm e2e
         env:
           E2E_APP_PATH: release/win-unpacked/Auto-ADV.exe
+          E2E_FAIL_DIR: ${{ runner.temp }}/e2e-fail/packaged
+      - name: 上传失败时的截图
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure
+          path: ${{ runner.temp }}/e2e-fail
+          if-no-files-found: ignore
+          retention-days: 7
       - name: 上传安装包
         uses: actions/upload-artifact@v4
         with:

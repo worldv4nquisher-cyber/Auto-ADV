@@ -15,7 +15,12 @@
  *   → 整个锁住角色、单独重抽一个角色、重抽一整步（锁住的留下）、过期提示和更新、AI 重写一个字段、改名换掉正文里的旧名字、
  *   找回被换掉的角色、"上游改了以后"的设置（M5 第 2 步）
  * → 剧情图编辑器：剧本预览、剧本写错时标红、双击加一幕、拉线连出口、右键设成结局、出口的条件积木、拖动位置、
- *   保存时手改的字段上锁、AI 重写一幕 / 插一幕 / 加支线、从某一幕试玩、删掉当前幕后周目里选跳到哪、删数值前列出引用（M5 第 3 步）。
+ *   保存时手改的字段上锁、AI 重写一幕 / 插一幕 / 加支线、从某一幕试玩、删掉当前幕后周目里选跳到哪、删数值前列出引用（M5 第 3 步）
+ * → 设置里的创世 → 向导（停下、重抽、继续、剩下的一口气生成完）带着更多世界选项 → 手动建空世界、让 AI 写一块、
+ *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）
+ * → 世界花了多少 → 设置里复制内置预设、改 → 新建世界选题材和风格（换题材时手改的留着）、创世的文本用量估算、
+ *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）
+ * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -25,6 +30,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ZipReader } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
 import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
 import { _electron as electron, type Page } from 'playwright-core';
@@ -97,8 +103,12 @@ const app = await electron.launch({
   cwd: appDir,
 });
 
+/** 出错时截图、打出页面上的提示用。 */
+let currentPage: Page | null = null;
+
 try {
   const page = await app.firstWindow();
+  currentPage = page;
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.waitForSelector('text=引擎 v');
   step('应用启动，引擎已连接');
@@ -386,7 +396,7 @@ try {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as unknown as typeof dialog.showOpenDialog;
   }, example);
   await page.click('[data-nav="home"]');
-  await page.click('[data-testid="import-world"]');
+  await page.click('[data-testid="import-world-folder"]');
   await page.waitForSelector('text=已导入「旧书库的约定」');
   await page.click('[data-testid="tab-plot"]');
   await page.waitForSelector('[data-testid="plot-check-status"] >> text=检查通过');
@@ -1163,7 +1173,8 @@ try {
   await page.waitForSelector('[data-testid="rename-dialog"] [data-testid="rename-hit"]');
   await shot(page, '50-editor-rename');
   await page.click('[data-testid="rename-all"]');
-  await page.waitForSelector('text=正文里的旧名字换了');
+  await page.waitForSelector('[data-testid="rename-dialog"]', { state: 'detached' });
+  await page.waitForSelector('[data-toast="ok"] >> text=正文里的旧名字换了');
   const heroAfter = (await fogChars()).find((c) => c.id === hero.id);
   assert.equal(heroAfter?.name, newName);
   assert.ok(heroAfter?.background.includes('重写过的'));
@@ -1420,7 +1431,345 @@ try {
   assert.ok(((await libJson('systems/variables.json')) as { variables: { id: string }[] }).variables.some((v) => v.id === 'flags.door_open'));
   step('删「旧书库的门打开了」这个数值：先列出剧情图里用到它的地方，选了先不删');
 
+  // ── M5 第 4 步：设置里的创世、向导、更多世界选项、手动模式、让 AI 加一个、世界自己的设置
+  const worldDirOf = async (title: string) => {
+    for (const d of await readdir(path.join(dataDir, 'worlds'))) {
+      const m = JSON.parse(await readFile(path.join(dataDir, 'worlds', d, 'world.json'), 'utf8')) as { title: string };
+      if (m.title === title) return path.join(dataDir, 'worlds', d);
+    }
+    throw new Error(`找不到「${title}」的世界文件夹`);
+  };
+  // 设置里默认用向导、给角色这一步一句默认的附加要求
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-genesis"]');
+  await page.selectOption('[data-testid="genesis-default-mode"]', 'wizard');
+  await page.fill('[data-testid="step-extras-settings"] [data-testid="step-note-cast"]', '每个角色都要有一个小毛病');
+  await shot(page, '65-genesis-settings');
+  await page.click('[data-testid="genesis-settings-save"]');
+  await page.waitForSelector('text=已保存创世设置');
+  const genesisSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')).genesis;
+  assert.equal(genesisSettings.mode, 'wizard');
+  assert.equal(genesisSettings.notes.cast, '每个角色都要有一个小毛病');
+  step('设置里的「创世」：默认用向导，角色这一步有默认的附加要求');
+
+  // 新建世界页默认选好向导；更多世界选项里定下主角的名字、指定一个角色和一个地点、世界观必须写进去的设定
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="new-world"]');
+  await page.waitForSelector('[data-testid="genesis-mode"] [data-mode="wizard"].border-accent');
+  await page.fill('[data-testid="seed"]', '雾港的另一个故事');
+  await page.click('[data-testid="more-options"]');
+  await page.click('[data-testid="opt-worldview-toggle"]');
+  await page.fill('[data-testid="opt-worldview-must"]', '每逢雾潮之夜封港');
+  await page.click('[data-testid="opt-cast-toggle"]');
+  await page.fill('[data-testid="opt-protagonist-name"]', '阿远');
+  await page.click('[data-testid="dc-add"]');
+  await page.fill('[data-testid="dc-name"]', '灯塔看守');
+  await page.fill('[data-testid="dc-summary"]', '守了三十年灯塔的老人');
+  await page.click('[data-testid="opt-locations-toggle"]');
+  await page.click('[data-testid="dl-add"]');
+  await page.fill('[data-testid="dl-name"]', '旧码头');
+  await page.locator('[data-testid="opt-cast"]').scrollIntoViewIfNeeded();
+  await shot(page, '66-create-wizard-options');
+  const beforeWizard = server.requests.length;
+  await page.click('[data-testid="create-world"]');
+  await page.waitForSelector('[data-testid="wizard-review"] >> text=世界简报', { timeout: 30_000 });
+  assert.equal(await page.getAttribute('[data-step="worldview"]', 'data-status'), 'pending');
+  assert.equal(server.requests.length, beforeWizard + 1, '向导停在简报：只调了一次模型');
+  await shot(page, '67-wizard-brief');
+  // 停在这里重抽一次（附一句要求），还是停在简报
+  await page.click('[data-testid="wizard-reroll"]');
+  await page.fill('[data-testid="reroll-step-dialog"] [data-testid="reroll-note"]', '基调再冷一点');
+  await page.click('[data-testid="reroll-step-dialog"] [data-testid="reroll-confirm"]');
+  await until(() => server.requests.some((r) => JSON.stringify(r).includes('基调再冷一点')), '重抽简报');
+  await page.waitForSelector('[data-step="brief"][data-status="review"]');
+  await page.waitForSelector('[data-testid="wizard-review"]');
+  // 继续：世界观写完停下
+  await page.click('[data-testid="wizard-continue"]');
+  await page.waitForSelector('[data-testid="wizard-review"] >> text=世界观', { timeout: 30_000 });
+  assert.ok(server.requests.some((r) => JSON.stringify(r).includes('每逢雾潮之夜封港')), '世界观的提示词里带上了必须写进去的设定');
+  // 继续：角色和地点一起写、一起停
+  await page.click('[data-testid="wizard-continue"]');
+  await page.waitForSelector('[data-testid="wizard-review"] >> text=「角色」「地点」', { timeout: 30_000 });
+  const castReq = [...server.requests].reverse().find((r) => JSON.stringify(r).includes('已经定了的角色'));
+  assert.ok(castReq && JSON.stringify(castReq).includes('每个角色都要有一个小毛病'), '角色这一步带上了设置里的附加要求');
+  await page.click('[data-testid="tab-characters"]');
+  await page.waitForSelector('text=灯塔看守');
+  await page.waitForSelector('text=阿远');
+  await shot(page, '68-wizard-cast');
+  // 简报写的世界名和第一个世界一样：按建法找向导建的那个
+  let wizDir = '';
+  for (const d of await readdir(path.join(dataDir, 'worlds'))) {
+    const m = JSON.parse(await readFile(path.join(dataDir, 'worlds', d, 'world.json'), 'utf8')) as { genesis?: { mode?: string } };
+    if (m.genesis?.mode === 'wizard') wizDir = path.join(dataDir, 'worlds', d);
+  }
+  assert.ok(wizDir, '找不到向导建的世界');
+  const wizManifest = JSON.parse(await readFile(path.join(wizDir, 'world.json'), 'utf8')) as { genesis: { steps: Record<string, { status: string }> } };
+  assert.equal(wizManifest.genesis.steps.cast?.status, 'review');
+  assert.ok((await readdir(path.join(wizDir, 'characters'))).length >= 2);
+  // 剩下的一口气生成完
+  await page.click('[data-testid="wizard-finish"]');
+  await page.waitForSelector('[data-step="opening"][data-status="done"]', { timeout: 60_000 });
+  await page.waitForSelector('[data-testid="wizard-review"]', { state: 'detached' });
+  await page.waitForSelector('[data-testid="start-play"]:not([disabled])');
+  await shot(page, '69-wizard-done');
+  step('向导：停在简报（重抽一次还是停着）→ 继续 → 世界观 → 继续 → 角色和地点（定了的主角、指定的角色都在）→ 剩下的一口气生成完');
+
+  // 手动：不调模型建一个空世界，让 AI 写简报，让 AI 加一个角色
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="new-world"]');
+  await page.click('[data-testid="genesis-mode"] [data-mode="manual"]');
+  await page.fill('[data-testid="world-title"]', '手写的雾港');
+  const beforeManual = server.requests.length;
+  await page.click('[data-testid="create-world"]');
+  await page.waitForSelector('[data-testid="write-step-brief"]');
+  await page.waitForSelector('text=手动建的世界');
+  assert.equal(server.requests.length, beforeManual, '手动建的世界不调模型');
+  await shot(page, '70-manual-world');
+  await page.click('[data-testid="write-step-brief"]');
+  await page.click('[data-testid="reroll-step-dialog"] [data-testid="reroll-confirm"]');
+  await page.waitForSelector('[data-step="brief"][data-status="done"]', { timeout: 30_000 });
+  await page.waitForSelector('[data-step="worldview"] [data-testid="write-step-worldview"]');
+  const manualDir = await worldDirOf('手写的雾港');
+  const manualManifest = JSON.parse(await readFile(path.join(manualDir, 'world.json'), 'utf8')) as { status: string; locked: string[] };
+  assert.equal(manualManifest.status, 'ready');
+  assert.deepEqual(manualManifest.locked, ['title']);
+  await page.click('[data-testid="tab-characters"]');
+  await page.click('[data-testid="ai-add-character"]');
+  await page.fill('[data-testid="ai-add-dialog"] [data-testid="reroll-note"]', '一个藏着秘密的反派');
+  await page.click('[data-testid="ai-add-dialog"] [data-testid="reroll-confirm"]');
+  await page.waitForSelector('[data-testid="ai-add-dialog"]', { state: 'detached', timeout: 30_000 });
+  await page.waitForSelector('text=新角色 #');
+  await shot(page, '71-manual-ai-add');
+  assert.equal((await readdir(path.join(manualDir, 'characters'))).length, 1);
+  step('手动：建一个空世界（不调模型，世界名锁住）→ 让 AI 写简报（只写这一块）→ 让 AI 加一个角色');
+
+  // 世界自己的设置：这个世界不自动锁；在 JSON 里改简介，保存后不加锁（全局还是自动锁）
+  await page.click('[data-testid="open-world-settings"]');
+  await page.selectOption('[data-testid="world-editor-autoLock"]', 'false');
+  await shot(page, '72-world-settings');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  assert.deepEqual(JSON.parse(await readFile(path.join(manualDir, 'world.json'), 'utf8')).editor, { autoLock: false });
+  await page.click('[data-testid="tab-overview"]');
+  await page.hover('[data-panel="manifest"]');
+  await page.click('[data-testid="edit-manifest"]');
+  await page.click('[data-testid="toggle-json"]');
+  const manualJson = JSON.parse(await page.inputValue('[data-testid="json-editor"]')) as Record<string, unknown>;
+  await page.fill('[data-testid="json-editor"]', JSON.stringify({ ...manualJson, logline: '手写的简介' }, null, 2));
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector('[data-panel="manifest"] >> text=手写的简介');
+  assert.deepEqual(JSON.parse(await readFile(path.join(manualDir, 'world.json'), 'utf8')).locked, ['title']);
+  assert.equal(JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')).editor.autoLock, true);
+  step('世界自己的设置：这个世界不自动锁，改了简介不加锁；全局设置不变');
+
+  // ── M5 第 5 步：每个世界花了多少、题材和风格预设、自己的预设（导出、导入）、创世的文本用量估算
+  // 世界概览：让 AI 写简报、加角色的调用都算在这个世界的"创世和编辑"里，按接入点的单价折成钱
+  const usageRow = page.locator('[data-testid="world-usage"] [data-usage="genesis"]');
+  await usageRow.waitFor();
+  assert.match((await usageRow.textContent()) ?? '', /tokens · ¥/);
+  assert.equal(await page.$('[data-testid="world-usage"] [data-usage="play"]'), null, '还没玩过，没有游玩这一行');
+  await page.locator('[data-testid="world-usage"]').scrollIntoViewIfNeeded();
+  await shot(page, '73-world-usage');
+  step('世界概览上显示这个世界花了多少（创世和编辑、素材、游玩分开）');
+
+  // 设置里的「预设」：复制内置的「日系赛璐璐」改文风，复制「悬疑推理」改题材方向
+  type SavedPreset = { id: string; name: string; kind: string; from?: string; prompt: string; options: { brief?: Record<string, string>; lore?: { count?: number } } };
+  const userPresets = async () => (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { presets: SavedPreset[] }).presets;
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-presets"]');
+  await page.waitForSelector('[data-testid="presets-style"] [data-preset-row="ink"]');
+  await page.click('[data-preset-row="anime"] [data-testid="preset-copy"]');
+  await page.fill('[data-testid="preset-name"]', '我的赛璐璐');
+  await page.fill('[data-testid="preset-prose"]', '短句，多写表情和小动作');
+  await shot(page, '74-preset-editor');
+  await page.click('[data-testid="preset-save"]');
+  await page.waitForSelector('text=已保存预设「我的赛璐璐」');
+  await page.click('[data-preset-row="mystery"] [data-testid="preset-copy"]');
+  await page.fill('[data-testid="preset-name"]', '雾港悬疑');
+  await page.fill('[data-testid="preset-prompt"]', '雾中港口的悬疑，每个人都在等一艘船');
+  await page.click('[data-testid="preset-save"]');
+  await page.waitForSelector('text=已保存预设「雾港悬疑」');
+  let ownPresets = await userPresets();
+  const myStyle = ownPresets.find((p) => p.name === '我的赛璐璐');
+  assert.equal(myStyle?.kind, 'style');
+  assert.equal(myStyle?.from, 'anime');
+  assert.equal(myStyle?.options.brief?.prose, '短句，多写表情和小动作');
+  assert.match(myStyle?.options.brief?.art ?? '', /赛璐璐/);
+  assert.equal(Object.keys(myStyle?.options ?? {}).join(), 'brief', '风格预设只存简报里风格的几项');
+  const myGenre = ownPresets.find((p) => p.name === '雾港悬疑');
+  assert.equal(myGenre?.prompt, '雾中港口的悬疑，每个人都在等一艘船');
+  assert.equal(myGenre?.options.lore?.count, 8, '复制来的带着内置预设的选项');
+  await page.waitForSelector(`[data-preset-row="${myGenre?.id}"] >> text=从「悬疑推理」复制`);
+  await shot(page, '75-presets');
+  step('设置里的预设：复制内置的风格改文风、复制内置的题材改题材方向');
+
+  // 新建世界：选题材「校园恋爱」，更多世界选项里填好它的规模；手改设定集条数，再换「奇幻冒险」，手改的留着
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="new-world"]');
+  await page.click('[data-testid="genre-presets"] [data-preset="romance"]');
+  await page.waitForSelector('text=题材方向：现代校园恋爱');
+  await page.click('[data-testid="more-options"]');
+  await page.click('[data-testid="opt-lore-toggle"]');
+  await page.click('[data-testid="opt-plot-toggle"]');
+  assert.equal(await page.inputValue('[data-testid="opt-lore-count"]'), '6');
+  assert.equal(await page.inputValue('[data-testid="opt-endings"]'), '4');
+  await page.selectOption('[data-testid="opt-lore-count"]', '9');
+  await page.click('[data-testid="genre-presets"] [data-preset="fantasy"]');
+  await page.waitForSelector('text=题材方向：剑与魔法');
+  assert.equal(await page.inputValue('[data-testid="opt-lore-count"]'), '9', '手改的设定集条数留着');
+  assert.equal(await page.inputValue('[data-testid="opt-endings"]'), '3', '结局数换成奇幻的');
+  // 风格选自己的「我的赛璐璐」：画风、文风填进简报和风格
+  await page.click(`[data-testid="style-presets"] [data-preset="${myStyle?.id}"]`);
+  await page.click('[data-testid="opt-brief-toggle"]');
+  assert.match(await page.inputValue('[data-testid="opt-art"]'), /赛璐璐/);
+  assert.equal(await page.inputValue('[data-testid="opt-prose"]'), '短句，多写表情和小动作');
+  // 预计用量：创世每一步的文本按模型单价折成钱（这个模型调用过，知道它会先想多少，不再提示）
+  await page.waitForSelector('[data-testid="usage-text-cost"]');
+  assert.match((await page.textContent('[data-testid="usage-text"]')) ?? '', /创世的文本约 .+token，约 ¥/);
+  assert.equal(await page.$('[data-testid="usage-text-reasoning"]'), null);
+  await page.click('[data-testid="usage-text-steps"]');
+  await page.waitForSelector('[data-testid="usage-text"] >> text=设定集');
+  await page.locator('[data-testid="usage-estimate"]').scrollIntoViewIfNeeded();
+  await shot(page, '76-create-presets-estimate');
+  // 把现在的选项存成题材预设：存好就选上
+  await page.click('[data-testid="options-save-preset"]');
+  await page.fill('[data-testid="preset-editor"] [data-testid="preset-name"]', '九条设定的奇幻');
+  await page.click('[data-testid="preset-editor"] [data-testid="preset-save"]');
+  await page.waitForSelector('text=已存成题材预设「九条设定的奇幻」');
+  ownPresets = await userPresets();
+  const fromOptions = ownPresets.find((p) => p.name === '九条设定的奇幻');
+  assert.equal(fromOptions?.options.lore?.count, 9);
+  assert.match(fromOptions?.prompt ?? '', /剑与魔法/, '题材方向带着当时选的题材');
+  await page.waitForSelector(`[data-testid="genre-presets"] [data-preset="${fromOptions?.id}"].border-accent`);
+  step('新建世界：选题材填好规模，换题材时手改的项留着；选自己的风格预设；创世的文本用量按单价估算；把选项存成题材预设');
+
+  // 导出选中的预设，再导入：重名的加上「（导入）」
+  const presetFile = path.join(dataDir, 'my-presets.json');
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as unknown as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog;
+  }, presetFile);
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-presets"]');
+  for (const box of await page.$$('[data-testid="preset-pick"]')) await box.check();
+  await page.click('[data-testid="presets-export"]');
+  await page.waitForSelector('text=导出了 3 个预设');
+  const exported = JSON.parse(await readFile(presetFile, 'utf8')) as { format: string; presets: { name: string }[] };
+  assert.equal(exported.format, 'auto-adv-presets');
+  assert.deepEqual(exported.presets.map((p) => p.name).sort(), ['九条设定的奇幻', '我的赛璐璐', '雾港悬疑'].sort());
+  await page.click('[data-testid="presets-import"]');
+  await page.waitForSelector('text=导入了 3 个预设');
+  await page.waitForSelector('[data-testid="presets-style"] >> text=我的赛璐璐（导入）');
+  ownPresets = await userPresets();
+  assert.equal(ownPresets.length, 6);
+  // 删掉导入的一个（按两下确认）
+  const imported = ownPresets.find((p) => p.name === '雾港悬疑（导入）');
+  const del = page.locator(`[data-preset-row="${imported?.id}"] [data-testid="preset-delete"]`);
+  await del.click();
+  await del.click();
+  await page.waitForSelector('text=删掉了预设「雾港悬疑（导入）」');
+  assert.equal((await userPresets()).length, 5);
+  await shot(page, '77-presets-imported');
+  step('预设导出成文件、再导入（重名的加上「（导入）」），删掉一个');
+
+  // ── M5 第 6 步：分享世界（.advworld）
+  // 设置里的「分享」：导出默认也带周目存档，导入上限调小一点
+  await page.click('[data-testid="tab-share"]');
+  await page.waitForSelector('[data-testid="share-settings"]');
+  assert.equal(await page.isChecked('[data-testid="share-default-images"]'), true);
+  assert.equal(await page.isChecked('[data-testid="share-default-voice"]'), false);
+  assert.equal(await page.inputValue('[data-testid="share-conflict"]'), 'ask');
+  await page.check('[data-testid="share-default-playthroughs"]');
+  await page.fill('[data-testid="share-max-mb"]', '1024');
+  await shot(page, '78-share-settings');
+  await page.click('[data-testid="share-settings-save"]');
+  await page.waitForSelector('text=已保存分享设置');
+  const shareSaved = (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { share: { export: Record<string, boolean>; maxImportMB: number } }).share;
+  assert.equal(shareSaved.export.playthroughs, true);
+  assert.equal(shareSaved.maxImportMB, 1024);
+  step('设置里的分享：导出默认带周目存档、导入上限');
+
+  // 世界页「导出」：默认按设置勾好；这次也带上语音缓存（不存成默认）
+  const packageFile = path.join(dataDir, 'share', '旧书库的约定.advworld');
+  await mkdir(path.dirname(packageFile), { recursive: true });
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as unknown as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog;
+  }, packageFile);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=旧书库的约定');
+  const libraryDir = await worldDirOf('旧书库的约定');
+  const libraryFiles = (await readdir(libraryDir, { recursive: true })).map((f) => String(f).split(path.sep).join('/'));
+  const worldCount = (await readdir(path.join(dataDir, 'worlds'))).length;
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  assert.equal(await page.isChecked('[data-testid="export-part-playthroughs"]'), true, '按设置里的默认勾好');
+  assert.equal(await page.isChecked('[data-testid="export-part-history"]'), false);
+  await page.check('[data-testid="export-part-voice"]');
+  await shot(page, '79-export-dialog');
+  await page.click('[data-testid="export-go"]');
+  await page.waitForSelector('text=已导出「旧书库的约定」');
+  const zip = await ZipReader.open(packageFile);
+  const names = zip.entries.map((e) => e.name);
+  await zip.close();
+  for (const must of ['export.json', 'world.json', 'plot/outline.json', 'playthroughs/play.db']) assert.ok(names.includes(must), `包里有 ${must}`);
+  const media = libraryFiles.filter((f) => /^assets\/.+\.(png|webp|jpe?g|mp3|ogg|wav)$/i.test(f));
+  assert.ok(media.some((f) => f.startsWith('assets/voice/')), '这个世界念过台词，有语音缓存');
+  for (const f of media) assert.ok(names.includes(f), `包里有 ${f}`);
+  assert.ok(!names.some((n) => n.startsWith('.history/')), '没带历史版本');
+  assert.equal(
+    (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { share: { export: { voice: boolean } } }).share.export.voice,
+    false,
+    '没勾"以后默认这样选"，设置不变',
+  );
+  step('世界页导出 .advworld：带上图、BGM、周目存档，这次还带了语音缓存');
+
+  // 首页「导入世界」：这台电脑上已经有了，设置是"每次问"，选另存为新世界，名字后面加（2）
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="import-world"]');
+  await page.waitForSelector('[data-testid="package-import-dialog"] [data-testid="package-title"] >> text=旧书库的约定');
+  await page.waitForSelector('[data-testid="package-conflict"]');
+  assert.equal(await page.isChecked('[data-testid="package-conflict-new"]'), false);
+  assert.equal(await page.isDisabled('[data-testid="package-import-go"]'), true, '没选怎么办之前不能导入');
+  await page.check('[data-testid="package-conflict-new"]');
+  assert.equal(await page.inputValue('[data-testid="package-new-title"]'), '旧书库的约定（2）');
+  await shot(page, '80-import-dialog');
+  await page.click('[data-testid="package-import-go"]');
+  await page.waitForSelector('text=已导入「旧书库的约定（2）」');
+  await page.waitForSelector('h1:text-is("旧书库的约定（2）")');
+  await page.waitForSelector('[data-testid="playthrough"]');
+  assert.equal((await readdir(path.join(dataDir, 'worlds'))).length, worldCount + 1);
+  await shot(page, '81-imported-copy');
+  step('首页导入：已经有这个世界，另存为「旧书库的约定（2）」，周目存档也在');
+
+  // 双击 .advworld（应用开着时系统再启动一次，把文件路径交过来）：弹出导入，这次覆盖原来的
+  await app.evaluate(({ app: electronApp }, file) => {
+    electronApp.emit('second-instance', {}, ['Auto-ADV', file], '.', {});
+  }, packageFile);
+  await page.waitForSelector('[data-testid="package-import-dialog"] [data-testid="package-title"] >> text=旧书库的约定');
+  await page.check('[data-testid="package-conflict-overwrite"]');
+  await page.waitForSelector('[data-testid="package-import-go"] >> text=覆盖导入');
+  await shot(page, '82-import-overwrite');
+  await page.click('[data-testid="package-import-go"]');
+  await page.waitForSelector('text=已导入「旧书库的约定」');
+  await page.waitForSelector('h1:text-is("旧书库的约定")');
+  assert.equal((await readdir(path.join(dataDir, 'worlds'))).length, worldCount + 1, '覆盖的不多出一个');
+  step('双击打开 .advworld：弹出导入，覆盖原来的世界');
+
   console.log('✓ 端到端冒烟测试通过');
+} catch (err) {
+  // 失败时留下现场：页面上的提示（错误提示里常常就是原因）和一张截图（CI 里设置 E2E_FAIL_DIR，失败时上传）
+  const page = currentPage as Page | null;
+  if (page) {
+    const toasts = await page.$$eval('[data-toast]', (els) => els.map((e) => `[${e.getAttribute('data-toast')}] ${e.textContent}`)).catch(() => []);
+    if (toasts.length) console.error(`页面上的提示：\n${toasts.join('\n')}`);
+    const dir = process.env.E2E_FAIL_DIR ?? shotsDir;
+    if (dir) {
+      await mkdir(dir, { recursive: true }).catch(() => {});
+      await page.screenshot({ path: path.join(dir, 'zz-failure.png') }).catch(() => {});
+    }
+  }
+  throw err;
 } finally {
   await app.close();
   await server.close();
