@@ -68,6 +68,8 @@ async function choose(page: Page, index: number, label: string) {
 
 async function shot(page: Page, name: string) {
   if (!shotsDir) return;
+  // 面板、选项、标题卡都有入场动画：等它们走完再截，截图才看得清（只在要截图时等）
+  await page.waitForTimeout(700);
   await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
 }
 
@@ -660,6 +662,8 @@ try {
   assert.ok(await page.getAttribute('[data-testid="stage-bgm"]', 'data-mood'));
   await shot(page, '28-adv-real-bg');
   step('剧情 ADV 的舞台上换成了画好的背景和立绘，放着 BGM');
+  // 剧场是沉浸的（侧栏收起来了）：先退出舞台再去设置
+  await page.click('[data-testid="adv-exit"]');
 
   // ── 自定义接口（通用 HTTP 适配器）：图像职责改成自定义，从「异步任务」模板开始，测试画一张
   await page.click('[data-nav="settings"]');
@@ -804,6 +808,7 @@ try {
   await page.waitForSelector('[data-testid="adv-voice"][data-status="off"]', { state: 'attached' });
   await page.click('[data-testid="adv-voice-toggle"]');
   step('舞台上念台词（读档后的那一句），回想里能重播，念过的句子存在世界里，工具栏能关掉配音');
+  await page.click('[data-testid="adv-exit"]');
 
   // ── M4 第 5 步：CG、时段背景、临时人物、创世前的用量估算
   // 带参考图的 CG、改光线的时段背景要「改图」：自定义接口勾上改图请求（从 OpenAI 风格的写法开始）

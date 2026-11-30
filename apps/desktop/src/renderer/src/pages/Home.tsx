@@ -3,7 +3,7 @@ import { GENESIS_STEPS } from '@auto-adv/schema';
 import { Check, FolderInput, Import, Play, Plus, Sparkles } from 'lucide-react';
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePackageImport } from '../components/share.tsx';
-import { Button, Card, cx, Segmented, useToast } from '../components/ui.tsx';
+import { Button, cx, Segmented, useToast } from '../components/ui.tsx';
 import { artStyle, CastAvatar, coverUrl } from '../components/world-art.tsx';
 import { useAmbient, useAmbientBase } from '../lib/ambient.tsx';
 import { useAppearance } from '../lib/appearance.tsx';
@@ -114,32 +114,29 @@ export function HomePage() {
         <SeedBar ready={ready} />
 
         {(!ready || !hasProbed) && (
-          <section>
-            <h2 className="mb-3 text-[13px] font-medium text-muted">开始之前，先把模型接好</h2>
-            {settingsError && <p className="mb-3 text-sm text-err">{settingsError}</p>}
-            <div className="grid gap-2">
+          <section className="setup glass" data-testid="home-setup">
+            <header className="setup-head">
+              <h2>开始之前，先把模型接好</h2>
+              <span className="setup-count">
+                {steps.filter((s) => s.done).length} / {steps.length}
+              </span>
+              <span className="flex-1" />
+              <Button size="sm" variant="primary" onClick={() => navigate({ page: 'settings' })}>
+                去设置
+              </Button>
+            </header>
+            {settingsError && <p className="px-1 text-sm text-err">{settingsError}</p>}
+            <ol className="setup-steps">
               {steps.map((s, i) => (
-                <Card key={s.title} className="flex items-center gap-4 px-5 py-3.5">
-                  <div
-                    className={cx(
-                      'flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-                      s.done ? 'bg-ok/15 text-ok shadow-[0_0_14px_-4px_var(--color-ok)]' : 'bg-white/[.07] text-muted',
-                    )}
-                  >
-                    {s.done ? <Check className="size-3.5" strokeWidth={2.4} /> : i + 1}
+                <li key={s.title} className={cx('setup-step', s.done && 'setup-done')}>
+                  <span className="setup-dot">{s.done ? <Check className="size-3.5" strokeWidth={2.4} /> : i + 1}</span>
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium">{s.title}</div>
+                    <div className="mt-1 text-xs leading-relaxed text-muted">{s.desc}</div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className={cx('text-sm font-medium', s.done && 'text-muted line-through decoration-faint')}>{s.title}</div>
-                    <div className="mt-0.5 text-xs text-muted">{s.desc}</div>
-                  </div>
-                  {!s.done && (
-                    <Button size="sm" onClick={() => navigate({ page: 'settings' })}>
-                      去设置
-                    </Button>
-                  )}
-                </Card>
+                </li>
               ))}
-            </div>
+            </ol>
           </section>
         )}
 

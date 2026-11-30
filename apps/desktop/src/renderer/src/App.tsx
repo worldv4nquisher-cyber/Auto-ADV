@@ -1,7 +1,7 @@
 import type { PingResult, UsageSummary, WorldSummary } from '@auto-adv/engine/api';
 import { GENESIS_STEPS } from '@auto-adv/schema';
 import { ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Settings2, Square, WandSparkles, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from './components/ui.tsx';
 import { WorldThumb } from './components/world-art.tsx';
 import { AmbientBackdrop } from './lib/ambient.tsx';
@@ -9,7 +9,7 @@ import { engine, onConnectionChange } from './lib/engine.ts';
 import { formatCost } from './lib/format.ts';
 import { useGenesis } from './lib/genesis.tsx';
 import { type Route, useRouter } from './lib/router.tsx';
-import { CrumbProvider, useCrumbText } from './lib/shell.tsx';
+import { CrumbProvider, useCrumbText, useImmersiveState } from './lib/shell.tsx';
 import { useLiquid } from './lib/spring.ts';
 import { CreateWorldPage } from './pages/CreateWorld.tsx';
 import { HomePage } from './pages/Home.tsx';
@@ -91,10 +91,11 @@ export function App() {
 
   return (
     <CrumbProvider>
-      <div className="app-window">
+      <Window>
         <AmbientBackdrop />
         <TitleBar section={SECTION[route.page]} />
-        <div className="relative z-[1] grid min-h-0 grid-cols-[228px_minmax(0,1fr)]">
+        <div className="app-body">
+          <ImmersiveEdge />
           <Sidebar page={page} onPage={setPage} worlds={worlds} />
           <main className="relative min-w-0 overflow-hidden">
             {route.page === 'home' && <HomePage />}
@@ -109,8 +110,44 @@ export function App() {
           </main>
         </div>
         <StatusBar connected={connected} ping={ping} usage={usage} worlds={worlds} />
-      </div>
+      </Window>
     </CrumbProvider>
+  );
+}
+
+/** 窗口本体；剧场打开时（沉浸）侧栏和状态栏收起来。 */
+function Window({ children }: { children: ReactNode }) {
+  const immersive = useImmersiveState();
+  const ref = useRef<HTMLDivElement>(null);
+  // 进出沉浸时收回探出来的侧栏
+  useEffect(() => {
+    ref.current?.removeAttribute('data-peek');
+  }, [immersive]);
+  return (
+    <div ref={ref} className={cx('app-window', immersive && 'immersive')}>
+      {children}
+    </div>
+  );
+}
+
+/** 沉浸时窗口左边缘的一条感应区：鼠标停一下，侧栏从左边探出来，移开就收回去。 */
+function ImmersiveEdge() {
+  const immersive = useImmersiveState();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (!immersive) return null;
+  const win = (el: HTMLElement) => el.closest<HTMLElement>('.app-window');
+  return (
+    <div
+      aria-hidden
+      className="immersive-edge"
+      onMouseEnter={(e) => {
+        const w = win(e.currentTarget);
+        timer.current = setTimeout(() => w?.setAttribute('data-peek', ''), 160);
+      }}
+      onMouseLeave={() => {
+        if (timer.current) clearTimeout(timer.current);
+      }}
+    />
   );
 }
 
@@ -179,7 +216,11 @@ function Sidebar({ page, onPage, worlds }: { page: PageId; onPage: (p: PageId) =
   }, [worlds]);
 
   return (
-    <nav className="sidebar glass glass-chrome flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2.5 py-3" aria-label="导航">
+    <nav
+      className="sidebar glass glass-chrome flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2.5 py-3"
+      aria-label="导航"
+      onMouseLeave={(e) => e.currentTarget.closest('.app-window')?.removeAttribute('data-peek')}
+    >
       <div ref={list} className="relative flex flex-col gap-0.5">
         <div ref={pill} className="liquid rounded-[10px]" aria-hidden />
         {NAV.map((item) => {

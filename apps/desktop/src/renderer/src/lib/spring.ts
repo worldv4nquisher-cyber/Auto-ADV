@@ -128,12 +128,24 @@ export function useLiquid(
     place(false);
   }, [place, activeKey]);
 
-  // 容器尺寸变了（窗口拉伸、字体加载完）：直接放到位
+  // 容器或者某一项的尺寸变了（窗口拉伸、字体加载完、标签上的数字出来了）：直接放到位。
+  // 只看容器不够：容器宽度固定时，前面一项变宽会把选中项挤走，容器自己的尺寸却没变
   useEffect(() => {
     const box = container.current;
     if (!box) return;
     const ro = new ResizeObserver(() => place(true));
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, [container, place]);
+    const watch = () => {
+      ro.disconnect();
+      ro.observe(box);
+      // 指示条自己在动画里一直变长变短，不算
+      for (const el of box.children) if (el !== pill.current) ro.observe(el);
+    };
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(box, { childList: true });
+    return () => {
+      mo.disconnect();
+      ro.disconnect();
+    };
+  }, [container, pill, place]);
 }

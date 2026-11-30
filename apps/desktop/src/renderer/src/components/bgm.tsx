@@ -1,3 +1,4 @@
+import { Music2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type BgmChoice, useBgmChoice } from '../lib/assets.tsx';
 
@@ -211,7 +212,8 @@ export function BgmTag({ bgm, className }: { bgm: StageBgmState; className?: str
         bgm.toggleMute();
       }}
     >
-      {muted ? '🔇' : '♫'} {label}
+      {muted ? <VolumeX className="size-[1.15em] shrink-0" strokeWidth={1.8} /> : <Music2 className="size-[1.15em] shrink-0" strokeWidth={1.8} />}
+      <span className="truncate">{label}</span>
     </button>
   );
 }

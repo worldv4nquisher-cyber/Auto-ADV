@@ -22,7 +22,7 @@ import {
   type VariableDef,
 } from '@auto-adv/schema';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { StageLayers, StageTextBox } from '../components/stage.tsx';
+import { StageCard, StageLayers, StageTextBox } from '../components/stage.tsx';
 import { useColorOf } from '../components/story.tsx';
 import { Badge, Button, cx, Input, Select, Textarea } from '../components/ui.tsx';
 import { Chips, LField, LinesInput, type LockApi, LockIcon } from './WorldEditor.tsx';
@@ -1009,21 +1009,16 @@ export function ScenePreview({ world, graph, scene, script }: { world: WorldDeta
         data-steps={steps.length}
       >
         <StageLayers p="preview" stage={stage} step={step} stepKey={stepKey} tint={tint} />
-        {step?.kind === 'card' && step.card && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60">
-            {step.card.chapter && <div className="text-[2cqw] text-white/60">{step.card.chapter}</div>}
-            <div className="text-[3.4cqw] font-semibold">{step.card.title}</div>
-          </div>
-        )}
+        <StageCard p="preview" step={step} stepKey={stepKey} />
         {step?.kind !== 'card' && (
           <StageTextBox
             p="preview"
             text={step?.text ?? null}
+            textKey={stepKey}
             shown={textLen}
             typed
             tint={tint}
             extra={!step ? <span className="text-white/50">{script.trim() ? '（剧本里没有能播的内容）' : '（没有剧本：这一幕由 AI 演出，这里只能看到开场的画面）'}</span> : step.kind !== 'text' ? <span className="text-white/50">（{step.kind === 'check' ? '检定' : step.kind === 'wait' ? `停顿 ${step.seconds ?? 1} 秒` : '画面变化'}）</span> : null}
-            toolbar={<></>}
           />
         )}
       </div>

@@ -43,8 +43,9 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
   const ref = { worldId, playthroughId };
   const [world, setWorld] = useState<WorldDetail | null>(null);
   useCrumb(world?.summary.title);
-  useAmbientBase(world ? coverUrl(world.summary) : null);
   const [view, setView] = useState<PlayView | null>(null);
+  // 剧情 ADV 的舞台自己按当前背景换背景光
+  useAmbientBase(view?.playthrough.mode === 'adv' ? undefined : world ? coverUrl(world.summary) : null);
   const [streaming, setStreaming] = useState<Streaming | null>(null);
   const [input, setInput] = useState('');
   const [error, setError] = useState<string | null>(null);

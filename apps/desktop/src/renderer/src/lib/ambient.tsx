@@ -188,10 +188,11 @@ export function useAmbient() {
 }
 
 /** 这一页的世界画面：进来时设上，离开时去掉。 */
+/** 这一页的背景光用哪张图。null = 没有图（默认的光）；undefined = 这一页不管，交给里面的组件（比如剧场按当前背景换）。 */
 export function useAmbientBase(url: string | null | undefined) {
   const { setBase } = useAmbient();
   useEffect(() => {
-    setBase(url ?? null);
+    if (url !== undefined) setBase(url);
   }, [setBase, url]);
   useEffect(() => () => setBase(null), [setBase]);
 }

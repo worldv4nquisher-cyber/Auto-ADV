@@ -605,7 +605,7 @@ export function AssetSettingsForm({
         {row('bgm.switchBeats', '换曲', '导演报告的情绪连着几拍都一样才换曲，免得来回跳。换幕、换地点时马上换。', num('bgm.switchBeats', 1, 10))}
         {row('bgm.fadeSeconds', '淡入淡出', '换曲时旧的淡出、新的淡入，单位秒。', dec('bgm.fadeSeconds', 0, 10, 'asset-bgm-fade'))}
         {row('bgm.gapSeconds', '曲间停顿', '不循环的曲子（本地曲库、内置曲库）放完以后停几秒再放同一情绪的下一首。', dec('bgm.gapSeconds', 0, 60))}
-        {row('bgm.volume', '音量', '0～100。舞台角上的「♫」点一下可以静音。', num('bgm.volume', 0, 100))}
+        {row('bgm.volume', '音量', '0～100。舞台右上角的音乐标签点一下可以静音。', num('bgm.volume', 0, 100))}
         {row(
           'bgm.template',
           '生成的提示词模板',

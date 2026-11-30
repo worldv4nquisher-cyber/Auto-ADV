@@ -9,16 +9,20 @@
 import type { DriftChoice, PlayChunk, PlayView, SaveInfo, WorldDetail } from '@auto-adv/engine/api';
 import { foldPlot } from '@auto-adv/engine/progress';
 import { buildTimeline, findStep, type StageStep, type StageView, type Timeline } from '@auto-adv/engine/stage';
+import { Dices, EyeOff, FastForward, FolderOpen, History, Play, RefreshCw, Save, Settings2, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BgmTag, useStageBgm } from '../components/bgm.tsx';
-import { BgImage, CgImage, useBgmRules, useTimeOfDayRules } from '../lib/assets.tsx';
+import { BgImage, CgImage, useBgmRules, useBgUrl, useTimeOfDayRules } from '../lib/assets.tsx';
 import {
   AssetProgress,
   Backlog,
   CueTags,
   Overlay,
+  StageBack,
   StageCard,
   StageCheck,
+  StageChoice,
+  StageDock,
   StageLayers,
   StageTextBox,
   textLength,
@@ -26,6 +30,9 @@ import {
   useShake,
   useTyping,
 } from '../components/stage.tsx';
+import { coverUrl } from '../components/world-art.tsx';
+import { useAmbientBase } from '../lib/ambient.tsx';
+import { useImmersive } from '../lib/shell.tsx';
 import { useColorOf } from '../components/story.tsx';
 import { useStageVoice, VoiceTag, voiceCps } from '../components/voice.tsx';
 import { Button, ConfirmButton, cx, Input, Select, Spinner, useToast } from '../components/ui.tsx';
@@ -153,6 +160,10 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
   const menuOpen = !!adv?.menu && !adv.drift.ask && atEnd && typed && !busy;
   const stage: StageView = step?.view ?? timeline.end;
   const bgm = useStageBgm(stage.bgm);
+  // 沉浸：侧栏、状态栏收起来，舞台占满；窗口的背景光跟着当前背景换
+  useImmersive();
+  const bgUrl = useBgUrl(stage.bg?.id);
+  useAmbientBase(bgUrl ?? coverUrl(world.summary));
 
   // 记住看到哪里了（下次打开周目从这里继续）
   useEffect(() => {
@@ -392,7 +403,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
 
   const actionForm = (
     <form
-      className="flex w-[52%] gap-[0.6cqw]"
+      className="st-action"
       data-testid="adv-input"
       onClick={(e) => e.stopPropagation()}
       onSubmit={(e) => {
@@ -405,66 +416,39 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         onChange={(e) => setAction(e.target.value)}
         maxLength={200}
         placeholder={menuOpen ? '或者，直接写下你想做的事…' : '写下你想做的事，或者点击画面继续…'}
-        className="min-w-0 flex-1 rounded-[0.6cqw] border border-white/15 bg-[#10121a]/85 px-[1.2cqw] py-[0.6cqw] text-[max(12px,1.25cqw)] text-white placeholder:text-white/35 focus:border-accent focus:outline-none"
+        className="st-action-input"
       />
-      <button
-        type="submit"
-        disabled={!action.trim()}
-        className="rounded-[0.6cqw] border border-white/15 bg-[#2a2550]/90 px-[1.4cqw] text-[max(12px,1.25cqw)] disabled:opacity-40"
-      >
+      <button type="submit" disabled={!action.trim()} className="btn-primary press st-action-go">
         行动
       </button>
     </form>
   );
 
   const toolbar = (
-    <div className="flex items-center gap-[0.2em]" onClick={(e) => e.stopPropagation()}>
-      <ToolButton testId="adv-backlog" onClick={() => setPanel('backlog')}>
-        回想
-      </ToolButton>
-      <ToolButton testId="adv-auto" active={mode === 'auto'} onClick={() => setMode(mode === 'auto' ? 'normal' : 'auto')}>
-        自动
-      </ToolButton>
-      <ToolButton testId="adv-skip" active={skipping} onClick={() => setMode(mode === 'skip' ? 'normal' : 'skip')}>
-        快进
-      </ToolButton>
+    <StageDock>
+      <ToolButton icon={History} label="回想" kbd="PageUp" testId="adv-backlog" onClick={() => setPanel('backlog')} />
+      <ToolButton icon={Play} label="自动播放" kbd="A" testId="adv-auto" active={mode === 'auto'} onClick={() => setMode(mode === 'auto' ? 'normal' : 'auto')} />
+      <ToolButton icon={FastForward} label="快进" kbd="Ctrl" testId="adv-skip" active={skipping} onClick={() => setMode(mode === 'skip' ? 'normal' : 'skip')} />
       {voice.available && (
-        <ToolButton testId="adv-voice-toggle" active={!voice.muted} onClick={voice.toggleMute}>
-          配音
-        </ToolButton>
+        <ToolButton icon={voice.muted ? VolumeX : Volume2} label={voice.muted ? '配音已关' : '配音'} testId="adv-voice-toggle" active={!voice.muted} onClick={voice.toggleMute} />
       )}
-      {canRegenerate && (
-        <ToolButton testId="adv-regenerate" onClick={() => void regenerate()}>
-          重抽
-        </ToolButton>
-      )}
-      <ToolButton testId="adv-save" onClick={() => setPanel('save')}>
-        存档
-      </ToolButton>
-      <ToolButton testId="adv-load" onClick={() => setPanel('load')}>
-        读档
-      </ToolButton>
-      <ToolButton testId="adv-settings" onClick={() => setPanel('settings')}>
-        设置
-      </ToolButton>
-      <ToolButton testId="adv-hide" onClick={() => setHidden(true)}>
-        隐藏
-      </ToolButton>
-      <ToolButton testId="adv-exit" onClick={onBack}>
-        {trial ? '结束试玩' : '退出'}
-      </ToolButton>
-    </div>
+      {canRegenerate && <ToolButton icon={RefreshCw} label="重抽这一拍" testId="adv-regenerate" onClick={() => void regenerate()} />}
+      <ToolButton icon={Save} label="存档" testId="adv-save" onClick={() => setPanel('save')} />
+      <ToolButton icon={FolderOpen} label="读档" testId="adv-load" onClick={() => setPanel('load')} />
+      <ToolButton icon={Settings2} label="设置" testId="adv-settings" onClick={() => setPanel('settings')} />
+      <ToolButton icon={EyeOff} label="收起界面" kbd="H" testId="adv-hide" onClick={() => setHidden(true)} />
+    </StageDock>
   );
 
   return (
-    <div className="flex h-full items-center justify-center bg-black" style={{ containerType: 'size' }}>
+    <div className="st-wrap flex h-full items-center justify-center" style={{ containerType: 'size' }}>
       <div
         ref={stageRef}
         data-testid="adv-stage"
         data-step={cursor}
         data-kind={step?.kind ?? 'none'}
         data-busy={busy ? '1' : '0'}
-        className="relative cursor-default overflow-hidden bg-black text-white select-none"
+        className="st-stage relative cursor-default overflow-hidden bg-black text-white select-none"
         style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9', containerType: 'inline-size' }}
         onClick={() => (hidden ? setHidden(false) : menuOpen || driftOpen || (inputOpen && action.trim()) ? undefined : advance())}
         onContextMenu={(e) => {
@@ -477,30 +461,31 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
       >
         <StageLayers p="adv" stage={stage} step={step} stepKey={stepKey} tint={tint} dimAll={menuOpen || driftOpen} />
 
-        {/* 顶部：所在的幕、音乐、数值 */}
+        {/* 顶部：返回、所在的幕、工具条、音乐、数值 */}
         {!hidden && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-[1.4%] text-[max(11px,0.95cqw)]">
-            <div className="flex flex-col items-start gap-[0.4em]">
-              {trial && (
-                <span className="rounded bg-accent/70 px-[0.7em] py-[0.25em] font-medium text-white" data-testid="adv-trial">
-                  试玩
-                </span>
-              )}
+          <div className="st-top pointer-events-none">
+            <StageBack testId="adv-exit" onClick={onBack} label={trial ? '结束试玩' : undefined} />
+            <div className="flex min-w-0 flex-col items-start gap-[0.5em]">
               {sceneNow && (
-                <span className="rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/75" data-testid="adv-scene">
-                  {sceneNow.chapter ? `${sceneNow.chapter} · ` : ''}
-                  {sceneNow.title}
+                <div className="st-chapter" data-testid="adv-scene">
+                  {sceneNow.chapter && <small>{sceneNow.chapter}</small>}
+                  <b>{sceneNow.title}</b>
+                </div>
+              )}
+              {trial && (
+                <span className="st-chip st-chip-accent" data-testid="adv-trial">
+                  试玩
                 </span>
               )}
               <AssetProgress p="adv" />
               {adv?.drift.paused && (
-                <span className="pointer-events-auto flex items-center gap-[0.6em] rounded bg-warn/20 px-[0.7em] py-[0.25em] text-warn" data-testid="adv-paused">
+                <span className="st-chip pointer-events-auto flex items-center gap-[0.6em] text-warn" data-testid="adv-paused">
                   剧情图已暂停，按你的行动自由推进
                   <button
                     type="button"
                     data-testid="adv-resume"
                     disabled={busy}
-                    className="rounded border border-warn/40 px-[0.5em] hover:bg-warn/20 disabled:opacity-40"
+                    className="rounded-full px-[0.6em] shadow-[inset_0_0_0_1px_rgb(255_201_107/.4)] hover:bg-warn/20 disabled:opacity-40"
                     onClick={(e) => {
                       e.stopPropagation();
                       void answerDrift('resume');
@@ -510,26 +495,24 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                   </button>
                 </span>
               )}
-              {stage.bg && <span className="rounded bg-black/30 px-[0.7em] py-[0.15em] font-mono text-[0.85em] text-white/45">背景 · {stage.bg.id}</span>}
               <CueTags step={step} stepKey={stepKey} />
             </div>
-            <div className="flex flex-col items-end gap-[0.4em]">
-              <div className="flex flex-wrap justify-end gap-[0.4em]">
-                <BgmTag bgm={bgm} className="pointer-events-auto rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/60 hover:text-white/85" />
+            <span className="flex-1" />
+            <div className="flex flex-col items-end gap-[0.6em]">
+              {toolbar}
+              <div className="flex max-w-[46cqw] flex-wrap justify-end gap-[0.4em]">
+                <BgmTag bgm={bgm} className="st-chip pointer-events-auto hover:text-white" />
                 {visibleVars.map((v) => (
-                  <span key={v.id} className="rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/80" data-testid="adv-var">
-                    {v.label || v.id} {formatValue(varsNow[v.id])}
+                  <span key={v.id} className="st-chip" data-testid="adv-var">
+                    {v.label || v.id} <b className="font-semibold text-white tabular-nums">{formatValue(varsNow[v.id])}</b>
                   </span>
                 ))}
               </div>
               {step?.vars
                 ?.filter((c) => varShown(c.var))
                 .map((c) => (
-                  <span
-                    key={`${stepKey}${c.var}`}
-                    className="stage-float rounded bg-accent/80 px-[0.8em] py-[0.25em] font-medium text-white"
-                  >
-                    {varLabel(c.var)} {delta(c.from, c.to)}
+                  <span key={`${stepKey}${c.var}`} className="st-toast stage-float">
+                    {varLabel(c.var)} <b>{delta(c.from, c.to)}</b>
                   </span>
                 ))}
             </div>
@@ -543,53 +526,33 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         {/* 选项 */}
         {menuOpen && adv?.menu && !hidden && (
           // 容器不接点击：顶部的"恢复剧情图"按钮不会被盖住
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 bottom-[30%] flex flex-col items-center justify-center gap-[0.9cqw] [&>*]:pointer-events-auto"
-            data-testid="adv-menu"
-          >
-            {adv.menu.source === 'exits' && <div className="text-[max(12px,1.2cqw)] text-white/70">接下来去哪里？</div>}
+          <div className="st-choices pointer-events-none [&>*]:pointer-events-auto" data-testid="adv-menu">
+            {adv.menu.source === 'exits' && <div className="st-choices-q">接下来去哪里？</div>}
             {adv.menu.options.map((o, i) => (
-              <button
-                key={`${o.label}${i}`}
-                type="button"
-                data-testid={`adv-option-${i}`}
-                disabled={!o.enabled || busy}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  choose(i);
-                }}
-                className={cx(
-                  'w-[52%] rounded-[0.6cqw] border px-[1.6cqw] py-[0.8cqw] text-[max(13px,1.45cqw)] transition-colors',
-                  o.enabled
-                    ? 'border-white/20 bg-[#10121a]/90 backdrop-blur-sm hover:border-accent hover:bg-[#2a2550]/95'
-                    : 'cursor-not-allowed border-white/10 bg-[#10121a]/75 text-white/40 backdrop-blur-sm',
-                )}
-              >
+              <StageChoice key={`${o.label}${i}`} index={i} testId={`adv-option-${i}`} disabled={!o.enabled || busy} locked={!o.enabled} onClick={() => choose(i)}>
                 <span>{o.label}</span>
                 {o.check && (
-                  <span className="ml-[0.8em] text-[0.75em] text-warn/90">
-                    🎲 {o.check.var ? `${varLabel(o.check.var)} · ` : ''}难度 {o.check.dc}
+                  <span className="st-check-tag">
+                    <Dices className="size-[1.1em]" strokeWidth={1.8} />
+                    {o.check.var ? `${varLabel(o.check.var)} · ` : ''}难度 {o.check.dc}
                   </span>
                 )}
-                {!o.enabled && o.lockedBy && <span className="mt-[0.2em] block text-[0.7em] text-white/35">🔒 需要：{o.lockedBy}</span>}
-              </button>
+                {!o.enabled && o.lockedBy && <span className="st-locked">需要：{o.lockedBy}</span>}
+              </StageChoice>
             ))}
             {inputOpen && actionForm}
           </div>
         )}
         {/* 跑偏：问玩家怎么处理 */}
         {driftOpen && !hidden && (
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 bottom-[30%] flex flex-col items-center justify-center gap-[0.8cqw] [&>*]:pointer-events-auto"
-            data-testid="adv-drift"
-          >
+          <div className="st-choices pointer-events-none [&>*]:pointer-events-auto" data-testid="adv-drift">
             <div className="text-center">
-              <div className="text-[max(13px,1.4cqw)] text-white/90">
+              <div className="font-serif text-[max(14px,1.5cqw)] tracking-wide text-white/90">
                 这几拍离开了「{sceneNow?.title ?? adv?.scene?.title ?? '这一幕'}」要讲的事
               </div>
               <div className="mt-[0.3em] text-[max(11px,1.05cqw)] text-white/55">要怎么办？</div>
             </div>
-            <div className="grid w-[60%] grid-cols-2 gap-[0.8cqw]">
+            <div className="grid w-[64cqw] max-w-full grid-cols-2 gap-[0.8cqw]">
               {DRIFT_OPTIONS.map((o) => {
                 const disabled = busy || (o.choice === 'detour' && !adv?.drift.detour);
                 return (
@@ -599,7 +562,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                     data-testid={`adv-drift-${o.choice}`}
                     disabled={disabled}
                     onClick={() => void answerDrift(o.choice)}
-                    className="rounded-[0.6cqw] border border-white/20 bg-[#10121a]/90 px-[1.4cqw] py-[0.8cqw] text-left backdrop-blur-sm transition-colors hover:border-accent hover:bg-[#2a2550]/95 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="st-option press"
                   >
                     <div className="text-[max(13px,1.35cqw)]">{o.label}</div>
                     <div className="mt-[0.2em] text-[max(10px,0.95cqw)] text-white/50">{o.hint}</div>
@@ -623,7 +586,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-center">
-              <div className="text-[max(13px,1.4cqw)] text-white/90">这一幕（{adv.lost.scene}）在剧情图里已经删掉了</div>
+              <div className="font-serif text-[max(14px,1.5cqw)] tracking-wide text-white/90">这一幕（{adv.lost.scene}）在剧情图里已经删掉了</div>
               <div className="mt-[0.3em] text-[max(11px,1.05cqw)] text-white/55">要跳到哪一幕接着玩？</div>
             </div>
             <div className="grid max-h-[60%] w-[60%] grid-cols-2 gap-[0.6cqw] overflow-y-auto">
@@ -633,7 +596,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                   type="button"
                   data-testid={`adv-lost-${o.id}`}
                   onClick={() => void jumpTo(o.id)}
-                  className="rounded-[0.6cqw] border border-white/20 bg-[#10121a]/90 px-[1.2cqw] py-[0.6cqw] text-left text-[max(12px,1.2cqw)] backdrop-blur-sm transition-colors hover:border-accent hover:bg-[#2a2550]/95"
+                  className="st-option press text-[max(12px,1.2cqw)]"
                 >
                   {o.title}
                 </button>
@@ -647,6 +610,8 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
           <StageTextBox
             p="adv"
             text={textVisible ? (step?.text ?? null) : null}
+            textKey={stepKey}
+            next={typed && !menuOpen && !driftOpen && !busy && !!step}
             shown={shown}
             typed={typed}
             tint={tint}
@@ -676,18 +641,16 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                   </button>
                 )}
                 <VoiceTag p="adv" voice={voice} />
-                {mode === 'auto' && <span className="text-accent-strong">自动</span>}
+                {mode === 'auto' && <span className="text-accent-strong">自动播放</span>}
                 {skipping && <span className="text-warn">快进中</span>}
-                {typed && !menuOpen && !driftOpen && !busy && step && <span className="stage-blink text-white/70">▼</span>}
               </>
             }
-            toolbar={toolbar}
           />
         )}
 
         {/* 面板 */}
         {panel === 'backlog' && (
-          <Overlay p="adv" title="回想" onClose={() => setPanel(null)} testId="adv-backlog-panel">
+          <Overlay p="adv" title="回想" side onClose={() => setPanel(null)} testId="adv-backlog-panel">
             <Backlog
               p="adv"
               timeline={timeline}
@@ -774,14 +737,15 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
           <Overlay p="adv" title="周目结束" onClose={() => setPanel(null)} testId="adv-ending">
             <div className="space-y-5 text-sm">
               {adv.ending && (
-                <div className="flex flex-col items-center gap-2 py-4 text-center">
-                  <div className={cx('text-xs tracking-[0.3em]', adv.ending.kind === 'good' ? 'text-ok' : adv.ending.kind === 'bad' ? 'text-err' : 'text-muted')}>
+                <div className="st-ending" data-kind={adv.ending.kind}>
+                  <div className="st-ending-kind">
                     {ENDING_KIND[adv.ending.kind]}
                     {adv.ending.hidden ? ' · 隐藏结局' : ''}
                   </div>
-                  <div className="text-2xl font-semibold" data-testid="adv-ending-title">
+                  <div className="st-ending-title" data-testid="adv-ending-title">
                     {adv.ending.title}
                   </div>
+                  <i className="st-card-line" aria-hidden />
                 </div>
               )}
               <div className="grid grid-cols-3 gap-3 text-center">
@@ -793,10 +757,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
                 {adv.progress.endings
                   .filter((e) => !e.hidden || e.reached)
                   .map((e) => (
-                    <span
-                      key={e.id}
-                      className={cx('rounded-md border px-2 py-1 text-xs', e.reached ? 'border-accent/50 text-fg' : 'border-line text-faint')}
-                    >
+                    <span key={e.id} className={cx('tag', e.reached ? 'tag-accent' : 'tag-dim')}>
                       {e.reached ? e.title : '？？？'}
                     </span>
                   ))}
@@ -844,9 +805,9 @@ function delta(from: unknown, to: unknown): string {
 
 function Stat({ label, value, testId }: { label: string; value: string; testId?: string }) {
   return (
-    <div className="rounded-lg border border-line bg-panel-2 px-3 py-2">
+    <div className="st-stat">
       <div className="text-xs text-muted">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold" data-testid={testId}>
+      <div className="mt-1 text-xl font-semibold tabular-nums" data-testid={testId}>
         {value}
       </div>
     </div>
@@ -891,8 +852,8 @@ function Saves({
       {saves.length === 0 && <p className="text-sm text-faint">还没有存档。</p>}
       <div className="grid grid-cols-2 gap-3">
         {saves.map((s) => (
-          <div key={s.id} className="flex gap-3 rounded-xl border border-line bg-panel p-3" data-testid="adv-save-slot">
-            <div className="relative aspect-video w-36 shrink-0 overflow-hidden rounded-md bg-black" style={{ containerType: 'inline-size' }}>
+          <div key={s.id} className="st-slot" data-testid="adv-save-slot">
+            <div className="relative aspect-video w-36 shrink-0 overflow-hidden rounded-[10px] bg-black shadow-[0_0_0_0.5px_rgb(0_0_0/.5)]" style={{ containerType: 'inline-size' }}>
               {s.thumb?.bg && <BgImage id={s.thumb.bg} />}
               {s.thumb?.cg && <CgImage id={s.thumb.cg} />}
               {s.thumb && !s.thumb.cg && s.thumb.chars.length > 0 && (

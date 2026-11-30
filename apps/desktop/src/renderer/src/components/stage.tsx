@@ -4,8 +4,10 @@
  * testId 前缀 p 区分两个页面（adv-text / observe-text ……）。
  */
 import type { StageStep, StageText, StageView, Timeline } from '@auto-adv/engine/stage';
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, type LucideIcon, X } from 'lucide-react';
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { BgImage, CgImage, isAiCg, useAssetsContext, useAssetUrl, useBgUrl, useSpriteUrl } from '../lib/assets.tsx';
+import { useLens } from '../lib/lens.ts';
 import { useRouter } from '../lib/router.tsx';
 import { PlaceholderSprite, Silhouette } from './placeholder.tsx';
 import { Button, cx, Overlay as ScreenOverlay } from './ui.tsx';
@@ -171,10 +173,7 @@ function SpriteImage({
       draggable={false}
       data-testid={`${p}-sprite-image`}
       data-expr={expr}
-      className={cx(
-        'stage-fade h-full w-auto max-w-none object-contain object-bottom drop-shadow-[0_0_18px_rgba(0,0,0,.35)] transition-[filter] duration-300 select-none',
-        dim && 'brightness-[.6] saturate-[.7]',
-      )}
+      className={cx('st-sprite stage-fade h-full w-auto max-w-none object-contain object-bottom select-none', dim && 'st-sprite-dim')}
     />
   );
 }
@@ -192,7 +191,7 @@ export function AssetProgress({ p }: { p: string }) {
     <button
       type="button"
       data-testid={`${p}-assets`}
-      className="pointer-events-auto rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/70 hover:bg-black/60 hover:text-white"
+      className="st-chip pointer-events-auto hover:text-white"
       title="打开素材页"
       onClick={(e) => {
         e.stopPropagation();
@@ -212,7 +211,7 @@ export function CueTags({ step, stepKey }: { step: StageStep | undefined; stepKe
       {step?.cues
         ?.filter((c) => !(c.op === 'effect' && (c.id === 'shake' || c.id === 'flash')))
         .map((c, i) => (
-          <span key={`${stepKey}${i}`} className="stage-float rounded bg-black/50 px-[0.7em] py-[0.2em] text-white/70">
+          <span key={`${stepKey}${i}`} className="st-chip stage-float">
             {{ sfx: '♪ 音效', voice: '🎙 语音', video: '▶ 视频', effect: '✦ 特效' }[c.op]}：{c.id}
           </span>
         ))}
@@ -224,11 +223,12 @@ export function CueTags({ step, stepKey }: { step: StageStep | undefined; stepKe
 export function StageCard({ p, step, stepKey }: { p: string; step: StageStep | undefined; stepKey: string }) {
   if (step?.kind !== 'card' || !step.card) return null;
   return (
-    <div key={stepKey} className="stage-fade-fast absolute inset-0 flex flex-col items-center justify-center gap-[1.2cqw] bg-black/92">
-      {step.card.chapter && <div className="text-[max(12px,1.3cqw)] tracking-[0.5em] text-white/55">{step.card.chapter}</div>}
-      <div className="text-[max(20px,3cqw)] font-semibold tracking-[0.2em]" data-testid={`${p}-card`}>
+    <div key={stepKey} className="st-card stage-fade-fast absolute inset-0 flex flex-col items-center justify-center gap-[1.3cqw]">
+      {step.card.chapter && <div className="st-card-chapter">{step.card.chapter}</div>}
+      <div className="st-card-title" data-testid={`${p}-card`}>
         {step.card.title}
       </div>
+      <i className="st-card-line" aria-hidden />
     </div>
   );
 }
@@ -245,148 +245,226 @@ export function StageCheck({
   stepKey: string;
   varLabel: (id: string) => string;
 }) {
+  const lens = useLens<HTMLDivElement>({ bezel: 26, dim: 0.53 });
   if (step?.kind !== 'check' || !step.check) return null;
   const c = step.check;
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-      <div
-        key={stepKey}
-        className="stage-fade-fast flex min-w-[34%] flex-col items-center gap-[0.6cqw] rounded-[1cqw] border border-white/15 bg-[#11131b]/90 px-[3cqw] py-[2cqw] text-center"
-        data-testid={`${p}-check`}
-      >
-        <div className="text-[max(12px,1.2cqw)] text-white/60">🎲 检定 · {c.label}</div>
-        <div className="text-[max(28px,5cqw)] leading-none font-semibold">{c.total}</div>
-        <div className="text-[max(11px,1cqw)] text-white/55">
+    <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+      <div ref={lens} key={stepKey} className="st-dice glass sheet-in" data-testid={`${p}-check`} data-outcome={c.outcome}>
+        <div className="st-dice-sub">检定 · {c.label}</div>
+        <div className="st-dice-num">{c.total}</div>
+        <div className="st-dice-sub">
           d20 = {c.roll}
           {c.var ? ` ${c.modifier >= 0 ? '+' : '-'} ${Math.abs(c.modifier)}（${varLabel(c.var)}）` : ''}
           ，难度 {c.dc}
         </div>
-        <div
-          className={cx(
-            'mt-[0.4cqw] text-[max(14px,1.8cqw)] font-semibold',
-            c.outcome === 'fail' ? 'text-err' : c.outcome === 'crit' ? 'text-warn' : 'text-ok',
-          )}
-        >
-          {OUTCOME[c.outcome]}
-        </div>
+        <div className="st-dice-res">{OUTCOME[c.outcome]}</div>
       </div>
     </div>
   );
 }
 
-/** 文本框：名字牌、逐字显示的文字、底下一行（左边状态、右边工具栏）。 */
+/**
+ * 文本框（22.5）：一块液态玻璃，左上角一块玻璃名字牌；文字用宋体，一个一个"晕开"地出现；
+ * 底下一行是状态（生成进度、配音、自动、快进），打完了右下角一个轻轻跳动的箭头。
+ */
 export function StageTextBox({
   p,
   text,
+  textKey,
   shown,
   typed,
   tint,
   extra,
   status,
-  toolbar,
+  next,
 }: {
   p: string;
   /** 要显示的文字；为 null 时文本框里只有 extra。 */
   text: StageText | null;
+  /** 这句话是哪一步的：换了一步，字重新晕开。 */
+  textKey: string;
   shown: number;
   typed: boolean;
   tint: (id: string | null, name: string) => string;
   /** 文字后面附加的内容（占位、错误、生成进度）。 */
   extra?: ReactNode;
   status?: ReactNode;
-  toolbar: ReactNode;
+  /** 显示"点一下继续"的箭头。 */
+  next?: boolean;
 }) {
+  const box = useLens<HTMLDivElement>({ bezel: 30, dim: 0.6 });
+  const plate = useLens<HTMLDivElement>({ bezel: 14, dim: 0.63 });
   const speaker = text?.speaker ?? null;
   return (
-    <div className="absolute inset-x-[3%] bottom-[3%] h-[27%]">
+    <div className="st-dlg">
       {speaker && (
         <div
-          className="absolute -top-[1.1em] left-[2.5%] z-10 rounded-[0.4em] px-[0.9em] py-[0.25em] text-[max(12px,1.35cqw)] font-semibold shadow"
-          style={{ background: tint(speaker.characterId, speaker.name), color: '#11131b' }}
+          ref={plate}
+          className="st-name glass"
+          style={{ '--c': tint(speaker.characterId, speaker.name) } as CSSProperties}
           data-testid={`${p}-name`}
         >
+          <i aria-hidden />
           {speaker.name}
         </div>
       )}
-      <div className="flex h-full flex-col rounded-[1cqw] border border-white/12 bg-[#0b0d14]/78 px-[2.6%] pt-[2.2%] pb-[1.2%] backdrop-blur-sm">
-        <div
-          className={cx(
-            'flex-1 overflow-hidden text-[max(14px,1.65cqw)] leading-[1.75]',
-            text?.kind === 'narrate' && 'text-white/88',
-            text?.kind === 'think' && 'text-[#c7c2ff]/90',
-          )}
-          data-testid={`${p}-text`}
-        >
+      <div ref={box} className="st-box glass">
+        <div className={cx('st-text', text?.kind === 'narrate' && 'st-text-narrate', text?.kind === 'think' && 'st-text-think')} data-testid={`${p}-text`}>
           {text && (
-            <>
+            <span key={textKey}>
               {text.kind === 'think' ? '（' : text.kind === 'say' ? '「' : ''}
-              {[...text.text].slice(0, shown).join('')}
+              {[...text.text].slice(0, shown).map((ch, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 每个字的位置就是它的身份
+                <span key={i} className="ink">
+                  {ch}
+                </span>
+              ))}
               {typed && (text.kind === 'think' ? '）' : text.kind === 'say' ? '」' : '')}
-            </>
+            </span>
           )}
           {extra}
         </div>
-        <div className="flex items-center justify-between text-[max(11px,0.95cqw)] text-white/55">
-          <span className="flex items-center gap-2">{status}</span>
-          {toolbar}
+        <div className="st-foot">
+          <span className="flex min-w-0 items-center gap-[0.8em]">{status}</span>
+          <span className={cx('st-next', next && 'on')} aria-hidden>
+            <ChevronRight className="size-[1.4em]" strokeWidth={2} />
+          </span>
         </div>
       </div>
     </div>
   );
 }
 
+/** 舞台右上角的工具条：一排图标按钮，悬停一会儿显示名字和快捷键。 */
+export function StageDock({ children }: { children: ReactNode }) {
+  const lens = useLens<HTMLDivElement>({ bezel: 18, dim: 0.7 });
+  return (
+    <div ref={lens} className="st-dock glass pointer-events-auto" onClick={(e) => e.stopPropagation()}>
+      {children}
+    </div>
+  );
+}
+
 export function ToolButton({
-  children,
+  icon: Icon,
+  label,
+  kbd,
   onClick,
   active,
   testId,
 }: {
-  children: ReactNode;
+  icon: LucideIcon;
+  label: string;
+  kbd?: string;
   onClick: () => void;
   active?: boolean;
   testId: string;
 }) {
   return (
+    <button type="button" data-testid={testId} aria-label={label} aria-pressed={active} onClick={onClick} className="press">
+      <Icon className="size-[1.35em]" strokeWidth={1.7} />
+      <span className="tip">
+        {label}
+        {kbd && <kbd>{kbd}</kbd>}
+      </span>
+    </button>
+  );
+}
+
+/** 舞台左上角的返回：一颗圆的液态玻璃；试玩时是一块写着"结束试玩"的玻璃。 */
+export function StageBack({ testId, onClick, label }: { testId: string; onClick: () => void; label?: string }) {
+  const lens = useLens<HTMLButtonElement>({ bezel: label ? 14 : 18, dim: 0.78 });
+  return (
     <button
+      ref={lens}
       type="button"
       data-testid={testId}
-      onClick={onClick}
-      className={cx('rounded px-[0.55em] py-[0.15em] transition-colors hover:bg-white/10 hover:text-white', active && 'bg-white/15 text-white')}
+      aria-label={label ?? '退出'}
+      title={label ?? '退出'}
+      className={cx('st-round glass press pointer-events-auto', label && 'st-round-wide')}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <ChevronLeft className="size-[1.4em]" strokeWidth={1.8} />
+      {label}
+    </button>
+  );
+}
+
+/** 舞台上的选项：液态玻璃，一个接一个浮上来。 */
+export function StageChoice({
+  index,
+  testId,
+  disabled,
+  locked,
+  onClick,
+  children,
+}: {
+  index: number;
+  testId: string;
+  disabled: boolean;
+  /** 条件没满足：灰着，不能点。 */
+  locked: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  // 选项矮，折射圈窄一点、中间少压暗一点（靠涂层压暗），亮背景上不会变成"亮框套暗芯"
+  const lens = useLens<HTMLButtonElement>({ bezel: 14, dim: 0.78 });
+  return (
+    <button
+      ref={lens}
+      type="button"
+      data-testid={testId}
+      disabled={disabled}
+      style={{ '--i': index } as CSSProperties}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={cx('st-choice glass press', locked && 'st-choice-locked')}
     >
       {children}
     </button>
   );
 }
 
-/** 盖在舞台上的面板。点面板外面不关（免得误触继续剧情），用右上角或 Esc 关。 */
+/** 盖在舞台上的面板（存档、设置、结局……）。点面板外面不关（免得误触继续剧情），用右上角或 Esc 关。side 是从右边滑出来的抽屉（回想）。 */
 export function Overlay({
   p,
   title,
   children,
   onClose,
   testId,
+  side,
 }: {
   p: string;
   title: string;
   children: ReactNode;
   onClose: () => void;
   testId: string;
+  side?: boolean;
 }) {
+  const lens = useLens<HTMLDivElement>({ bezel: 28, dim: 0.5 });
   return (
     <div
-      className="absolute inset-0 z-20 flex flex-col bg-[#0b0d14]/94 text-fg backdrop-blur"
-      data-testid={testId}
+      className={cx('st-panel-wrap', side && 'st-panel-wrap-side')}
       onClick={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between border-b border-line px-6 py-3">
-        <div className="text-base font-semibold">{title}</div>
-        <Button variant="ghost" size="sm" onClick={onClose} data-testid={`${p}-panel-close`}>
-          关闭
-        </Button>
+      {/* 抽屉贴着舞台的边，后面是亮的工具条和画面，真折射会把它们拉成彩色的条纹：抽屉用普通磨砂 */}
+      <div ref={side ? undefined : lens} className={cx('st-panel glass text-fg', side && 'st-panel-side')} data-testid={testId}>
+        <div className="flex items-center justify-between gap-3 px-6 pt-4 pb-2">
+          <div className="text-[15px] font-semibold tracking-wide">{title}</div>
+          <Button variant="ghost" size="sm" className="size-8 px-0" onClick={onClose} data-testid={`${p}-panel-close`} aria-label="关闭" title="关闭（Esc）">
+            <X className="size-[18px]" strokeWidth={1.8} />
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-5">{children}</div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
     </div>
   );
 }
@@ -460,11 +538,11 @@ export function Backlog({
   const entries = timeline.backlog.filter((b) => b.step <= cursor || cursor >= timeline.steps.length - 1);
   if (!entries.length) return <p className="text-sm text-faint">还没有内容。</p>;
   return (
-    <div className="mx-auto max-w-3xl space-y-3 text-[15px] leading-7">
+    <div className="mx-auto max-w-3xl space-y-3.5 font-serif text-[15px] leading-[1.85]">
       {entries.map((b, i) => {
         if (b.kind === 'scene') {
           return (
-            <div key={i} className="pt-3 text-center text-xs tracking-[0.3em] text-faint">
+            <div key={i} className="pt-3 text-center font-sans text-xs tracking-[0.3em] text-faint">
               {b.chapter ? `${b.chapter} · ` : ''}
               {b.title}
             </div>
@@ -472,14 +550,14 @@ export function Backlog({
         }
         if (b.kind === 'check') {
           return (
-            <p key={i} className="text-sm text-muted">
+            <p key={i} className="font-sans text-sm text-muted">
               🎲 检定「{b.check.label}」：{b.check.total}（难度 {b.check.dc}）→ {OUTCOME[b.check.outcome]}
             </p>
           );
         }
         if (b.kind === 'note') {
           return (
-            <div key={i} className="rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm text-muted" data-testid={`${p}-backlog-note`}>
+            <div key={i} className="rounded-lg bg-white/[.04] px-3 py-1.5 font-sans text-sm text-muted shadow-[inset_0_0_0_1px_rgb(255_255_255/.08)]" data-testid={`${p}-backlog-note`}>
               <span className="mr-2 text-xs text-accent-strong">{b.label}</span>
               {b.text}
             </div>
@@ -487,7 +565,7 @@ export function Backlog({
         }
         if (b.kind === 'choice') {
           return (
-            <div key={i} className="flex items-center justify-between gap-3 rounded-lg border border-accent/25 bg-accent-soft px-3 py-1.5 text-sm">
+            <div key={i} className="flex items-center justify-between gap-3 rounded-lg bg-accent-soft px-3 py-1.5 font-sans text-sm shadow-[inset_0_0_0_1px_rgb(123_140_255/.25)]">
               <span>▶ 你选了：{b.label}</span>
               {b.rewindTo && onRewind && (
                 <Button size="sm" variant="ghost" disabled={busy} data-testid={`${p}-rewind`} onClick={() => onRewind(b.rewindTo as string)}>
@@ -503,7 +581,7 @@ export function Backlog({
         return (
           <div key={i}>
             {t.speaker && (
-              <div className="text-xs font-medium" style={{ color: colorOf(t.speaker.characterId, t.speaker.name) }}>
+              <div className="text-[13px] font-semibold tracking-[0.1em]" style={{ color: colorOf(t.speaker.characterId, t.speaker.name) }}>
                 {t.speaker.name}
               </div>
             )}

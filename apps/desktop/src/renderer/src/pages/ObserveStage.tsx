@@ -11,6 +11,7 @@ import type { PathEvent, WorldDetail } from '@auto-adv/engine/api';
 import { foldPlot } from '@auto-adv/engine/progress';
 import { buildTimeline, type StageView } from '@auto-adv/engine/stage';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { EyeOff, History, ScrollText, Volume2, VolumeX } from 'lucide-react';
 import {
   AssetProgress,
   Backlog,
@@ -18,6 +19,7 @@ import {
   Overlay,
   StageCard,
   StageCheck,
+  StageDock,
   StageLayers,
   StageTextBox,
   textLength,
@@ -179,43 +181,35 @@ export function ObserveStage({
     return () => window.removeEventListener('keydown', down);
   });
 
-  const sceneTitle = (() => {
+  const sceneNow = (() => {
     const sc = step?.scene ? graph?.scenes.find((x) => x.id === step.scene) : undefined;
     if (!sc) return null;
     const ch = sc.chapter ? graph?.chapters.find((c) => c.id === sc.chapter) : undefined;
-    return `${ch ? `${ch.title || ch.id} · ` : ''}${sc.title || sc.id}`;
+    return { chapter: ch ? ch.title || ch.id : null, title: sc.title || sc.id };
   })();
   const place = world.locations.find((l) => l.id === stage.bg?.id)?.name;
   const varLabel = (id: string) => world.variables.find((v) => v.id === id)?.label || id;
   const textVisible = !hidden && step?.kind === 'text';
 
   const toolbar = (
-    <div className="flex items-center gap-[0.2em]" onClick={(e) => e.stopPropagation()}>
-      <ToolButton testId="observe-backlog" onClick={() => setPanel('backlog')}>
-        回想
-      </ToolButton>
+    <StageDock>
+      <ToolButton icon={History} label="回想" kbd="PageUp" testId="observe-backlog" onClick={() => setPanel('backlog')} />
       {voice.available && (
-        <ToolButton testId="observe-voice-toggle" active={!voice.muted} onClick={voice.toggleMute}>
-          配音
-        </ToolButton>
+        <ToolButton icon={voice.muted ? VolumeX : Volume2} label={voice.muted ? '配音已关' : '配音'} testId="observe-voice-toggle" active={!voice.muted} onClick={voice.toggleMute} />
       )}
-      <ToolButton testId="observe-hide" onClick={() => setHidden(true)}>
-        隐藏
-      </ToolButton>
-      <ToolButton testId="observe-to-text" onClick={onShowText}>
-        文本
-      </ToolButton>
-    </div>
+      <ToolButton icon={EyeOff} label="收起界面" kbd="H" testId="observe-hide" onClick={() => setHidden(true)} />
+      <ToolButton icon={ScrollText} label="文本看法" testId="observe-to-text" onClick={onShowText} />
+    </StageDock>
   );
 
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-black" style={{ containerType: 'size' }}>
+    <div className="st-wrap flex min-h-0 flex-1 items-center justify-center" style={{ containerType: 'size' }}>
       <div
         ref={stageRef}
         data-testid="observe-stage"
         data-step={cursor}
         data-kind={waitingForMore ? 'waiting' : (step?.kind ?? 'none')}
-        className="relative cursor-default overflow-hidden bg-black text-white select-none"
+        className="st-stage relative cursor-default overflow-hidden bg-black text-white select-none"
         style={{ width: 'min(100cqw, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9', containerType: 'inline-size' }}
         onClick={() => (hidden ? setHidden(false) : advance())}
         onContextMenu={(e) => {
@@ -228,19 +222,25 @@ export function ObserveStage({
       >
         <StageLayers p="observe" stage={stage} step={step} stepKey={stepKey} tint={tint} />
 
+        {/* 顶部：所在的幕、地点、工具条、音乐 */}
         {!hidden && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 p-[1.4%] text-[max(11px,0.95cqw)]">
-            <div className="flex flex-col items-start gap-[0.4em]">
-              {sceneTitle && (
-                <span className="rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/75" data-testid="observe-scene-tag">
-                  {sceneTitle}
-                </span>
+          <div className="st-top pointer-events-none">
+            <div className="flex min-w-0 flex-col items-start gap-[0.5em]">
+              {sceneNow && (
+                <div className="st-chapter" data-testid="observe-scene-tag">
+                  {sceneNow.chapter && <small>{sceneNow.chapter}</small>}
+                  <b>{sceneNow.title}</b>
+                </div>
               )}
-              {place && <span className="rounded bg-black/30 px-[0.7em] py-[0.15em] text-white/55">{place}</span>}
+              {place && <span className="st-chip">{place}</span>}
               <AssetProgress p="observe" />
               <CueTags step={step} stepKey={stepKey} />
             </div>
-            <BgmTag bgm={bgm} className="pointer-events-auto rounded bg-black/40 px-[0.7em] py-[0.25em] text-white/60 hover:text-white/85" />
+            <span className="flex-1" />
+            <div className="flex flex-col items-end gap-[0.6em]">
+              {toolbar}
+              <BgmTag bgm={bgm} className="st-chip pointer-events-auto hover:text-white" />
+            </div>
           </div>
         )}
 
@@ -260,6 +260,8 @@ export function ObserveStage({
             shown={typedChars}
             typed={typed}
             tint={tint}
+            textKey={stepKey}
+            next={!waitingForMore && typed && !!step}
             extra={!step && <span className="text-white/50">{phaseText ?? '（还没有内容）'}</span>}
             status={
               <>
@@ -270,15 +272,13 @@ export function ObserveStage({
                   </>
                 )}
                 <VoiceTag p="observe" voice={voice} />
-                {!waitingForMore && typed && <span className="stage-blink text-white/70">▼</span>}
               </>
             }
-            toolbar={toolbar}
           />
         )}
 
         {panel === 'backlog' && (
-          <Overlay p="observe" title="回想" onClose={() => setPanel(null)} testId="observe-backlog-panel">
+          <Overlay p="observe" title="回想" side onClose={() => setPanel(null)} testId="observe-backlog-panel">
             <Backlog p="observe" timeline={timeline} cursor={shownIdx} colorOf={colorOf} busy={false} voice={voice} />
           </Overlay>
         )}
