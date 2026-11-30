@@ -90,7 +90,8 @@ export interface LensParams {
 export function filterMarkup(p: LensParams): string {
   const S = (p.bezel * 2.3 * p.refraction) / 90;
   const c = p.chroma / 100;
-  const eb = Math.max(0.3, p.blur * 0.06);
+  // 边缘那一圈折射过来的画面也糊一点：细节多的背景（书架、栏杆）被边缘拉长时不会变成一道道竖条纹，只留下弯过来的颜色和光
+  const eb = Math.max(0.3, p.blur * 0.35);
   const rs = (p.dim + (1 - p.dim) * 0.7).toFixed(3);
   const dm = (sc: number, out: string) =>
     `<feDisplacementMap in="bs" in2="map" scale="${(S * sc).toFixed(2)}" xChannelSelector="R" yChannelSelector="G" result="${out}"/>`;
