@@ -10,6 +10,7 @@ import { checkPlot, type PlotIssue } from '@auto-adv/engine/plotcheck';
 import { autoLayout, NODE, nextSceneId, type PlotRef, type Positions, removeScene, sceneRefs } from '@auto-adv/engine/plotedit';
 import { PLOT_LIMITS, PlotGraph, PlotScene } from '@auto-adv/schema';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Badge, Button, cx, Input, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -1114,9 +1115,9 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: { 
       window.removeEventListener('keydown', key);
     };
   }, [onClose]);
-  return (
+  return createPortal(
     <div
-      className="fixed z-50 min-w-40 rounded-lg border border-line bg-panel py-1 shadow-xl"
+      className="glass glass-sheet fixed z-[70] min-w-40 rounded-xl p-1"
       style={{ left: x, top: y }}
       data-testid="plot-menu"
       onPointerDown={(e) => e.stopPropagation()}
@@ -1131,12 +1132,13 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: { 
             onClose();
             it.run();
           }}
-          className={cx('block w-full px-3 py-1.5 text-left text-sm disabled:opacity-40', it.danger ? 'text-err hover:bg-err/10' : 'text-fg hover:bg-panel-2')}
+          className={cx('block w-full rounded-lg px-3 py-1.5 text-left text-sm disabled:opacity-40', it.danger ? 'text-err hover:bg-err/10' : 'text-fg hover:bg-white/[.07]')}
         >
           {it.label}
         </button>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

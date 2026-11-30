@@ -7,7 +7,7 @@ import type { AssetAction, AssetSlotView, AssetsControl, AssetsView, MoodPlaylis
 import { type AssetSettings, type AssetSettingsPatch, BGM_SOURCE_LABELS, BGM_SOURCES, type BgmSource } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { hueOf, PlaceholderBg, PlaceholderCg, PlaceholderSprite } from '../components/placeholder.tsx';
-import { Badge, Button, Card, ConfirmButton, cx, Empty, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, ConfirmButton, cx, Empty, Overlay, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { assetUrl, bgmUrl, useAssetsContext } from '../lib/assets.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -142,10 +142,9 @@ export function AssetsTab({ worldId }: { worldId: string }) {
       <WorldAssetSettings worldId={worldId} view={view} />
 
       {viewing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8" onClick={() => setViewing(null)} data-testid="asset-viewer">
+        <Overlay dark className="p-8" testId="asset-viewer" onClose={() => setViewing(null)}>
           <img src={assetUrl(worldId, viewing)} alt="" className="max-h-full max-w-full rounded-lg object-contain" style={CHECKER} />
-          <EscToClose onClose={() => setViewing(null)} />
-        </div>
+        </Overlay>
       )}
     </div>
   );
@@ -273,15 +272,6 @@ function CharacterExpressions({ worldId, characterId, current, view }: { worldId
       </div>
     </div>
   );
-}
-
-function EscToClose({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, [onClose]);
-  return null;
 }
 
 function Notice({ tone, children, testId }: { tone: 'warn' | 'neutral'; children: ReactNode; testId?: string }) {

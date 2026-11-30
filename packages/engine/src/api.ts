@@ -13,6 +13,7 @@ import type {
   EditorSettingsPatch,
   ExportParts,
   ShareSettings,
+  AppearanceSettings,
   AssetToggle,
   BgmSource,
   Capabilities,
@@ -92,6 +93,8 @@ export interface SettingsView {
   presets: PresetView[];
   /** 分享世界（20.9）：导出默认带什么、导入的上限。 */
   share: ShareSettings;
+  /** 外观（22.6）：界面的材质和光晕。 */
+  appearance: AppearanceSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -981,6 +984,8 @@ export type EngineContract = {
   /** 创世设置：只给要改的项也行。 */
   saveGenesisSettings: Unary<{ settings: Partial<GenesisSettings> }, void>;
   saveShareSettings: Unary<{ settings: Partial<ShareSettings> }, void>;
+  /** 外观（22.6）：只给要改的项也行。 */
+  saveAppearance: Unary<{ settings: Partial<AppearanceSettings> }, void>;
   /** 这个世界一共花了多少（20.8）。 */
   worldUsage: Unary<{ worldId: string }, WorldUsage>;
   /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */

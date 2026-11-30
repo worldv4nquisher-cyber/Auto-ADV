@@ -6,7 +6,7 @@
  */
 import type { AssetSlotView, WorldProgress } from '@auto-adv/engine/api';
 import { useEffect, useState } from 'react';
-import { Badge, Card, cx, Empty, Spinner } from '../components/ui.tsx';
+import { Badge, Card, cx, Empty, Overlay, Spinner } from '../components/ui.tsx';
 import { CgImage, useAssetsContext } from '../lib/assets.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
@@ -81,17 +81,13 @@ export function CollectionView({ worldId }: { worldId: string }) {
     </div>
   );
   const viewer = viewing && (
-    <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/90"
-      data-testid="collection-cg-view"
-      onClick={() => setViewing(null)}
-    >
-      <div className="relative aspect-video overflow-hidden rounded-lg" style={{ width: 'min(90vw, calc(85vh * 16 / 9))', containerType: 'inline-size' }}>
+    <Overlay dark className="flex-col gap-3" testId="collection-cg-view" onClose={() => setViewing(null)}>
+      <div className="relative aspect-video overflow-hidden rounded-lg" style={{ width: 'min(90vw, calc(80vh * 16 / 9))', containerType: 'inline-size' }}>
         <CgImage id={viewing.id} />
       </div>
       <div className="text-sm text-white/70">{viewing.caption}</div>
       <div className="text-xs text-white/40">点击任意处或按 Esc 关闭</div>
-    </div>
+    </Overlay>
   );
   if (!prog) {
     return ai.length ? (

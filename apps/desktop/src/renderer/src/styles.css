@@ -1,24 +1,89 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/noto-serif-sc';
+
+/*
+ * 「流光」视觉（ARCHITECTURE.md 第 22 节）：深色底，磨砂液态玻璃，窗口背景是当前世界的画面化成的光。
+ * 玻璃没有白描边；跟着鼠标走的光只在背景里；玻璃从边缘到中间平滑过渡。
+ */
+
+/* 世界的三个颜色（背景的光、玻璃底边透出的颜色）。注册成 <color> 才能平滑过渡。 */
+@property --g1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #4f7dff;
+}
+@property --g2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffae57;
+}
+@property --g3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #49c6e5;
+}
+@property --spin {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 
 @theme {
-  --color-bg: #0e1016;
-  --color-panel: #161922;
-  --color-panel-2: #1d2130;
-  --color-panel-3: #252a3b;
-  --color-line: #2a2f3d;
-  --color-line-strong: #3a4154;
-  --color-fg: #e6e8ee;
-  --color-muted: #8b91a1;
-  --color-faint: #5d6374;
-  --color-accent: #8b7cf6;
-  --color-accent-strong: #a194ff;
-  --color-accent-soft: #8b7cf622;
-  --color-rose: #f472b6;
-  --color-ok: #34d399;
-  --color-warn: #fbbf24;
-  --color-err: #f87171;
-  --font-sans: 'Inter', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+  --color-bg: #05060b;
+  /* 面板是半透明的：后面是世界的光 */
+  --color-panel: rgb(16 18 28 / 0.52);
+  --color-panel-2: rgb(255 255 255 / 0.055);
+  --color-panel-3: rgb(255 255 255 / 0.095);
+  --color-line: rgb(255 255 255 / 0.075);
+  --color-line-strong: rgb(255 255 255 / 0.14);
+  --color-fg: #eef1f8;
+  --color-muted: #b1b7c6;
+  --color-faint: #7a8195;
+  --color-accent: #7b8cff;
+  --color-accent-strong: #aab5ff;
+  --color-accent-soft: rgb(123 140 255 / 0.16);
+  --color-rose: #ff9fb8;
+  --color-ok: #5fe0a0;
+  --color-warn: #ffc96b;
+  --color-err: #ff7b7b;
+  --color-iri-1: #7aa2ff;
+  --color-iri-2: #b48cff;
+  --color-iri-3: #ff8fc7;
+  --color-iri-4: #ffc47a;
+  --color-iri-5: #6ee7d8;
+  --font-sans: 'Geist Variable', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+  --font-serif: 'Noto Serif SC Variable', 'Source Han Serif SC', 'Songti SC', 'STSong', serif;
   --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Microsoft YaHei UI', monospace;
+  /* 动效曲线：按下 45 毫秒，松开带一点回弹（来自 ui-moments，MIT，观默） */
+  --ease-press: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-return: cubic-bezier(0.2, 0.9, 0.34, 1.16);
+  --ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 材质参数：外观设置（22.6）实时改这些 */
+:root {
+  color-scheme: dark;
+  --blur: 20px;
+  --sat: 1.7;
+  --glow: 1;
+  --grain: 0.4;
+  --tint: 0.26;
+  --noise: none;
+  --titlebar-h: 42px;
+  --statusbar-h: 26px;
+  /* 玻璃的边缘：没有白描边。一条很淡的暗色细线撑住轮廓；顶边下面一层很淡的光，底边透出一点世界的颜色，都很宽、很淡，往中间平滑地淡掉 */
+  --edge:
+    inset 0 22px 28px -24px rgb(255 255 255 / 0.08), inset 0 -24px 32px -26px color-mix(in oklab, var(--g1) 22%, transparent),
+    0 0 0 0.5px rgb(0 0 0 / 0.38);
+  --edge-sm:
+    inset 0 10px 14px -11px rgb(255 255 255 / 0.09), inset 0 -12px 16px -13px color-mix(in oklab, var(--g1) 26%, transparent),
+    0 0 0 0.5px rgb(0 0 0 / 0.35);
+  transition:
+    --g1 1.4s ease,
+    --g2 1.4s ease,
+    --g3 1.4s ease;
 }
 
 @layer base {
@@ -29,6 +94,7 @@
   }
   body {
     margin: 0;
+    overflow: hidden;
     background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
@@ -36,11 +102,11 @@
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: #8b7cf655;
+    background: color-mix(in oklab, var(--g1) 50%, transparent);
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-line-strong) transparent;
+    scrollbar-color: rgb(255 255 255 / 0.16) transparent;
   }
   input,
   textarea,
@@ -48,6 +114,594 @@
   button {
     font: inherit;
   }
+  :focus-visible {
+    outline: 2px solid rgb(160 190 255 / 0.85);
+    outline-offset: 2px;
+  }
+  select option {
+    background: #10131c;
+    color: var(--color-fg);
+  }
+  kbd {
+    font: 500 10.5px/1 var(--font-sans);
+    padding: 3px 5px;
+    border-radius: 5px;
+    color: var(--color-faint);
+    background: rgb(255 255 255 / 0.06);
+    box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.3), 0 0 0 0.5px rgb(0 0 0 / 0.3);
+  }
+}
+
+@layer components {
+  /* ───────────── 玻璃 ───────────── */
+
+  .glass {
+    position: relative;
+    isolation: isolate;
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.012) 38%, rgb(255 255 255 / 0) 70%),
+      rgb(16 18 26 / calc(var(--tint) * var(--tint-k, 1)));
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+    backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+    box-shadow: var(--edge), 0 20px 50px -22px rgb(0 0 0 / 0.7);
+  }
+  /* 颗粒：让磨砂有材质 */
+  .glass::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
+    background-image: var(--noise);
+    background-size: 128px 128px;
+    opacity: var(--grain);
+    mix-blend-mode: overlay;
+  }
+  /* 边缘只在两个角受光：左上角一点亮，右下角一点反光，大小固定，宽面板不会拉出长线；
+     叠加（plus-lighter）在后面的颜色上，不是画一圈白线。位置固定，不跟鼠标。 */
+  .glass::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    padding: 1px;
+    background:
+      radial-gradient(clamp(40px, 30%, 150px) clamp(22px, 55%, 70px) at 0 0, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.1) 55%, transparent 100%),
+      radial-gradient(clamp(30px, 22%, 110px) clamp(16px, 45%, 50px) at 100% 100%, rgb(255 255 255 / 0.16), transparent 100%),
+      linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent 35%);
+    mix-blend-mode: plus-lighter;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+  .glass-chrome {
+    --tint: 0.4;
+  }
+  .glass-thin {
+    --tint: 0.14;
+  }
+  .glass-clear {
+    --tint: 0.06;
+  }
+  .glass-solid {
+    --tint: 0.72;
+  }
+  .glass-flat::after {
+    display: none;
+  }
+  /* 页面里的卡片：后面是已经糊成光的背景，不再做背景模糊，涂层厚一点 */
+  .glass-static {
+    --tint: 0.34;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* 对话框：盖在内容上面，涂层厚一点，字才清楚 */
+  .glass-sheet {
+    --tint: 0.5;
+    box-shadow:
+      var(--edge),
+      0 30px 80px -30px rgb(0 0 0 / 0.85),
+      0 0 90px -40px color-mix(in oklab, var(--g1) calc(50% * var(--glow)), transparent);
+  }
+  .select-chevron {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b1b7c6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+  .toast-in {
+    animation: sheet-in 0.5s var(--ease-spring) both;
+  }
+  /* 真折射时滤镜自己会压暗中间，涂层就薄一点 */
+  .glass[data-lens='on'] {
+    --tint-k: 0.4;
+  }
+  /* 玻璃里套的玻璃只看得到外面那块，不再做背景模糊 */
+  .glass .glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* 按下：45 毫秒缩小，松开回弹 */
+  .press {
+    transition:
+      transform 0.5s var(--ease-spring),
+      background-color 0.2s,
+      color 0.2s,
+      box-shadow 0.3s,
+      opacity 0.2s;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.955);
+    transition: transform 0.045s var(--ease-press);
+  }
+
+  /* 主要按钮：白色，带世界的光 */
+  .btn-primary {
+    color: #0a0c13;
+    background: linear-gradient(180deg, #ffffff, #e6eaf6);
+    box-shadow:
+      inset 0 1px 0 #fff,
+      inset 0 -2px 6px rgb(120 140 200 / 0.25),
+      0 10px 30px -10px color-mix(in oklab, var(--g1) calc(70% * var(--glow)), transparent),
+      0 0 44px -10px color-mix(in oklab, var(--g2) calc(40% * var(--glow)), transparent);
+  }
+  .btn-primary:hover:not(:disabled) {
+    box-shadow:
+      inset 0 1px 0 #fff,
+      inset 0 -2px 6px rgb(120 140 200 / 0.25),
+      0 12px 34px -8px color-mix(in oklab, var(--g1) calc(90% * var(--glow)), transparent),
+      0 0 60px -8px color-mix(in oklab, var(--g2) calc(55% * var(--glow)), transparent);
+  }
+  .btn-primary kbd {
+    color: rgb(10 12 19 / 0.55);
+    background: rgb(10 12 19 / 0.07);
+    box-shadow: none;
+  }
+  /* 次要按钮：一小块玻璃（不做背景模糊，按钮太小，省掉） */
+  .btn-glass {
+    color: var(--color-fg);
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.03)),
+      rgb(255 255 255 / 0.03);
+    box-shadow: var(--edge-sm), 0 6px 16px -10px rgb(0 0 0 / 0.6);
+  }
+  .btn-glass:hover:not(:disabled) {
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.05)),
+      rgb(255 255 255 / 0.04);
+    box-shadow:
+      var(--edge-sm),
+      0 6px 16px -10px rgb(0 0 0 / 0.6),
+      0 0 22px -8px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+  }
+
+  /* 输入框：一块往里凹的玻璃 */
+  .field {
+    background-color: rgb(0 0 0 / 0.22);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.35),
+      0 0.5px 0 rgb(255 255 255 / 0.05);
+    transition:
+      background-color 0.2s,
+      box-shadow 0.25s;
+  }
+  .field:hover:not(:disabled) {
+    background-color: rgb(0 0 0 / 0.28);
+  }
+  .field:focus,
+  .field:focus-within {
+    background-color: rgb(0 0 0 / 0.3);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.35),
+      inset 0 -10px 14px -12px color-mix(in oklab, var(--color-accent) 70%, transparent),
+      0 0 0 1px color-mix(in oklab, var(--color-accent) 45%, transparent),
+      0 0 22px -6px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
+  }
+
+  /* 液态指示条（分段控件、侧栏选中项）：一块不做背景模糊的小玻璃，用弹簧滑过去 */
+  .liquid {
+    position: absolute;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.04)),
+      rgb(255 255 255 / 0.035);
+    box-shadow:
+      var(--edge-sm),
+      0 6px 18px -8px rgb(0 0 0 / 0.6),
+      0 0 26px -10px color-mix(in oklab, var(--g1) calc(80% * var(--glow)), transparent);
+    will-change: transform, width, height;
+  }
+
+  /* 开关：按住时圆钮拉长，打开时轨道发光 */
+  .toggle {
+    position: relative;
+    width: 44px;
+    height: 26px;
+    flex: none;
+    border-radius: 13px;
+    background: rgb(255 255 255 / 0.12);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.45),
+      0 0 0 0.5px rgb(0 0 0 / 0.3);
+    transition:
+      background-color 0.25s,
+      box-shadow 0.3s;
+  }
+  .toggle::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #fff, #e4e8f3);
+    box-shadow:
+      0 2px 6px rgb(0 0 0 / 0.4),
+      inset 0 -1px 2px rgb(0 0 0 / 0.1);
+    transition:
+      left 0.45s var(--ease-spring),
+      width 0.3s var(--ease-spring);
+  }
+  .toggle:active:not(:disabled)::after {
+    width: 26px;
+  }
+  .toggle[aria-checked='true'] {
+    background: color-mix(in oklab, var(--color-accent) 80%, #fff 4%);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.25),
+      0 0 20px -4px color-mix(in oklab, var(--color-accent) calc(100% * var(--glow)), transparent);
+  }
+  .toggle[aria-checked='true']::after {
+    left: 21px;
+  }
+  .toggle[aria-checked='true']:active:not(:disabled)::after {
+    left: 15px;
+  }
+  .toggle:disabled {
+    opacity: 0.5;
+  }
+
+  /* 滑块 */
+  .slider {
+    position: relative;
+    height: 26px;
+    touch-action: none;
+  }
+  .slider .track {
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 3px;
+    background: rgb(255 255 255 / 0.09);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  }
+  .slider .fill {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 3px;
+    width: var(--p);
+    background: linear-gradient(90deg, color-mix(in oklab, var(--g1) 70%, #fff 10%), color-mix(in oklab, var(--g2) 70%, #fff 10%));
+    box-shadow: 0 0 12px -2px color-mix(in oklab, var(--g1) calc(90% * var(--glow)), transparent);
+  }
+  .slider .knob {
+    position: absolute;
+    top: 50%;
+    left: var(--p);
+    width: 26px;
+    height: 18px;
+    margin: -9px 0 0 -13px;
+    border-radius: 9px;
+    background: linear-gradient(180deg, #fff, #e6eaf5);
+    box-shadow:
+      0 2px 8px rgb(0 0 0 / 0.45),
+      inset 0 -1px 2px rgb(0 0 0 / 0.12);
+    transition:
+      transform 0.45s var(--ease-spring),
+      background 0.25s,
+      box-shadow 0.25s;
+  }
+  /* 拖动时滑块变成一滴透明的玻璃 */
+  .slider[data-drag='1'] .knob {
+    transform: scale(1.55, 1.45);
+    background: rgb(255 255 255 / 0.08);
+    -webkit-backdrop-filter: blur(1px) saturate(1.6);
+    backdrop-filter: blur(1px) saturate(1.6);
+    box-shadow:
+      inset 0 4px 5px -3px rgb(255 255 255 / 0.38),
+      inset 0 -3px 5px -2px rgb(255 255 255 / 0.16),
+      inset 0 0 0 0.5px rgb(255 255 255 / 0.16),
+      0 4px 14px rgb(0 0 0 / 0.35);
+  }
+
+  /* 对话框和弹层：盖住标题栏以下的部分，标题栏上的窗口按钮一直能点 */
+  .overlay {
+    position: fixed;
+    inset: var(--titlebar-h) 0 0 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  /* 遮罩单独一层：浮层容器本身不能有模糊或透明度，不然里面的玻璃只看得到遮罩，看不到后面的页面 */
+  .overlay::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgb(3 4 8 / 0.42);
+    -webkit-backdrop-filter: blur(6px) saturate(1.1);
+    backdrop-filter: blur(6px) saturate(1.1);
+    animation: overlay-in 0.25s var(--ease-soft) both;
+  }
+  .overlay-dark::before {
+    background: rgb(3 4 8 / 0.88);
+  }
+  .sheet-in {
+    animation: sheet-in 0.55s var(--ease-spring) both;
+  }
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+    filter: blur(8px);
+  }
+}
+@keyframes spin {
+  to {
+    --spin: 360deg;
+  }
+}
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+/* ───────────── 窗口外壳（22.4） ───────────── */
+
+.app-window {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h);
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+/* 背景光：世界的画面糊成光，加三团慢慢漂的极光 */
+.ambient {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ambient-img {
+  position: absolute;
+  inset: -12%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(70px) saturate(1.7) brightness(0.62);
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+.ambient-img[data-on='1'] {
+  opacity: 1;
+}
+.aurora {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: screen;
+  opacity: calc(0.8 * var(--glow));
+  filter: blur(30px);
+}
+.aurora i {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+}
+.aurora i:nth-child(1) {
+  width: 62%;
+  height: 70%;
+  left: -12%;
+  top: -24%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--g1) 62%, transparent), transparent);
+  animation: drift1 26s ease-in-out infinite alternate;
+}
+.aurora i:nth-child(2) {
+  width: 52%;
+  height: 62%;
+  right: -10%;
+  top: 8%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--g2) 46%, transparent), transparent);
+  animation: drift2 31s ease-in-out infinite alternate;
+}
+.aurora i:nth-child(3) {
+  width: 60%;
+  height: 60%;
+  left: 22%;
+  bottom: -34%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--g3) 42%, transparent), transparent);
+  animation: drift3 23s ease-in-out infinite alternate;
+}
+@keyframes drift1 {
+  to {
+    transform: translate(14%, 12%) scale(1.15);
+  }
+}
+@keyframes drift2 {
+  to {
+    transform: translate(-16%, 10%) scale(0.9);
+  }
+}
+@keyframes drift3 {
+  to {
+    transform: translate(-10%, -14%) scale(1.2);
+  }
+}
+/* 跟着鼠标走的光只有这一处：小、淡、只在背景里 */
+.ambient-light {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.4s;
+  background: radial-gradient(
+    190px circle at var(--px, 50%) var(--py, 30%),
+    rgb(255 255 255 / calc(0.06 * var(--glow))),
+    rgb(255 255 255 / calc(0.022 * var(--glow))) 45%,
+    transparent 100%
+  );
+}
+.ambient-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 40%, transparent 50%, rgb(3 4 8 / 0.55));
+}
+
+.titlebar {
+  position: relative;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+  align-items: center;
+  padding-left: 14px;
+  --tint: 0.3;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.titlebar::after {
+  display: none;
+}
+.titlebar button,
+.titlebar a,
+.titlebar input {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.app-mark {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: conic-gradient(from 210deg, var(--color-iri-1), var(--color-iri-2), var(--color-iri-3), var(--color-iri-4), var(--color-iri-5), var(--color-iri-1));
+  box-shadow: 0 0 14px -2px color-mix(in oklab, var(--color-iri-2) calc(80% * var(--glow)), transparent);
+}
+.app-mark::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 4px;
+  background: rgb(8 10 16 / 0.78);
+}
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: var(--titlebar-h);
+  color: var(--color-muted);
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.win-btn:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--color-fg);
+}
+.win-btn[data-close]:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.search-box {
+  height: 28px;
+  border-radius: 9px;
+  color: var(--color-faint);
+  background: rgb(255 255 255 / 0.055);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.35),
+    0 0.5px 0 rgb(255 255 255 / 0.04);
+  transition:
+    background-color 0.2s,
+    box-shadow 0.3s;
+}
+.search-box:hover {
+  background: rgb(255 255 255 / 0.085);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.35),
+    0 0 24px -8px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+}
+
+.sidebar {
+  position: relative;
+  z-index: 2;
+  --tint: 0.34;
+}
+.sidebar::after {
+  display: none;
+}
+
+.statusbar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  font-size: 11.5px;
+  color: var(--color-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  background: rgb(8 10 16 / 0.5);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 -0.5px 0 rgb(0 0 0 / 0.4);
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-iri-1), var(--color-iri-2), var(--color-iri-3), var(--color-iri-4), var(--color-iri-1));
+  box-shadow: 0 0 10px var(--color-iri-2);
+  animation: pulse-soft 2.2s ease-in-out infinite;
+}
+
+/* 减少动效：系统设置了，或者外观里选了「减少」 */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='full']) *,
+  html:not([data-motion='full']) *::before,
+  html:not([data-motion='full']) *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
 }
 
 /* ───────────── VN 舞台 ───────────── */

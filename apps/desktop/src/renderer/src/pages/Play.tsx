@@ -6,6 +6,7 @@ import { perBeatText } from '../components/usage.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
 import { useRouter } from '../lib/router.tsx';
+import { useCrumb } from '../lib/shell.tsx';
 import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AdvPage } from './Adv.tsx';
 import { ObservePage } from './Observe.tsx';
@@ -39,6 +40,7 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
   const toast = useToast();
   const ref = { worldId, playthroughId };
   const [world, setWorld] = useState<WorldDetail | null>(null);
+  useCrumb(world?.summary.title);
   const [view, setView] = useState<PlayView | null>(null);
   const [streaming, setStreaming] = useState<Streaming | null>(null);
   const [input, setInput] = useState('');

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseAppearance } from './appearance.ts';
 import { AssetSettings, MediaRoute } from './assets.ts';
 import { GenesisSettings } from './genesis-options.ts';
 import { UserPreset } from './presets.ts';
@@ -131,6 +132,8 @@ export const AppSettings = z.object({
   genesis: GenesisSettings.prefault({}),
   /** 分享世界（20.9）：导出 .advworld 默认带什么、导入的上限。 */
   share: ShareSettings.prefault({}),
+  /** 外观（22.6）：界面的材质和光晕。读不懂的项用默认值。 */
+  appearance: z.unknown().optional().transform(parseAppearance),
   /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */
   presets: z
     .array(z.unknown())

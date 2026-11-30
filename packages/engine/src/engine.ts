@@ -22,6 +22,7 @@ import {
   type Endpoint,
   ExportParts,
   ShareSettings,
+  AppearanceSettings,
   GENESIS_STEPS,
   GenesisOptions,
   type GenesisOptionsInput,
@@ -224,6 +225,7 @@ export class Engine {
       genesis: s.genesis,
       presets: listPresets(s.presets),
       share: s.share,
+      appearance: s.appearance,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -372,6 +374,11 @@ export class Engine {
       ...s,
       share: ShareSettings.parse({ ...s.share, ...settings, ...(settings.export ? { export: { ...s.share.export, ...settings.export } } : {}) }),
     }));
+  }
+
+  /** 外观（22.6）：只给要改的项也行。 */
+  async saveAppearance(settings: Partial<AppearanceSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, appearance: AppearanceSettings.parse({ ...s.appearance, ...settings }) }));
   }
 
   /** 画一张小图试试图像职责。 */
@@ -1278,6 +1285,7 @@ export class Engine {
       saveEditorSettings: (p) => this.saveEditorSettings(p.settings),
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
       saveShareSettings: (p) => this.saveShareSettings(p.settings),
+      saveAppearance: (p) => this.saveAppearance(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),

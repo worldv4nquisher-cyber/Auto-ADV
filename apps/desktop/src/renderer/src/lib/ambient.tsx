@@ -1,0 +1,197 @@
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppearance } from './appearance.tsx';
+
+/**
+ * 背景的光（22.4）：当前世界的画面糊成光，加三团极光，颜色从这个世界的画面里取。
+ * 页面用 useAmbientBase(url) 说"这一页是哪个世界"；鼠标停在某个世界上时用 hover(url) 临时换过去
+ * （设置里「背景跟随世界配色」关了就不换）。
+ */
+
+export type Palette = [string, string, string];
+export const DEFAULT_PALETTE: Palette = ['#4f7dff', '#ffae57', '#49c6e5'];
+
+const paletteCache = new Map<string, Promise<Palette>>();
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+const hsl = (h: number, s: number, l: number) => `hsl(${h.toFixed(0)} ${(s * 100).toFixed(0)}% ${(l * 100).toFixed(0)}%)`;
+
+/**
+ * 从像素里挑三个有代表性的颜色：粗分 12 个色相桶，按"鲜艳程度 × 像素数"排序，取前三个不同色相的；
+ * 再把饱和度和亮度拉到适合发光的范围。画面太灰时缺的用默认颜色补。
+ */
+export function pickPalette(pixels: Uint8ClampedArray): Palette {
+  const buckets = Array.from({ length: 12 }, () => ({ w: 0, h: 0, s: 0, l: 0, n: 0 }));
+  for (let i = 0; i < pixels.length; i += 4) {
+    if ((pixels[i + 3] ?? 0) < 128) continue;
+    const [h, s, l] = rgbToHsl(pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0);
+    if (s < 0.12 || l < 0.08 || l > 0.94) continue;
+    const b = buckets[Math.floor(h / 30) % 12];
+    if (!b) continue;
+    const w = s * (0.35 + l);
+    b.w += w;
+    b.h += h * w;
+    b.s += s * w;
+    b.l += l * w;
+    b.n += 1;
+  }
+  const ranked = buckets
+    .filter((b) => b.n > 2 && b.w > 0)
+    .sort((a, b) => b.w - a.w)
+    .map((b) => hsl(b.h / b.w, Math.min(0.9, Math.max(0.55, (b.s / b.w) * 1.25)), Math.min(0.68, Math.max(0.55, b.l / b.w + 0.12))));
+  return [ranked[0] ?? DEFAULT_PALETTE[0], ranked[1] ?? DEFAULT_PALETTE[1], ranked[2] ?? DEFAULT_PALETTE[2]];
+}
+
+/** 读一张图的配色（缩到 24×24 再挑），同一张图只算一次。 */
+export function paletteOf(url: string): Promise<Palette> {
+  let p = paletteCache.get(url);
+  if (!p) {
+    p = new Promise<Palette>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = c.height = 24;
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return resolve(DEFAULT_PALETTE);
+          ctx.drawImage(img, 0, 0, 24, 24);
+          resolve(pickPalette(ctx.getImageData(0, 0, 24, 24).data));
+        } catch {
+          resolve(DEFAULT_PALETTE);
+        }
+      };
+      img.onerror = () => resolve(DEFAULT_PALETTE);
+      img.src = url;
+    });
+    paletteCache.set(url, p);
+  }
+  return p;
+}
+
+interface AmbientState {
+  /** 这一页的世界画面（null 表示没有）。 */
+  setBase: (url: string | null) => void;
+  /** 鼠标停在某个世界上：临时换成它的光；null 回到这一页的。 */
+  hover: (url: string | null) => void;
+}
+
+const AmbientContext = createContext<AmbientState>({ setBase: () => {}, hover: () => {} });
+
+interface Layers {
+  a: string | null;
+  b: string | null;
+  front: 'a' | 'b';
+}
+const LayersContext = createContext<Layers>({ a: null, b: null, front: 'a' });
+
+export function AmbientProvider({ children }: { children: ReactNode }) {
+  const { appearance } = useAppearance();
+  const [base, setBase] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shown = (appearance.followWorld ? hovered : null) ?? base;
+  // 两层图交替淡入淡出
+  const [layers, setLayers] = useState<Layers>({ a: null, b: null, front: 'a' });
+
+  useEffect(() => {
+    setLayers((l) => {
+      const cur = l.front === 'a' ? l.a : l.b;
+      if (cur === shown) return l;
+      return l.front === 'a' ? { ...l, b: shown, front: 'b' } : { ...l, a: shown, front: 'a' };
+    });
+    let stale = false;
+    const root = document.documentElement;
+    const apply = ([g1, g2, g3]: Palette) => {
+      if (stale) return;
+      root.style.setProperty('--g1', g1);
+      root.style.setProperty('--g2', g2);
+      root.style.setProperty('--g3', g3);
+    };
+    if (shown) void paletteOf(shown).then(apply);
+    else apply(DEFAULT_PALETTE);
+    return () => {
+      stale = true;
+    };
+  }, [shown]);
+
+  const hover = useCallback((url: string | null) => {
+    if (timer.current) clearTimeout(timer.current);
+    // 进来快、离开慢一点，划过几张卡片时不闪
+    timer.current = setTimeout(() => setHovered(url), url ? 110 : 500);
+  }, []);
+
+  const value = useMemo(() => ({ setBase, hover }), [hover]);
+  return (
+    <AmbientContext.Provider value={value}>
+      <LayersContext.Provider value={layers}>{children}</LayersContext.Provider>
+    </AmbientContext.Provider>
+  );
+}
+
+/** 背景层本身，放在窗口最底下（窗口外壳里）。 */
+export function AmbientBackdrop() {
+  const { a, b, front } = useContext(LayersContext);
+  const { pointerLight } = useAppearance().appearance;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!pointerLight) return;
+    let raf = 0;
+    let x = 0;
+    let y = 0;
+    const paint = () => {
+      raf = 0;
+      ref.current?.style.setProperty('--px', `${x}px`);
+      ref.current?.style.setProperty('--py', `${y}px`);
+    };
+    const on = (e: PointerEvent) => {
+      x = e.clientX;
+      y = e.clientY;
+      if (!raf) raf = requestAnimationFrame(paint);
+    };
+    addEventListener('pointermove', on, { passive: true });
+    return () => {
+      removeEventListener('pointermove', on);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [pointerLight]);
+  return (
+    <div ref={ref} className="ambient" aria-hidden>
+      <div className="ambient-img" data-on={front === 'a' && a ? '1' : '0'} style={a ? { backgroundImage: `url("${a}")` } : undefined} />
+      <div className="ambient-img" data-on={front === 'b' && b ? '1' : '0'} style={b ? { backgroundImage: `url("${b}")` } : undefined} />
+      <div className="aurora">
+        <i />
+        <i />
+        <i />
+      </div>
+      {pointerLight && <div className="ambient-light" />}
+      <div className="ambient-vignette" />
+    </div>
+  );
+}
+
+export function useAmbient() {
+  return useContext(AmbientContext);
+}
+
+/** 这一页的世界画面：进来时设上，离开时去掉。 */
+export function useAmbientBase(url: string | null | undefined) {
+  const { setBase } = useAmbient();
+  useEffect(() => {
+    setBase(url ?? null);
+  }, [setBase, url]);
+  useEffect(() => () => setBase(null), [setBase]);
+}

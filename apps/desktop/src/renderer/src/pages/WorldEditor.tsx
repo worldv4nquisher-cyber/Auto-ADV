@@ -31,7 +31,7 @@ import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
 import { BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
-import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Modal, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 
 // ───────────── 上下文 ─────────────
 
@@ -604,15 +604,8 @@ export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: Wor
   );
 }
 
-export function Modal({ children, onClose, testId, wide }: { children: ReactNode; onClose: () => void; testId?: string; wide?: boolean }) {
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6" onClick={onClose}>
-      <Card className={cx('max-h-full w-full overflow-y-auto p-6', wide ? 'max-w-3xl' : 'max-w-lg')} onClick={(e) => e.stopPropagation()} data-testid={testId}>
-        {children}
-      </Card>
-    </div>
-  );
-}
+/** 对话框挪到了共用组件里（22.5），这里留一个出口，原来的引用不用改。 */
+export { Modal };
 
 /**
  * 重抽的对话框（20.4）：可以附一句说明。run 给了就在这里等它写完（显示字数、能停）；

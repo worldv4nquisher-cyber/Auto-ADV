@@ -8,7 +8,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'rea
 import { BgImage, CgImage, isAiCg, useAssetsContext, useAssetUrl, useBgUrl, useSpriteUrl } from '../lib/assets.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { PlaceholderSprite, Silhouette } from './placeholder.tsx';
-import { Button, cx } from './ui.tsx';
+import { Button, cx, Overlay as ScreenOverlay } from './ui.tsx';
 
 export const OUTCOME = { crit: '大成功', success: '成功', narrow: '险胜', fail: '失败' } as const;
 
@@ -424,18 +424,11 @@ export function CgLightbox({ url, caption, onClose, testId }: { url: string; cap
     return () => window.removeEventListener('keydown', down, true);
   }, [onClose]);
   return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/90"
-      data-testid={testId}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
-    >
-      <img src={url} alt="" className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain" />
+    <ScreenOverlay dark className="flex-col gap-3" testId={testId} onClose={onClose}>
+      <img src={url} alt="" className="max-h-[80vh] max-w-[90vw] rounded-lg object-contain" />
       <div className="text-sm text-white/70">{caption}</div>
       <div className="text-xs text-white/40">点击任意处或按 Esc 关闭</div>
-    </div>
+    </ScreenOverlay>
   );
 }
 

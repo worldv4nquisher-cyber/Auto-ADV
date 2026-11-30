@@ -29,11 +29,12 @@ import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useSettings } from '../lib/settings.tsx';
+import { AppearanceTab } from './AppearanceSettings.tsx';
 import { AssetSettingsForm } from './AssetSettingsForm.tsx';
 import { ComfyEditor } from './ComfyEditor.tsx';
 import { CustomApiEditor, defaultCustomApi } from './CustomApiEditor.tsx';
 
-type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'share' | 'about';
+type Tab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'appearance' | 'share' | 'about';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('endpoints');
@@ -53,6 +54,7 @@ export function SettingsPage() {
               { value: 'genesis', label: '创世' },
               { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
+              { value: 'appearance', label: '外观' },
               { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
             ]}
@@ -66,6 +68,7 @@ export function SettingsPage() {
         {tab === 'genesis' && <GenesisSettingsTab />}
         {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
+        {tab === 'appearance' && <AppearanceTab />}
         {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
       </div>

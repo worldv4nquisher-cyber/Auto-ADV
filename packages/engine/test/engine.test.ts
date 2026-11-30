@@ -118,6 +118,18 @@ describe('Engine', () => {
     expect(view.roles).toEqual({});
   });
 
+  it('外观设置（22.6）：只改给了的项，存进 settings.json，超出范围的拒绝', async () => {
+    expect((await client.call('getSettings')).appearance).toMatchObject({ blur: 20, refraction: 90, motion: 'system' });
+    await client.call('saveAppearance', { settings: { blur: 8, pointerLight: false } });
+    await client.call('saveAppearance', { settings: { motion: 'reduced' } });
+    const a = (await client.call('getSettings')).appearance;
+    expect(a).toMatchObject({ blur: 8, pointerLight: false, motion: 'reduced', refraction: 90 });
+    const file = JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8'));
+    expect(file.appearance.blur).toBe(8);
+    await expect(client.call('saveAppearance', { settings: { glow: 999 } })).rejects.toThrow();
+    expect((await client.call('getSettings')).appearance.glow).toBe(100);
+  });
+
   it('settings.json 损坏时备份并用默认设置启动', async () => {
     await writeFile(path.join(dir, 'settings.json'), '{ 这不是 JSON');
     const e2 = new Engine({ dataDir: dir, secrets: new MemorySecretStore(), callLogFile: ':memory:' });
