@@ -13,6 +13,11 @@ export const EntityMeta = z.object({
   locked: z.array(z.string()).default([]),
   generatedBy: z.string().optional(),
   updatedAt: z.string().optional(),
+  /**
+   * 从 SillyTavern 角色卡、世界书导入时（23.7）：原来的卡片或条目（我们没用上的字段都在里面），
+   * 和导入时各组字段的哈希。导出时没改过的那组用原文，改过的按现在的内容重写。
+   */
+  st: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** 谁知道这条信息："public" 或角色 id 列表。信息不对称的基础。 */

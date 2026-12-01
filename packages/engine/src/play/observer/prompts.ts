@@ -8,7 +8,7 @@ import { bool, list, required, text } from '../../genesis/specs.ts';
 import type { JsonSpec } from '../../llm/structured.ts';
 import { clip, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../../world/render.ts';
 import type { WorldData } from '../../world/store.ts';
-import { BUDGET, selectLore, transcriptOf } from '../context.ts';
+import { BUDGET, loreFor, transcriptOf } from '../context.ts';
 import { CgProposal, cgSection } from '../cg.ts';
 import { actorFormat, speechRule } from '../expressions.ts';
 import { moodSection } from '../moods.ts';
@@ -226,7 +226,7 @@ export function writerMessages(
   pName: string,
   expressions?: readonly ExpressionDef[],
 ): ChatMessage[] {
-  const lore = selectLore(world.lore, `${transcriptOf(world, recent.slice(-4), pName)}\n${instruction}`);
+  const lore = loreFor(world, recent, pName, state.scene, instruction);
   const user = [
     `［最近发生的事］\n${transcriptOf(world, recent, pName) || '（刚刚开场）'}`,
     lore.length ? `［相关设定，供参考］\n${lore.map((e) => `- ${e.title}：${e.content}`).join('\n')}` : '',

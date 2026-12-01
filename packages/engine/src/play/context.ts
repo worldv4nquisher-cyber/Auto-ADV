@@ -35,19 +35,101 @@ export function eventText(e: PlayEvent, protagonistName: string, world?: WorldDa
   return (e.segments ?? []).map((s: Segment) => (s.kind === 'line' ? `${s.name}：${s.text}` : s.text)).join('\n');
 }
 
+/** 设定集扫描的范围（23.7）：扫描哪段文字、当前场景（条目的范围）、要不要递归触发。 */
+export interface LoreScan {
+  text: string;
+  /** 当前场景：只对某个角色的条目在他在场时才带上，只对某个地点的在这个地点才带上。不给就不看范围。 */
+  scene?: Pick<SceneState, 'locationId' | 'presentCharacterIds'> | null;
+  /** 递归触发：带上的条目正文里出现别的条目的关键词，把那条也带上（最多三层）。 */
+  recursion?: boolean;
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** 正则关键词：`/…/flags`。 */
+const REGEX_KEY = /^\/(.+)\/([a-z]*)$/s;
+/** 量词套量词（`(a+)+` 这类）的正则可能跑很久，不用。 */
+const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*[+*{]/;
+const regexCache = new Map<string, RegExp | null>();
+
+/** 是不是正则关键词（`/…/flags` 写法）。 */
+export const isRegexKey = (key: string) => REGEX_KEY.test(key.trim());
+
+/** 一个正则关键词编译成正则；写错的、太长的、可能跑很久的返回 null（不触发）。 */
+export function loreRegex(key: string): RegExp | null {
+  const m = REGEX_KEY.exec(key.trim());
+  if (!m) return null;
+  const cached = regexCache.get(key);
+  if (cached !== undefined) return cached;
+  let re: RegExp | null = null;
+  const body = m[1] as string;
+  if (body.length <= 300 && !NESTED_QUANTIFIER.test(body)) {
+    try {
+      re = new RegExp(body, (m[2] as string).replace(/[gy]/g, ''));
+    } catch {
+      re = null;
+    }
+  }
+  if (regexCache.size > 500) regexCache.clear();
+  regexCache.set(key, re);
+  return re;
+}
+
+/** 一个关键词在文字里出现了没有（按条目的匹配方式）。 */
+function keyHit(key: string, hay: string, lower: string, e: Pick<LoreEntry, 'caseSensitive' | 'wholeWord'>): boolean {
+  const k = key.trim();
+  if (!k) return false;
+  if (REGEX_KEY.test(k)) return loreRegex(k)?.test(hay) ?? false;
+  const h = e.caseSensitive ? hay : lower;
+  const n = e.caseSensitive ? k : k.toLowerCase();
+  if (!e.wholeWord) return h.includes(n);
+  return new RegExp(`(?<![A-Za-z0-9_])${escapeRe(n)}(?![A-Za-z0-9_])`).test(h);
+}
+
+/** 一条设定在这段文字里触发了没有；hits 是命中的主关键词个数（排序用）。 */
+export function loreHits(e: LoreEntry, hay: string): { on: boolean; hits: number } {
+  if (!e.enabled) return { on: false, hits: 0 };
+  const lower = hay.toLowerCase();
+  if (e.activation === 'always') return { on: true, hits: 0 };
+  const hits = e.keys.filter((k) => keyHit(k, hay, lower, e)).length;
+  if (!hits) return { on: false, hits: 0 };
+  if (!e.secondaryKeys.some((k) => k.trim())) return { on: true, hits };
+  const sec = e.secondaryKeys.filter((k) => k.trim()).map((k) => keyHit(k, hay, lower, e));
+  const on =
+    e.logic === 'andAll' ? sec.every(Boolean) : e.logic === 'notAny' ? !sec.some(Boolean) : e.logic === 'notAll' ? !sec.every(Boolean) : sec.some(Boolean);
+  return { on, hits };
+}
+
+function inScope(e: LoreEntry, scene: LoreScan['scene']): boolean {
+  if (!scene) return true;
+  const m = /^(character|location):(.+)$/.exec(e.scope);
+  if (!m) return true;
+  return m[1] === 'character' ? scene.presentCharacterIds.includes(m[2] as string) : scene.locationId === m[2];
+}
+
 /**
- * 设定集关键词触发：always 条目总是带上；keyword 条目在最近的对话里出现任一关键词时带上。
+ * 设定集触发：always 条目总是带上；keyword 条目在扫描的文字里出现主关键词、并且次关键词按逻辑满足时带上；
+ * 停用的、不在范围里的不带。打开递归时，带上的条目正文再拿来扫一遍（最多三层）。
  * 按优先级、再按命中的关键词数排序，超出预算的丢掉。
  */
-export function selectLore(lore: LoreEntry[], recentText: string, budget = BUDGET.lore): LoreEntry[] {
-  const hay = recentText.toLowerCase();
-  const scored = lore
-    .map((e) => {
-      const hits = e.keys.filter((k) => k.trim() && hay.includes(k.trim().toLowerCase())).length;
-      return { e, hits, on: e.activation === 'always' || hits > 0 };
-    })
-    .filter((x) => x.on)
-    .sort((a, b) => b.e.priority - a.e.priority || b.hits - a.hits);
+export function selectLore(lore: LoreEntry[], scan: string | LoreScan, budget = BUDGET.lore): LoreEntry[] {
+  const opts: LoreScan = typeof scan === 'string' ? { text: scan } : scan;
+  const pool = lore.filter((e) => e.enabled && inScope(e, opts.scene));
+  const chosen = new Map<string, { e: LoreEntry; hits: number }>();
+  let hay = opts.text;
+  for (let round = 0; round < (opts.recursion ? 4 : 1); round++) {
+    let added = false;
+    for (const e of pool) {
+      if (chosen.has(e.id)) continue;
+      const r = loreHits(e, hay);
+      if (r.on) {
+        chosen.set(e.id, { e, hits: r.hits });
+        added = true;
+      }
+    }
+    if (!added) break;
+    hay = `${opts.text}\n${[...chosen.values()].map((x) => x.e.content).join('\n')}`;
+  }
+  const scored = [...chosen.values()].sort((a, b) => b.e.priority - a.e.priority || b.hits - a.hits);
   const out: LoreEntry[] = [];
   let used = 0;
   for (const { e } of scored) {
@@ -57,6 +139,19 @@ export function selectLore(lore: LoreEntry[], recentText: string, budget = BUDGE
     used += size;
   }
   return out;
+}
+
+/** 按这个世界的演出设置扫描设定集：最近几条记录（加上这一拍的指示）、当前场景、递归。 */
+export function loreFor(
+  world: WorldData,
+  recent: readonly PlayEvent[],
+  protagonistName: string,
+  scene: LoreScan['scene'],
+  extra = '',
+): LoreEntry[] {
+  const depth = world.story?.loreScanDepth ?? 4;
+  const text = [transcriptOf(world, recent.slice(-depth), protagonistName), extra].filter(Boolean).join('\n');
+  return selectLore(world.lore, { text, scene, recursion: world.story?.loreRecursion ?? false });
 }
 
 export interface BuildContextParams {
@@ -177,8 +272,9 @@ export function buildMessages(p: BuildContextParams): ChatMessage[] {
     else if (e.segments?.length) messages.push({ role: 'assistant', content: segmentsToText(e.segments) });
   }
 
-  const recent = [...kept.slice(-4), ...(pending ? [pending] : [])].map((e) => eventText(e, pName, p.world)).join('\n');
-  const lore = selectLore(p.world.lore, recent);
+  const depth = p.world.story?.loreScanDepth ?? 4;
+  const recent = [...kept.slice(-depth), ...(pending ? [pending] : [])].map((e) => eventText(e, pName, p.world)).join('\n');
+  const lore = selectLore(p.world.lore, { text: recent, scene: p.scene, recursion: p.world.story?.loreRecursion ?? false });
   const finalParts: string[] = [];
   if (lore.length) finalParts.push(`［相关设定，供参考］\n${lore.map((e) => `- ${e.title}：${e.content}`).join('\n')}`);
   if (pending) finalParts.push(`［${pName}的行动］\n${pending.text ?? ''}`);

@@ -145,6 +145,13 @@ export const characterSpec: JsonSpec<CharacterOut> = {
   example: characterExample,
 };
 
+/** 把一张 SillyTavern 角色卡整理成角色字段（23.7）。 */
+export const cardCharacterSpec: JsonSpec<CharacterOut> = {
+  name: 'card_character',
+  schema: CharacterOut,
+  example: characterExample,
+};
+
 // ───────────── 地点 ─────────────
 
 export const LocationOut = z.object({

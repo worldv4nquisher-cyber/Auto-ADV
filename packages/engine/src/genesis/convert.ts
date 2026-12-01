@@ -38,7 +38,8 @@ export function toCharacter(x: CharacterOut, id: string, named: readonly Named[]
     }),
     expressions: base?.expressions ?? ['neutral'],
     ...(base?.voice ? { voice: base.voice } : {}),
-    _meta: { locked: base?._meta.locked ?? [], generatedBy: model },
+    notes: base?.notes ?? '',
+    _meta: { locked: base?._meta.locked ?? [], generatedBy: model, ...(base?._meta.st ? { st: base._meta.st } : {}) },
   };
 }
 
@@ -54,7 +55,7 @@ export function toLocation(x: LocationOut, id: string, named: readonly Named[], 
   };
 }
 
-/** 设定条目：重抽时只重写标题、分类、正文、触发词；触发方式、范围、优先级、知情人是设置，留着原来的。 */
+/** 设定条目：重抽时只重写标题、分类、正文、触发词；触发方式、次关键词和匹配方式、范围、优先级、知情人是设置，留着原来的。 */
 export function toLore(x: LoreEntryOut, id: string, model: string, base?: LoreEntry): LoreEntry {
   return {
     formatVersion: FORMAT_VERSION,
@@ -63,11 +64,16 @@ export function toLore(x: LoreEntryOut, id: string, model: string, base?: LoreEn
     content: x.content,
     category: x.category || 'general',
     keys: [...new Set([x.title, ...x.keys].map((k) => k.trim()).filter(Boolean))],
+    secondaryKeys: base?.secondaryKeys ?? [],
+    logic: base?.logic ?? 'andAny',
+    caseSensitive: base?.caseSensitive ?? false,
+    wholeWord: base?.wholeWord ?? false,
+    enabled: base?.enabled ?? true,
     activation: base?.activation ?? (x.always ? 'always' : 'keyword'),
     scope: base?.scope ?? 'global',
     priority: base?.priority ?? (x.always ? 100 : 50),
     knownBy: base?.knownBy ?? 'public',
-    _meta: { locked: base?._meta.locked ?? [], generatedBy: model },
+    _meta: { locked: base?._meta.locked ?? [], generatedBy: model, ...(base?._meta.st ? { st: base._meta.st } : {}) },
   };
 }
 

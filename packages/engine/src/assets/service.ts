@@ -44,7 +44,7 @@ import {
   scanLibrary,
 } from './bgm.ts';
 import { anchorBottom, checkAlpha, checkFraming, hasTransparentBackdrop, keyOut } from './cutout.ts';
-import { type AssetFocus, inputHashOf, type PlannedSlot, planWorldAssets, priorityOf, slotState, wantsWork } from './plan.ts';
+import { type AssetFocus, inputHashOf, type PlannedSlot, planAssets, planWorldAssets, priorityOf, slotState, wantsWork } from './plan.ts';
 
 export type { AssetFocus } from './plan.ts';
 
@@ -632,7 +632,8 @@ export class AssetService {
     let reference: { data: Uint8Array; mime: string } | undefined;
     if (slot.params.mode === 'edit') {
       const dep = w.index.slots[slot.deps[0] ?? ''];
-      const ref = dep?.rawFile ?? dep?.file;
+      // 没有依赖的槽（基础立绘）用角色自己的参考图（23.7）
+      const ref = slot.deps.length ? (dep?.rawFile ?? dep?.file) : slot.refImage;
       if (!ref) return;
       const data = new Uint8Array(await fs.readFile(this.store.assetPath(w.id, ref)));
       reference = { data, mime: sniffImage(data) ?? 'image/png' };
@@ -656,7 +657,7 @@ export class AssetService {
     // 立绘：抠图 → 检查透明度，不合格换一张再试一次，还不合格先用没抠的原图，标成"需要看一下"（18.5）。
     // 基础立绘抠好以后再看构图（19.8）：画成全身像或者只画了上半身，也换一张再试一次，第二张对了才换
     const framing = (c: { image: RgbaImage | null; reason: string | null }) =>
-      c.image && !c.reason && slot.params.mode !== 'edit' && w.settings.checkFraming ? checkFraming(c.image) : null;
+      c.image && !c.reason && (slot.params.mode !== 'edit' || slot.refImage) && w.settings.checkFraming ? checkFraming(c.image) : null;
     let cut = await this.cutout(slot, r, signal);
     let badFrame = framing(cut);
     if (((cut.reason && cut.retry) || badFrame) && !signal.aborted) {
@@ -932,7 +933,12 @@ export class AssetService {
   /** 换成自己的图：复制进 assets/uploads/，锁定。 */
   async upload(worldId: string, slotId: string, src: string): Promise<AssetsView> {
     const w = await this.load(worldId);
-    const slot = this.slot(w, slotId);
+    await this.uploadInto(w, this.slot(w, slotId), src);
+    return this.viewOf(w);
+  }
+
+  private async uploadInto(w: WorldAssets, slot: PlannedSlot, src: string): Promise<void> {
+    const slotId = slot.id;
     const music = isMusic(slot);
     if (!path.isAbsolute(src)) throw new Error(`请给出${music ? '音频文件' : '图片'}的完整路径`);
     const stat = await fs.stat(src);
@@ -964,7 +970,42 @@ export class AssetService {
       delete r.model;
       r.updatedAt = now();
     });
-    return this.viewOf(w);
+  }
+
+  /**
+   * 卡片的图直接当立绘（23.7）：先和「换成自己的图」一样登记、锁定，再和画出来的立绘一样抠图。
+   * 本来就是透明的不动；抠不好就留着原图，标成"需要看一下"。
+   * 手动建的世界还没有画风时素材不排队（genesisGate）：照样登记，等有了画风就是现成的。
+   */
+  async uploadSprite(worldId: string, slotId: string, src: string, signal: AbortSignal = new AbortController().signal): Promise<void> {
+    const w = await this.load(worldId);
+    const slot = w.plan.find((p) => p.id === slotId) ?? planAssets(w.world, w.settings, w.index).find((p) => p.id === slotId);
+    if (!slot) throw new Error('这个素材槽不存在，可能素材设置里关掉了立绘');
+    await this.uploadInto(w, slot, src);
+    const mode = slot.params.transparency;
+    const rel = w.index.slots[slotId]?.file;
+    if (slot.kind !== 'sprite' || !mode || mode === 'none' || !rel) return;
+    const data = new Uint8Array(await fs.readFile(this.store.assetPath(w.id, rel)));
+    const mime = sniffImage(data);
+    if (!mime) return;
+    const cut = await this.cutout(slot, { data, mime, revisedPrompt: null, latencyMs: 0 }, signal);
+    if (signal.aborted || (cut.native && !cut.reason)) return;
+    let file = rel;
+    let rawFile: string | undefined;
+    let review: string | undefined;
+    if (cut.image && !cut.reason) {
+      file = rel.replace(/\.[^./]+$/, '.cut.png');
+      await writeFileAtomic(this.store.assetPath(w.id, file), encodeRgbaPng(anchorBottom(cut.image)));
+      rawFile = rel;
+    } else review = cut.reason ?? '抠图失败';
+    await this.mutate(w, (idx) => {
+      const r = record(idx, slotId);
+      if (r.file !== rel) return; // 这之间又换过
+      r.file = file;
+      if (rawFile) r.rawFile = rawFile;
+      if (review) r.review = review;
+      r.updatedAt = now();
+    });
   }
 
   async control(worldId: string, action: AssetsControl): Promise<AssetsView> {

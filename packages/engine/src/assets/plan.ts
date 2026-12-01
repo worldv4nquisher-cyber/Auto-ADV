@@ -69,7 +69,13 @@ export interface PlannedSlot {
   ai?: boolean;
   /** 时段背景：哪个时段。 */
   timeOfDay?: string;
+  /** 基础立绘：拿这张图（世界目录里的相对路径，角色的参考图，23.7）当参考图改图。 */
+  refImage?: string;
 }
+
+/** 基础立绘拿角色的参考图改的时候加在提示词后面的一句。 */
+const REF_HINT = (name: string) =>
+  `参考图是${name}的形象：照着参考图里的长相、发型、服装和配色画，姿势、构图和背景按上面的要求重新画，不要照搬参考图的背景和画框。`;
 
 export const hashOf = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
@@ -148,11 +154,13 @@ export function planAssets(world: WorldData, settings: AssetSettings, index: Ass
     };
     const { negative: _n, size: _s, mode: _m, transparency: _t, keyColor: _k, ...rest } = base;
     // 背景的哈希保持第 1 步的算法（不然升级以后所有背景都算过期）
-    const extra = params.transparency
+    const extra: (string | null)[] = params.transparency
       ? [params.mode, params.transparency, params.keyColor]
       : base.kind === 'cg' || base.toggle === 'timeOfDay'
         ? [params.mode]
         : [];
+    // 参考图是 M6 加的：没有参考图的槽哈希不变
+    if (base.refImage) extra.push(base.refImage);
     out.push({ ...rest, params, paramsHash: hashOf([base.kind, params.prompt, params.negative, params.size, variant, ...extra]) });
   };
 
@@ -249,6 +257,15 @@ export function planAssets(world: WorldData, settings: AssetSettings, index: Ass
     const baseId = `sprite/${c.id}/neutral`;
     const content = appearanceOf(c);
     const sprite = { kind: 'sprite' as const, size: settings.sizes.sprite, transparency: settings.transparency, keyColor: settings.transparency === 'none' ? null : key };
+    // 角色有参考图（角色卡的图，23.7）：基础立绘拿它改，长相和服装跟参考图一致
+    const refImage = c.appearance.referenceImage?.trim() || undefined;
+    const basePrompt = renderTemplate(spriteTemplate, {
+      ...spriteCommon,
+      内容: content || c.name,
+      表情: neutral.prompt || neutral.name,
+      构图: COMPOSITION.sprite,
+      背景: backdrop,
+    });
     add({
       ...sprite,
       id: baseId,
@@ -256,13 +273,8 @@ export function planAssets(world: WorldData, settings: AssetSettings, index: Ass
       title: `${c.name} · ${neutral.name}`,
       subtitle: clip(c.appearance.imagePrompt.trim() || c.appearance.text.trim() || c.summary, 60),
       deps: [],
-      defaultPrompt: renderTemplate(spriteTemplate, {
-        ...spriteCommon,
-        内容: content || c.name,
-        表情: neutral.prompt || neutral.name,
-        构图: COMPOSITION.sprite,
-        背景: backdrop,
-      }),
+      defaultPrompt: refImage ? `${basePrompt}\n${REF_HINT(c.name)}` : basePrompt,
+      ...(refImage ? { mode: 'edit' as const, refImage } : {}),
       negative: spriteCommon.避免,
       dir: `sprite/${c.id}`,
       slug: 'neutral',

@@ -102,7 +102,8 @@ function projection(world: WorldData, input: StepInput): unknown {
     case 'characters':
       return world.characters.map((c) => {
         const { referenceImage: _r, ...appearance } = c.appearance;
-        return strip({ ...c, appearance }, ['voice', 'expressions']);
+        // 附加说明是 M6 加的：空着的不算，旧世界的哈希不变
+        return strip({ ...c, appearance }, ['voice', 'expressions', ...(c.notes?.trim() ? [] : ['notes'])]);
       });
     case 'locations':
       return world.locations.map((l) => strip(l, ['backgrounds']));

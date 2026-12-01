@@ -24,6 +24,10 @@ import {
   ExportParts,
   ShareSettings,
   AppearanceSettings,
+  CompatSettings,
+  StorySettings,
+  StorySettingsPatch,
+  mergeStorySettings,
   GENESIS_STEPS,
   GenesisOptions,
   type GenesisOptionsInput,
@@ -56,8 +60,12 @@ import type {
   WorldDetail,
   WorldSummary,
   EngineContract,
+  ExportCardParams,
   ExportWorldParams,
   ExportWorldResult,
+  ImportCardsChunk,
+  ImportCardsParams,
+  ImportCardsResult,
   FetchModelsParams,
   ImportWorldPackageParams,
   ImportWorldPackageResult,
@@ -74,6 +82,7 @@ import type {
   WorldUsage,
 } from './api.ts';
 import { AssetService } from './assets/service.ts';
+import { CardService } from './compat/cards.ts';
 import { VoiceService } from './voice/service.ts';
 import { estimateAssets } from './assets/estimate.ts';
 import { estimateGenesisText, type StepModel } from './genesis/estimate.ts';
@@ -161,6 +170,7 @@ export class Engine {
   readonly play: PlayService;
   readonly assets: AssetService;
   readonly voice: VoiceService;
+  readonly cards: CardService;
   /** 导入世界包一个一个来。 */
   private readonly importQueue = new SerialQueue();
 
@@ -180,6 +190,7 @@ export class Engine {
     });
     this.worlds = new WorldStore(path.join(opts.dataDir, 'worlds'), {
       historyLimit: () => this.settings.peek()?.editor.historyLimit ?? 20,
+      story: async () => (await this.settings.get()).story,
     });
     this.genesis = new GenesisRunner(this.worlds, this.gateway, () => this.settings.get());
     this.play = new PlayService(this.worlds, this.gateway);
@@ -189,6 +200,15 @@ export class Engine {
       builtinBgmDir: opts.builtinBgmDir,
     });
     this.voice = new VoiceService(this.worlds, this.gateway, this.assets);
+    this.cards = new CardService({
+      store: this.worlds,
+      gateway: this.gateway,
+      settings: () => this.settings.get(),
+      uploadSprite: async (worldId, characterId, file) => {
+        await this.assets.refresh(worldId);
+        await this.assets.uploadSprite(worldId, `sprite/${characterId}/neutral`, file);
+      },
+    });
     this.assets.onRefresh = (worldId) => this.voice.invalidate(worldId);
     this.play.onView = (worldId, v) => {
       void this.assets
@@ -239,6 +259,8 @@ export class Engine {
       presets: listPresets(s.presets),
       share: s.share,
       appearance: s.appearance,
+      story: s.story,
+      compat: s.compat,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -392,6 +414,16 @@ export class Engine {
   /** 外观（22.6）：只给要改的项也行。 */
   async saveAppearance(settings: Partial<AppearanceSettings>): Promise<void> {
     await this.settings.update((s) => ({ ...s, appearance: AppearanceSettings.parse({ ...s.appearance, ...settings }) }));
+  }
+
+  /** 剧情设置（23.8）：只给要改的项也行。 */
+  async saveStorySettings(settings: Partial<StorySettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, story: StorySettings.parse({ ...s.story, ...settings }) }));
+  }
+
+  /** 角色卡设置（23.7）：只给要改的项也行。 */
+  async saveCompatSettings(settings: Partial<CompatSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, compat: CompatSettings.parse({ ...s.compat, ...settings }) }));
   }
 
   /** 画一张小图试试图像职责。 */
@@ -579,6 +611,8 @@ export class Engine {
       stale: staleSteps(world),
       options: migrateGenesisOptions(world.manifest.genesis.options),
       editor: mergeEditorSettings(settings.editor, world.manifest.editor),
+      story: mergeStorySettings(settings.story, world.manifest.story),
+      storyOverride: storyOverrideOf(world.manifest.story),
     };
   }
 
@@ -594,8 +628,13 @@ export class Engine {
     models?: unknown;
     notes?: unknown;
     stops?: string[];
+    story?: StorySettingsPatch | null;
   }): Promise<WorldDetail> {
     assertWorldId(p.worldId);
+    const story =
+      p.story === undefined || p.story === null
+        ? p.story
+        : Object.fromEntries(Object.entries(StorySettingsPatch.parse(p.story)).filter(([k, v]) => k in (p.story as object) && v !== undefined));
     // 只收给了的项（解析时会补默认值，补出来的不算你设的）
     const editor =
       p.editor === undefined || p.editor === null
@@ -618,6 +657,12 @@ export class Engine {
         const clean = Object.fromEntries(Object.entries(editor).filter(([k, v]) => v !== undefined && k !== 'historyLimit'));
         if (Object.keys(clean).length) next.editor = clean;
         else delete next.editor;
+      }
+      if (story === null) delete next.story;
+      else if (story) {
+        const merged = { ...storyOverrideOf(m.story), ...story };
+        if (Object.keys(merged).length) next.story = merged;
+        else delete next.story;
       }
       if (models !== undefined || notes !== undefined || stops !== undefined) {
         const options = migrateGenesisOptions(m.genesis.options);
@@ -1059,6 +1104,31 @@ export class Engine {
     return { text, data: kind === 'variables' ? (r.data as VariablesFile).variables : r.data };
   }
 
+  // ───────────── 角色卡和世界书（23.7） ─────────────
+
+  /** 导入角色卡：新建世界，或者加进一个世界（这个世界正在生成时不行）。 */
+  importCards(p: ImportCardsParams, ctx: CallContext) {
+    return fromCallback<ImportCardsChunk, ImportCardsResult>(async (emit) => {
+      if (p.worldId) await this.baseline(await this.editableWorld(p.worldId));
+      const r = await this.importQueue.run(() => this.cards.importCards(p, emit, ctx.signal));
+      void this.assets.refresh(r.worldId).catch(() => {});
+      return { ...r, world: await this.summarize(await this.worlds.load(r.worldId)) };
+    });
+  }
+
+  async importLorebook(p: { worldId: string; file: string }): Promise<{ added: number; skipped: number; world: WorldDetail }> {
+    await this.baseline(await this.editableWorld(p.worldId));
+    const r = await this.importQueue.run(() => this.cards.importLorebook(p.file, p.worldId));
+    return { ...r, world: await this.getWorld(p.worldId) };
+  }
+
+  exportCard(p: ExportCardParams, ctx: CallContext) {
+    return fromCallback<never, { file: string }>(async () => {
+      assertWorldId(p.worldId);
+      return this.cards.exportCard(p, ctx.signal);
+    });
+  }
+
   /** 从文件夹导入世界。 */
   async importWorld(src: string): Promise<WorldSummary> {
     if (!path.isAbsolute(src)) throw new Error('请给出世界文件夹的完整路径');
@@ -1312,6 +1382,8 @@ export class Engine {
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
       saveShareSettings: (p) => this.saveShareSettings(p.settings),
       saveAppearance: (p) => this.saveAppearance(p.settings),
+      saveStorySettings: (p) => this.saveStorySettings(p.settings),
+      saveCompatSettings: (p) => this.saveCompatSettings(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
@@ -1341,6 +1413,12 @@ export class Engine {
       exportWorld: (p) => this.exportWorld(p),
       inspectWorldPackage: (p) => this.inspectWorldPackage(p.path),
       importWorldPackage: (p) => this.importWorldPackage(p),
+      inspectCardFile: (p) => this.cards.inspect(p.file),
+      importCards: (p, ctx) => this.importCards(p, ctx),
+      importLorebook: (p) => this.importLorebook(p),
+      exportCard: (p, ctx) => this.exportCard(p, ctx),
+      exportLorebook: (p) => (assertWorldId(p.worldId), this.cards.exportLorebook(p)),
+      exportCards: (p) => (assertWorldId(p.worldId), this.cards.exportCards(p)),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),
@@ -1414,6 +1492,20 @@ export class Engine {
       takeover: (p) => this.play.takeover(p, p.characterId),
     };
   }
+}
+
+/** world.json 里另设的剧情设置（只留认得、合法的项）。 */
+function storyOverrideOf(raw: unknown): StorySettingsPatch {
+  if (!raw || typeof raw !== 'object') return {};
+  const shape = StorySettings.shape;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const field = shape[k as keyof typeof shape];
+    if (!field) continue;
+    const r = field.safeParse(v);
+    if (r.success && v !== undefined) out[k] = r.data;
+  }
+  return out as StorySettingsPatch;
 }
 
 /** 抠图测试用的示例图：256×256 白底，中间一个橙色的圆。 */

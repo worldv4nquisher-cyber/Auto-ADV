@@ -16,6 +16,9 @@ import type {
   AppearanceSettings,
   AssetToggle,
   BgmSource,
+  CompatSettings,
+  StorySettings,
+  StorySettingsPatch,
   Capabilities,
   ImageTemplates,
   MediaRoleId,
@@ -95,6 +98,10 @@ export interface SettingsView {
   share: ShareSettings;
   /** 外观（22.6）：界面的材质和光晕。 */
   appearance: AppearanceSettings;
+  /** 剧情（23.8）：设定集往回扫几轮、要不要递归触发。每个世界可以另设。 */
+  story: StorySettings;
+  /** 角色卡（23.7）：导入时怎么整理、卡片的图怎么用，导出的默认格式。 */
+  compat: CompatSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -521,6 +528,10 @@ export interface WorldDetail {
   options: GenesisOptions;
   /** 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）。 */
   editor: EditorSettings;
+  /** 这个世界实际用的剧情设置（全局的，再盖上世界里另设的）。 */
+  story: StorySettings;
+  /** 世界里另设的剧情设置（和全局不一样的项）。 */
+  storyOverride: StorySettingsPatch;
 }
 
 /** 保存一块内容（20.5）。 */
@@ -628,6 +639,86 @@ export interface ImportWorldPackageResult {
   issues: number;
   /** 覆盖了原来的世界。 */
   replaced: boolean;
+}
+
+// ───────────── 角色卡和世界书（M6，23.7） ─────────────
+
+/** 导入前看一眼的角色卡或世界书。 */
+export type CardFileInfo =
+  | {
+      kind: 'card';
+      file: string;
+      format: 'png' | 'json' | 'charx';
+      spec: 'chara_card_v1' | 'chara_card_v2' | 'chara_card_v3';
+      name: string;
+      /** 描述的开头（截短）。 */
+      description: string;
+      /** 开场白：第一条是 first_mes，后面是备选的（都截短）。 */
+      greetings: string[];
+      tags: string[];
+      creator: string;
+      /** 卡片里内嵌的世界书有几条。 */
+      lore: number;
+      /** 卡片的图（data: 地址）；没有图是 null。 */
+      image: string | null;
+      /** 卡片带了系统提示词或越狱提示词（不会导入，只提醒一下）。 */
+      hasPrompt: boolean;
+    }
+  | {
+      kind: 'lorebook';
+      file: string;
+      name: string;
+      entries: number;
+      /** 前几条的名字。 */
+      titles: string[];
+    };
+
+export interface ImportCardsParams {
+  /** 角色卡（PNG / JSON / CharX）和世界书 JSON 的完整路径；可以几张卡一起导。 */
+  files: string[];
+  /** 加进这个世界；不给就新建一个世界。 */
+  worldId?: string;
+  /** 新世界的名字；不给用卡片的名字。 */
+  title?: string;
+  /** 新世界里玩家的名字（卡片里的 {{user}}）；不给就不建主角，{{user}} 写成"你"。 */
+  userName?: string;
+  /** 新世界的开场用第一张卡的哪一条开场白（0 是 first_mes）。 */
+  greeting?: number;
+  /** 这次怎么整理；不给按设置。 */
+  structure?: CompatSettings['structure'];
+  /** 卡片的图这次怎么用；不给按设置。 */
+  image?: CompatSettings['image'];
+}
+
+export interface ImportCardsResult {
+  worldId: string;
+  /** 新建了世界。 */
+  created: boolean;
+  characterIds: string[];
+  /** 导入了几条设定。 */
+  lore: number;
+  /** 和已有条目重复、跳过的设定。 */
+  skipped: number;
+  /** AI 整理了几张卡。 */
+  structured: number;
+  /** 要告诉你的事（没整理成、图没用上……）。 */
+  notes: string[];
+  world: WorldSummary;
+}
+
+export type ImportCardsChunk = { type: 'progress'; done: number; total: number; name: string };
+
+export interface ExportCardParams {
+  worldId: string;
+  characterId: string;
+  /** 保存到哪（完整路径，扩展名不对会补上）。 */
+  file: string;
+  /** 不给按设置。 */
+  format?: CompatSettings['exportFormat'];
+  /** 卡片里带哪些设定；不给按设置。 */
+  lore?: CompatSettings['exportLore'];
+  /** 卡片里没有开场白时让 AI 写一段；不给按设置。 */
+  greeting?: boolean;
 }
 
 export interface SavePresetParams {
@@ -1022,6 +1113,10 @@ export type EngineContract = {
   saveShareSettings: Unary<{ settings: Partial<ShareSettings> }, void>;
   /** 外观（22.6）：只给要改的项也行。 */
   saveAppearance: Unary<{ settings: Partial<AppearanceSettings> }, void>;
+  /** 剧情设置（23.8）：只给要改的项也行。 */
+  saveStorySettings: Unary<{ settings: Partial<StorySettings> }, void>;
+  /** 角色卡设置（23.7）：只给要改的项也行。 */
+  saveCompatSettings: Unary<{ settings: Partial<CompatSettings> }, void>;
   /** 这个世界一共花了多少（20.8）。 */
   worldUsage: Unary<{ worldId: string }, WorldUsage>;
   /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
@@ -1066,6 +1161,18 @@ export type EngineContract = {
   exportWorld: Unary<ExportWorldParams, ExportWorldResult>;
   inspectWorldPackage: Unary<{ path: string }, WorldPackageInfo>;
   importWorldPackage: Unary<ImportWorldPackageParams, ImportWorldPackageResult>;
+  /** 读一个角色卡或世界书文件看一眼（23.7）。 */
+  inspectCardFile: Unary<{ file: string }, CardFileInfo>;
+  /** 导入角色卡（可以几张，可以夹着世界书）：新建世界，或者加进 worldId 那个世界。 */
+  importCards: Streaming<ImportCardsParams, ImportCardsChunk, ImportCardsResult>;
+  /** 把世界书（或角色卡里内嵌的世界书）并进世界的设定集；重复的跳过。 */
+  importLorebook: Unary<{ worldId: string; file: string }, { added: number; skipped: number; world: WorldDetail }>;
+  /** 一个角色导出成角色卡（可能要等 AI 写开场白）。 */
+  exportCard: Streaming<ExportCardParams, never, { file: string }>;
+  /** 设定集导出成 SillyTavern 的世界书 JSON（ids 不给就是全部）。 */
+  exportLorebook: Unary<{ worldId: string; file: string; ids?: string[] }, { file: string; entries: number }>;
+  /** 所有角色卡（主角除外）和全局设定打成一个 zip。 */
+  exportCards: Unary<{ worldId: string; file: string }, { file: string; cards: number }>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */
@@ -1101,6 +1208,8 @@ export type EngineContract = {
       models?: GenesisOptions['models'];
       notes?: GenesisOptions['notes'];
       stops?: WizardStopId[];
+      /** 剧情设置里和全局不一样的项（null 清掉，全用全局的）。 */
+      story?: StorySettingsPatch | null;
     },
     WorldDetail
   >;

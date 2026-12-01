@@ -65,6 +65,21 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
       --conflict <方式>    已经有这个世界时：new 另存为新世界，overwrite 覆盖原来的；不给按设置里的
       --title <名字>       另存为新世界时用的名字，默认在原来的后面加（2）
 
+  card import <文件...>    把 SillyTavern 角色卡（PNG / JSON / CharX，可以几张，可以夹着世界书 JSON）导入到 --data-dir
+      --world <世界 id>    加进这个世界；不给就新建一个世界
+      --title <名字>       新世界的名字，默认用卡片的名字
+      --user <名字>        新世界里你的名字（卡片里的 {{user}}），默认"你"
+      --greeting <N>       新世界的开场用第几句开场白，默认 1
+      --image <方式>       卡片的图：reference 当参考图（默认）、sprite 直接当立绘、none 不用
+                           加 --mock 或者 --base-url / --model 时用 AI 把卡片整理成字段，不加就按原文导入
+  card export <世界> <角色>  把一个角色导出成角色卡（<角色> 是角色 id 或者名字）
+      --out <文件>         默认 ./<角色名>.png
+      --format <格式>      png（V2 + V3，默认）或者 json
+      --lore <范围>        卡片里带哪些设定：all 这个角色的和全局的（默认）、character 只带这个角色的、none 不带
+  lorebook import <文件>   把世界书 JSON（或者角色卡里内嵌的世界书）并进 --world 那个世界的设定集
+  lorebook export <世界>   设定集导出成 SillyTavern 的世界书 JSON
+      --out <文件>         默认 ./<世界 id>.lorebook.json
+
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
   --key <密钥>             也可以用环境变量 AUTO_ADV_API_KEY
@@ -100,6 +115,11 @@ const { positionals, values } = parseArgs({
     parts: { type: 'string' },
     conflict: { type: 'string' },
     title: { type: 'string' },
+    user: { type: 'string' },
+    greeting: { type: 'string' },
+    image: { type: 'string' },
+    format: { type: 'string' },
+    lore: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -200,6 +220,14 @@ async function main() {
       await importCommand();
       return;
     }
+    case 'card': {
+      await cardCommand();
+      return;
+    }
+    case 'lorebook': {
+      await lorebookCommand();
+      return;
+    }
     default:
       fail(`未知命令：${command}\n\n${HELP}`);
   }
@@ -263,6 +291,97 @@ async function importCommand() {
     for (const p of r.problems) console.log(`  ! ${p}`);
     if (r.skipped.length) console.log(`  有 ${r.skipped.length} 个不是世界格式里的文件，没有导入`);
     if (r.issues) console.log(`  检查出 ${r.issues} 个问题（pnpm cli check-plot ${r.world.id} 看剧情图的）`);
+  } finally {
+    engine.close();
+  }
+}
+
+// ───────────── 角色卡和世界书（23.7） ─────────────
+
+const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[], flag: string): T | undefined => {
+  if (v === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(v)) fail(`${flag} 只能是 ${allowed.join(' / ')}`);
+  return v as T;
+};
+
+async function cardCommand() {
+  const [sub, ...args] = rest;
+  if (sub === 'import') {
+    if (!args.length) fail('缺少要导入的角色卡文件');
+    const files = args.map((f) => path.resolve(f));
+    const image = oneOf(values.image, ['reference', 'sprite', 'none'] as const, '--image');
+    const greeting = values.greeting === undefined ? 0 : Number(values.greeting) - 1;
+    if (!Number.isInteger(greeting) || greeting < 0) fail('--greeting 是从 1 开始的数字');
+    const ai = !!(values.mock || values['base-url']);
+    const env = ai ? await makeEngine() : { engine: plainEngine(), close: async () => {} };
+    try {
+      for (const f of files) {
+        const info = await env.engine.cards.inspect(f);
+        if (info.kind === 'card') {
+          console.log(`角色卡「${info.name}」（${info.format}，${info.spec}）：${info.greetings.length} 句开场白，世界书 ${info.lore} 条${info.image ? '，带图' : ''}`);
+          if (info.hasPrompt) console.log('  卡片自带系统提示词：不会自动用，角色页上可以放进「附加说明」');
+        } else console.log(`世界书「${info.name}」：${info.entries} 条`);
+      }
+      const gen = env.engine.importCards(
+        {
+          files,
+          ...(values.world ? { worldId: values.world } : {}),
+          ...(values.title ? { title: values.title } : {}),
+          ...(values.user ? { userName: values.user } : {}),
+          greeting,
+          structure: ai ? 'ai' : 'raw',
+          ...(image ? { image } : {}),
+        },
+        { signal: new AbortController().signal },
+      );
+      let n = await gen.next();
+      for (; !n.done; n = await gen.next()) if (n.value.name) console.log(`… ${n.value.name}${ai ? '（AI 整理中）' : ''}`);
+      const r = n.value;
+      console.log(`${r.created ? '新建了世界' : '加进了世界'}「${r.world.title}」（id：${r.worldId}）：${r.characterIds.length} 个角色，设定 ${r.lore} 条${r.skipped ? `（${r.skipped} 条重复，跳过）` : ''}${r.structured ? `，AI 整理了 ${r.structured} 张` : ''}`);
+      for (const note of r.notes) console.log(`  ! ${note}`);
+    } finally {
+      await env.close();
+    }
+    return;
+  }
+  if (sub === 'export') {
+    const worldId = args[0] ?? fail('缺少世界 id');
+    const who = args[1] ?? fail('缺少角色（id 或者名字）');
+    const format = oneOf(values.format, ['png', 'json'] as const, '--format');
+    const lore = oneOf(values.lore, ['all', 'character', 'none'] as const, '--lore');
+    const engine = plainEngine();
+    try {
+      const w = await engine.getWorld(worldId);
+      const c = w.characters.find((x) => x.id === who) ?? w.characters.find((x) => x.name === who) ?? fail(`世界里没有「${who}」`);
+      const out = path.resolve(values.out ?? `${c.name}.${format ?? (await engine.getSettingsView()).compat.exportFormat}`);
+      const r = await engine.cards.exportCard({ worldId, characterId: c.id, file: out, ...(format ? { format } : {}), ...(lore ? { lore } : {}), greeting: false }, new AbortController().signal);
+      console.log(`已导出：${r.file}`);
+    } finally {
+      engine.close();
+    }
+    return;
+  }
+  fail('用法：card import <文件...> 或者 card export <世界> <角色>');
+}
+
+async function lorebookCommand() {
+  const [sub, arg] = rest;
+  const engine = plainEngine();
+  try {
+    if (sub === 'import') {
+      const file = path.resolve(arg ?? fail('缺少要导入的世界书文件'));
+      const worldId = values.world ?? fail('缺少 --world（并进哪个世界）');
+      const r = await engine.importLorebook({ worldId, file });
+      console.log(`并进了「${r.world.manifest.title}」：新加 ${r.added} 条${r.skipped ? `，${r.skipped} 条重复，跳过` : ''}`);
+      return;
+    }
+    if (sub === 'export') {
+      const worldId = arg ?? fail('缺少世界 id');
+      const r = await engine.cards.exportLorebook({ worldId, file: path.resolve(values.out ?? `${worldId}.lorebook.json`) });
+      console.log(`已导出：${r.file}（${r.entries} 条）`);
+      return;
+    }
+    fail('用法：lorebook import <文件> --world <世界 id> 或者 lorebook export <世界>');
   } finally {
     engine.close();
   }

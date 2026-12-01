@@ -20,7 +20,7 @@ import { buildTimeline, stageFromSegments } from '../plot/stage.ts';
 import type { UnlockKind } from './db.ts';
 import { clip, matchByName, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
-import { BUDGET, selectLore, transcriptOf } from './context.ts';
+import { BUDGET, loreFor, transcriptOf } from './context.ts';
 import type { SummaryRow } from './db.ts';
 import { validatePlan } from './observer/beat.ts';
 import { CheckProposal, DirectorOut, directorSpec, plotReportExample, plotReportRules } from './observer/prompts.ts';
@@ -148,7 +148,7 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
   ]
     .filter(Boolean)
     .join('\n\n');
-  const lore = selectLore(world.lore, `${transcriptOf(world, recent.slice(-4), pName)}\n${instruction}`);
+  const lore = loreFor(world, recent, pName, state.scene, instruction);
   const user = [
     `［最近发生的事］\n${transcriptOf(world, recent, pName) || '（刚刚开场）'}`,
     lore.length ? `［相关设定，供参考］\n${lore.map((e) => `- ${e.title}：${e.content}`).join('\n')}` : '',

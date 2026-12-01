@@ -62,6 +62,7 @@ export function renderCharacter(c: Character, detail: 'full' | 'short' = 'full')
     c.background && `经历：${c.background}`,
     c.goals.length ? `目标：${c.goals.map((g) => g.text).join('；')}` : '',
     c.secrets.length ? `秘密（不会轻易说出口）：${c.secrets.map((s) => s.text).join('；')}` : '',
+    c.notes?.trim() ? `演这个角色的附加说明：${c.notes.trim()}` : '',
   ];
   return lines.filter(Boolean).join('\n');
 }

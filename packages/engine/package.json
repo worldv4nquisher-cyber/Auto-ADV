@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@auto-adv/compat": "workspace:*",
     "@auto-adv/providers": "workspace:*",
     "@auto-adv/schema": "workspace:*",
     "zod": "4.6.7"

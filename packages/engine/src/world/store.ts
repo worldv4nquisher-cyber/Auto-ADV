@@ -7,10 +7,12 @@ import {
   FORMAT_VERSION,
   Location,
   LoreEntry,
+  mergeStorySettings,
   migrate,
   PlotGraph,
   PlotLayout,
   StoryOpening,
+  StorySettings,
   StyleGuide,
   type VariableDef,
   VariablesFile,
@@ -37,6 +39,8 @@ export interface WorldData {
   /** 手写剧本：幕 id → plot/scenes/ 下 .adv 文件的原文。 */
   scripts: Record<string, string>;
   opening: StoryOpening | null;
+  /** 这个世界实际用的演出设置（全局的合上 world.json 的 story，23.8）。测试里手拼的世界可以不给，用默认值。 */
+  story?: StorySettings;
 }
 
 const ID_RE = /^[a-z0-9_]{1,64}$/;
@@ -134,6 +138,8 @@ export async function addHistory(worldDir: string, rel: string, content: string,
 export interface WorldStoreOptions {
   /** 每个文件留几个历史版本（20.5），不给就是 20；0 不留。 */
   historyLimit?: () => number;
+  /** 全局的演出设置（23.8），读世界时和世界里的合并。 */
+  story?: () => StorySettings | undefined | Promise<StorySettings | undefined>;
 }
 
 /**
@@ -144,10 +150,12 @@ export class WorldStore {
   readonly root: string;
   private readonly queues = new Map<string, SerialQueue>();
   private readonly historyLimit: () => number;
+  private readonly storySettings: () => StorySettings | undefined | Promise<StorySettings | undefined>;
 
   constructor(root: string, opts: WorldStoreOptions = {}) {
     this.root = root;
     this.historyLimit = opts.historyLimit ?? (() => 20);
+    this.storySettings = opts.story ?? (() => undefined);
   }
 
   dir(id: string): string {
@@ -307,6 +315,7 @@ export class WorldStore {
       variables: variables?.variables ?? [],
       scripts,
       opening,
+      story: mergeStorySettings((await this.storySettings()) ?? StorySettings.parse({}), manifest.story),
     };
   }
 

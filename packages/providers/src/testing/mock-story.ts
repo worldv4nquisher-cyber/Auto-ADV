@@ -312,6 +312,26 @@ export function storyReply(info: MockRequestInfo): string | undefined {
         relationships: [],
       });
     }
+    case 'card_character': {
+      // 整理角色卡（23.7）：名字照卡片的
+      const name = /^名字：(.+)$/m.exec(firstUser)?.[1]?.trim() ?? '无名';
+      return JSON.stringify({
+        name,
+        role: 'heroine',
+        gender: '女',
+        age: '',
+        summary: `${name}，从角色卡整理来的角色（模拟 #${info.count}）`,
+        appearance: '',
+        imagePrompt: '',
+        traits: ['温柔', '固执'],
+        speechStyle: '说话轻声细语',
+        speechExamples: [],
+        background: `${name}的经历，从卡片整理（模拟 #${info.count}）。`,
+        goals: [],
+        secret: '',
+        relationships: [],
+      });
+    }
     case 'world_location': {
       const fixedName = /- 名字：(.+)/.exec(firstUser)?.[1]?.trim();
       return JSON.stringify({
