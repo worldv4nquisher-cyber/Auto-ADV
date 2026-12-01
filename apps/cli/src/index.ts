@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import {
   analyzeRun,
   Engine,
+  type SourceIndexView,
   type LearnedStyle,
   MemorySecretStore,
   type PathEvent,
@@ -26,6 +27,7 @@ import {
   probeCapabilities,
 } from '@auto-adv/providers';
 import { type MockServer, startMockServer } from '@auto-adv/providers/testing';
+import { FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
 import { advCommand, checkPlotCommand } from './plot.ts';
 
 const HELP = `Auto-ADV 命令行工具
@@ -41,6 +43,15 @@ const HELP = `Auto-ADV 命令行工具
   chat <消息>              流式对话，结束后打印用量
   genesis [灵感]           不开界面跑一遍一键创世，打印结果（调提示词用）
       --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice，或者设置里你自己的题材预设的 id
+      --source <原作 id>   建同人世界：从 --data-dir 原作库里这部（读过的）原作分出来
+      --entry <方式>       whatif 如果……（默认）、follow 沿原作走、parallel 平行世界
+      --point <事件 id>    分歧点（source timeline 里方括号中的 id），不给是读到的最后（沿原作走是开头）
+      --before             在这件事之前分出来，默认之后
+      --change <一句话>    如果……：改变了什么
+      --setting <一句话>   平行世界：新的世界设定
+      --protagonist <谁>   原作人物的名字、none（没有固定主角，默认）或者"原创:名字:一句话"
+      --people <名字,...>  带进世界的原作人物，不给按出场次数取前几个
+      --later              原作后面的剧情给导演看（演员看不到），默认不给
       --probe              先做能力探测（支持 json_schema 的模型会用上）
       --data-dir <目录>    世界写到哪里，默认系统临时目录下的 auto-adv-cli
   observe [灵感]           无人值守跑观察模式，打印质量报告并写出全文记录（调导演和演员的提示词用）
@@ -97,7 +108,9 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
       --budget-tokens <n>  这一次最多用多少 token，到了就停（之后再跑一次接着读）
       --reread             用别的模型读过的块也重读
   source people <原作 id>  读完以后的人物表
-  source timeline <原作 id> 读完以后的时间线（重要和关键的事）
+  source timeline <原作 id> 读完以后的时间线（重要和关键的事），方括号里是事件 id
+  source moment <原作 id>  分歧点那一刻：谁在场、谁已经不在了、主要的关系（--entry / --point / --before 同 genesis）
+  source whatif <原作 id>  让 AI 想几个"如果"（--point / --before 同 genesis；要 --mock 或者 --base-url / --model）
   source style <原作 id>   文风画像（不调模型）和学到的文风、说话方式
       --learn              学文风：挑例段、写文风说明（要 --mock 或者 --base-url / --model）
       --speech             学各人的说话方式（读过才能学）
@@ -152,6 +165,14 @@ const { positionals, values } = parseArgs({
     learn: { type: 'boolean' },
     speech: { type: 'boolean' },
     note: { type: 'string' },
+    entry: { type: 'string' },
+    point: { type: 'string' },
+    before: { type: 'boolean' },
+    change: { type: 'string' },
+    setting: { type: 'string' },
+    protagonist: { type: 'string' },
+    people: { type: 'string' },
+    later: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -436,6 +457,10 @@ async function sourceCommand() {
     await sourceRead(args[0] ?? fail('缺少原作 id'));
     return;
   }
+  if (sub === 'whatif') {
+    await whatIfs(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
   if (sub === 'style' && (values.learn || values.speech)) {
     await styleLearn(args[0] ?? fail('缺少原作 id'));
     return;
@@ -509,7 +534,7 @@ async function sourceCommand() {
       for (const e of idx.events.filter((x) => x.weight >= 2)) {
         if (e.chapter !== chapter) console.log(`  ${title.get((chapter = e.chapter)) ?? ''}`);
         const who = e.who.map((w) => names.get(w)).filter(Boolean).join('、');
-        console.log(`    ${e.weight === 3 ? '★' : '·'} ${e.text}${who ? `（${who}）` : ''}${e.fork ? '  ← 岔路口' : ''}`);
+        console.log(`    ${e.weight === 3 ? '★' : '·'} [${e.id}] ${e.text}${who ? `（${who}）` : ''}${e.fork ? '  ← 岔路口' : ''}`);
       }
       return;
     }
@@ -517,7 +542,22 @@ async function sourceCommand() {
       printSourceStyle(await engine.style.view(args[0] ?? fail('缺少原作 id')));
       return;
     }
-    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline / style <原作 id>');
+    if (sub === 'moment') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const entry = entryOf();
+      const m = await engine.fanfic.moment({ sourceId: id, entry, ...pointOf() });
+      const at = m.event ? `「${m.chapter?.title ?? ''}」${m.side === 'before' ? '这件事之前' : '这件事之后'}：${m.event.text}` : entry === 'follow' ? '从开头' : '读到的最后';
+      console.log(`${FANFIC_ENTRY_LABELS[entry].name} · ${at}${m.memory ? '（凭 AI 的记忆读的，可能不准）' : ''}`);
+      console.log(`之前有 ${m.eventsBefore} 件事、${m.chaptersBefore} 章`);
+      for (const p of m.people) {
+        const mark = m.defaults.includes(p.id) ? '●' : '○';
+        console.log(`  ${mark} ${p.name}  出场 ${p.presence} 章${p.here ? '  在场' : ''}${p.gone ? `  不在了：${p.gone}` : ''}`);
+      }
+      for (const r of m.relations) console.log(`  ${r.from} → ${r.to}：${r.relation}`);
+      console.log('● 是默认带进世界的人物');
+      return;
+    }
+    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline / moment / whatif / style <原作 id>');
   } finally {
     engine.close();
   }
@@ -656,13 +696,68 @@ async function makeEngine() {
   };
 }
 
+function entryOf(): FanficEntry {
+  const r = FanficEntry.safeParse(values.entry ?? 'whatif');
+  return r.success ? r.data : fail('--entry 只能是 whatif、follow、parallel');
+}
+
+function pointOf(): { point?: FanficPoint } {
+  if (!values.point) return {};
+  return { point: { event: values.point, side: values.before ? 'before' : 'after', text: '', chapter: '', chapterTitle: '', at: -1 } };
+}
+
+/** --protagonist：原作人物的名字、none，或者"原创:名字:一句话"。 */
+function protagonistOf(idx: SourceIndexView): FanficProtagonist {
+  const v = values.protagonist?.trim() ?? 'none';
+  if (v === 'none' || !v) return { kind: 'none' };
+  const original = /^(?:原创|new)[:：](.*)$/.exec(v);
+  if (original) {
+    const [name = '', ...desc] = (original[1] ?? '').split(/[:：]/);
+    return { kind: 'original', name: name.trim(), description: desc.join('：').trim() };
+  }
+  const p = idx.people.find((x) => x.name === v || x.aliases.includes(v)) ?? fail(`原作的人物表里没有「${v}」`);
+  return { kind: 'canon', person: p.id, name: p.name };
+}
+
+/** 命令行参数 → 同人世界的选项（给了 --source 才有）。 */
+async function fanficOf(engine: Engine): Promise<FanficInput | undefined> {
+  if (!values.source) return undefined;
+  const idx = await engine.reader.indexView(values.source);
+  const people = values.people
+    ? values.people.split(/[,，、]/).map((n) => n.trim()).filter(Boolean).map((n) => (idx.people.find((x) => x.name === n || x.aliases.includes(n)) ?? fail(`原作的人物表里没有「${n}」`)).id)
+    : undefined;
+  return {
+    sourceId: values.source,
+    entry: entryOf(),
+    ...pointOf(),
+    change: values.change ?? '',
+    setting: values.setting ?? '',
+    protagonist: protagonistOf(idx),
+    ...(people ? { people } : {}),
+    ...(values.later ? { later: 'director' as const } : {}),
+  };
+}
+
+/** 让 AI 想几个"如果"（23.5）。 */
+async function whatIfs(id: string) {
+  const env = await makeEngine();
+  try {
+    const r = await env.engine.fanfic.whatIfs({ sourceId: id, ...pointOf() }, (n) => process.stdout.write(`\r  收到 ${n} 字`), new AbortController().signal);
+    process.stdout.write('\n');
+    for (const x of r.ideas) console.log(`· ${x.text}${x.why ? `\n    ${x.why}` : ''}`);
+  } finally {
+    await env.close();
+  }
+}
+
 async function createWorld(engine: Engine, seed: string): Promise<string> {
   const started = Date.now();
   // 命令行里不停下来等人看：总是一键。题材预设（内置的或设置里你自己的）填的选项先合进来，和新建世界页一样
   const preset = values.preset ? (await engine.getSettingsView()).presets.find((p) => p.id === values.preset && p.kind === 'genre') : undefined;
   if (values.preset && !preset) throw new Error(`没有这个题材预设：${values.preset}`);
+  const fanfic = await fanficOf(engine);
   const gen = engine.createWorld(
-    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick' },
+    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick', ...(fanfic ? { fanfic } : {}) },
     { signal: new AbortController().signal },
   );
   let worldId = '';
@@ -685,7 +780,10 @@ async function genesis() {
     const worldId = await createWorld(engine, rest.join(' '));
     const w = await engine.getWorld(worldId);
     console.log(`\n《${w.manifest.title}》${w.manifest.logline}`);
-    for (const c of w.characters) console.log(`  · ${c.name}（${c.role}）${c.summary}`);
+    const f = w.manifest.fanfic;
+    if (f) console.log(`  《${f.source.title}》的同人 · ${FANFIC_ENTRY_LABELS[f.entry].name}${f.point ? ` · ${f.point.text}` : ''}`);
+    const tag = (m: { origin?: string }) => (m.origin === 'canon' ? '［原作］' : m.origin === 'adapted' ? '［改编］' : '');
+    for (const c of w.characters) console.log(`  · ${tag(c._meta)}${c.name}（${c.role}）${c.summary}`);
     console.log(`  地点：${w.locations.map((l) => l.name).join('、')}`);
     console.log(`  设定集：${w.lore.map((l) => l.title).join('、')}`);
     if (w.graph) {

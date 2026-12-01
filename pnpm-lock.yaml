@@ -26,6 +26,9 @@ importers:
       '@auto-adv/providers':
         specifier: workspace:*
         version: link:../../packages/providers
+      '@auto-adv/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
 
   apps/desktop:
     devDependencies:

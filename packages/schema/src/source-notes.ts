@@ -30,6 +30,8 @@ export const NotePerson = z.object({
   facts: z.array(z.string()).default([]),
   relations: z.array(z.object({ to: z.string(), relation: z.string() })).default([]),
   changes: z.array(z.string()).default([]),
+  /** changes 里每一条发生在这一块的第几章（从 0 数，对应 parts）；没有的（设定资料、凭记忆、旧的抽取结果）按这一块的开头算。 */
+  changeParts: z.array(z.number().int()).default([]),
 });
 export type NotePerson = z.infer<typeof NotePerson>;
 

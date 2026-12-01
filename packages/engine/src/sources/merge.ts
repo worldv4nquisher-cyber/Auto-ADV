@@ -40,6 +40,8 @@ interface Entry {
   aliases: string[];
   facts: string[];
   changes: string[];
+  /** 每条状态变化在全文里的位置（发生的那一章的开头；不知道是哪一章的是这一块的开头）。 */
+  changeAt: number[];
   relations: { to: string; relation: string }[];
   chunk: string;
   at: number;
@@ -103,6 +105,10 @@ export function mergeNotes(input: MergeInput): Omit<SourceIndex, 'basis' | 'buil
         aliases: p.aliases,
         facts: p.facts,
         changes: p.changes,
+        changeAt: p.changes.map((_, i) => {
+          const part = note.parts[p.changeParts[i] ?? -1];
+          return chunk && part ? abs(part.at) : at;
+        }),
         relations: p.relations,
         chunk: note.chunk,
         at,
@@ -171,7 +177,14 @@ export function mergeNotes(input: MergeInput): Omit<SourceIndex, 'basis' | 'buil
       first: { at: first.at, chapter: first.chapter },
       last: { at: last.at, chapter: last.chapter },
       facts: lines(ordered.flatMap((e) => e.facts.map((text) => ({ text, at: e.at, chapter: e.chapter })))),
-      changes: lines(ordered.flatMap((e) => e.changes.map((text) => ({ text, at: e.at, chapter: e.chapter })))),
+      changes: lines(
+        ordered.flatMap((e) =>
+          e.changes.map((text, i) => {
+            const at = e.changeAt[i] ?? e.at;
+            return { text, at, chapter: at === e.at ? e.chapter : chapterAt(at) };
+          }),
+        ),
+      ),
       relations: [],
       quotes: [],
       edited: edited.has(a.gid),

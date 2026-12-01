@@ -76,13 +76,17 @@ function rangeLine(parts: ChunkPart[]): string {
   return first.id === last.id ? `${vol}「${first.title}」` : `${vol}「${first.title}」到「${last.title}」`;
 }
 
-const PEOPLE_RULES = [
-  '- people：这一段里出场或者被提到的、有名字的人物（只有"老板""那个少年"这类称呼、没有名字的路人不写）。',
-  '  - name：这一段里最常用的叫法（一般是全名）；aliases：这一段里对他的其他叫法（小名、外号、"姓+头衔"、敬称……），没有就空着；',
-  '  - facts：这一段里知道的关于他的事，一条一句：外貌、身份、性格、经历、能力，最多 8 条；',
-  '  - relations：和这一段里其他人物的关系（to 写对方在 people 里的 name，relation 写一个词或一句话）；',
-  '  - changes：这一段里他的状态变化（受伤、死去、离开、加入某一方、身份或关系改变……），没有就空着。',
-].join('\n');
+/** 人物的写法；正文（story）里状态变化还要写发生在第几章（同人的分歧点按它判断谁那时已经不在了）。 */
+const peopleRules = (story: boolean) =>
+  [
+    '- people：这一段里出场或者被提到的、有名字的人物（只有"老板""那个少年"这类称呼、没有名字的路人不写）。',
+    '  - name：这一段里最常用的叫法（一般是全名）；aliases：这一段里对他的其他叫法（小名、外号、"姓+头衔"、敬称……），没有就空着；',
+    '  - facts：这一段里知道的关于他的事，一条一句：外貌、身份、性格、经历、能力，最多 8 条；',
+    '  - relations：和这一段里其他人物的关系（to 写对方在 people 里的 name，relation 写一个词或一句话）；',
+    story
+      ? '  - changes：这一段里他的状态变化（受伤、死去、离开、加入某一方、身份或关系改变……），每条写 text（一句话）和 part（发生在第几章，〔〕里的数字），没有就空着。'
+      : '  - changes：这一段里他的状态变化（受伤、死去、离开、加入某一方、身份或关系改变……），没有就空着。',
+  ].join('\n');
 const THING_RULES = [
   '- places：地点，name 加一句 description。',
   '- terms：组织、门派、功法、物品、种族、专有名词……，name、kind（类别，两三个字）、description（一句话解释）。',
@@ -102,7 +106,7 @@ export function storyPrompt(book: BookInfo, parts: ChunkPart[], marked: string):
     marked,
     '',
     '# 要写的',
-    PEOPLE_RULES,
+    peopleRules(true),
     THING_RULES,
     '- events：这一段里发生的事，按发生的顺序，一件一句（谁做了什么、结果怎样）；',
     '  - who 写参与的人（people 里的 name），where 写地点；',
@@ -127,7 +131,7 @@ export function referencePrompt(book: BookInfo, marked: string): string {
     marked,
     '',
     '# 要写的',
-    PEOPLE_RULES,
+    peopleRules(false),
     THING_RULES,
   ].join('\n');
 }
@@ -172,6 +176,15 @@ export function memoryPrompt(book: BookInfo, what: 'm-people' | 'm-world' | 'm-e
 
 const num = (fallback: number) => z.coerce.number().catch(fallback);
 
+/** 状态变化：一句话，或者 { text, part }（正文里写发生在第几章）。 */
+const ChangeOut = z
+  .preprocess((v) => (v && typeof v === 'object' ? v : { text: v }), z.object({ text, part: num(0).optional() }))
+  .catch({ text: '' });
+const changeList = z
+  .preprocess((v) => (typeof v === 'string' ? [v] : v), z.array(ChangeOut))
+  .catch([])
+  .default([]);
+
 const PersonOut = z
   .object({
     name: text,
@@ -181,7 +194,7 @@ const PersonOut = z
       .array(z.object({ to: text, relation: text }).catch({ to: '', relation: '' }))
       .catch([])
       .default([]),
-    changes: list,
+    changes: changeList,
   })
   .catch({ name: '', aliases: [], facts: [], relations: [], changes: [] });
 const ThingOut = z.object({ name: text, kind: text.optional(), description: text }).catch({ name: '', description: '' });
@@ -220,6 +233,8 @@ const personExample = {
   relations: [{ to: '另一个人物的 name', relation: '关系' }],
   changes: ['这一段里的状态变化'],
 };
+/** 正文的人物：状态变化带上发生在第几章。 */
+const storyPersonExample = { ...personExample, changes: [{ text: '这一段里的状态变化', part: 1 }] };
 const placeExample = { name: '地点名', description: '一句话' };
 const termExample = { name: '术语', kind: '类别', description: '一句话解释' };
 
@@ -227,7 +242,7 @@ export const chunkSpec: JsonSpec<ChunkOut> = {
   name: 'source_chunk',
   schema: ChunkOut,
   example: {
-    people: [personExample],
+    people: [storyPersonExample],
     places: [placeExample],
     terms: [termExample],
     events: [{ text: '一件事，一句话', who: ['人物的 name'], where: '地点', weight: 2, fork: false, part: 1 }],
@@ -338,13 +353,19 @@ export function verify(
     const key = nameKey(name);
     let cur = byKey.get(key);
     if (!cur) {
-      cur = { name, aliases: [], facts: [], relations: [], changes: [] };
+      cur = { name, aliases: [], facts: [], relations: [], changes: [], changeParts: [] };
       byKey.set(key, cur);
       people.push(cur);
     }
     for (const a of p.aliases.map(cleanName)) if (a && nameKey(a) !== key && !cur.aliases.some((x) => nameKey(x) === nameKey(a))) cur.aliases.push(a);
     for (const f of p.facts.map((x) => clip(x, 300))) if (f && !cur.facts.includes(f)) cur.facts.push(f);
-    for (const c of p.changes.map((x) => clip(x, 300))) if (c && !cur.changes.includes(c)) cur.changes.push(c);
+    for (const ch of p.changes) {
+      const c = clip(ch.text, 300);
+      if (!c || cur.changes.includes(c)) continue;
+      cur.changes.push(c);
+      // 发生在这一块的第几章（从 0 数）；没写、超出范围的算第一章
+      if (ctx.mode === 'story') cur.changeParts.push(Math.min(Math.max(Math.round(ch.part || 1), 1), Math.max(ctx.parts.length, 1)) - 1);
+    }
     for (const r of p.relations) {
       const to = cleanName(r.to);
       const relation = clip(r.relation, 100);
@@ -355,6 +376,7 @@ export function verify(
     p.aliases = p.aliases.slice(0, 20);
     p.facts = p.facts.slice(0, 12);
     p.changes = p.changes.slice(0, 8);
+    p.changeParts = p.changeParts.slice(0, 8);
   }
   // 名字或称呼 → 这一块里的人物（指两个人的称呼不算）
   const who = new Map<string, NotePerson>();

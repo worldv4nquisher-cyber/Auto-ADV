@@ -6,7 +6,7 @@ import type { SourceChapter, SourceChunk, SourceNote } from '@auto-adv/schema';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SourceReadView } from '../src/api.ts';
 import { createPortPair, Engine, type EngineContract, MemorySecretStore, RpcClient, serveRpc } from '../src/index.ts';
-import { chunkParts, findQuote, markedBody, matchForm, verify } from '../src/sources/extract.ts';
+import { ChunkOut, chunkParts, findQuote, markedBody, matchForm, verify } from '../src/sources/extract.ts';
 import { mergeNotes } from '../src/sources/merge.ts';
 
 /** M6 第 3 步：分块抽取（23.3）。 */
@@ -111,7 +111,13 @@ describe('核对', () => {
     const v = verify(
       {
         people: [
-          { name: '沈遥', aliases: ['小遥', '师父'], facts: ['邮递员', '邮递员'], relations: [{ to: '老周', relation: '邻居' }, { to: '不在这里的人', relation: '朋友' }], changes: [] },
+          {
+            name: '沈遥',
+            aliases: ['小遥', '师父'],
+            facts: ['邮递员', '邮递员'],
+            relations: [{ to: '老周', relation: '邻居' }, { to: '不在这里的人', relation: '朋友' }],
+            changes: [{ text: '受了伤', part: 2 }, { text: '迷了路' }, { text: '受了伤', part: 1 }, { text: '离开了', part: 9 }],
+          },
           { name: '「老周」', aliases: [], facts: [], relations: [], changes: [] },
           { name: '', aliases: [], facts: ['没有名字'], relations: [], changes: [] },
         ],
@@ -134,6 +140,11 @@ describe('核对', () => {
     expect(v.people.map((p) => p.name)).toEqual(['沈遥', '老周']);
     expect(v.people[0]?.facts).toEqual(['邮递员']);
     expect(v.people[0]?.relations).toEqual([{ to: '老周', relation: '邻居' }]);
+    // 状态变化记下发生在第几章（从 0 数）；没写的算第一章，超出范围的算最后一章
+    expect(v.people[0]?.changes).toEqual(['受了伤', '迷了路', '离开了']);
+    expect(v.people[0]?.changeParts).toEqual([1, 0, 1]);
+    // 模型写成一句话也认
+    expect(ChunkOut.parse({ people: [{ name: '沈遥', changes: ['迷了路', { text: '受了伤', part: '2' }] }] }).people[0]?.changes).toEqual([{ text: '迷了路' }, { text: '受了伤', part: 2 }]);
     expect(v.places).toHaveLength(1);
     expect(v.events).toEqual([{ text: '沈遥看潮水', who: ['沈遥'], where: '码头', weight: 3, fork: false, part: 1 }]);
     // 台词存原文的样子，说话人换成正名
@@ -168,7 +179,7 @@ describe('合并', () => {
     usage: { input: 0, output: 0, cost: null, currency: 'CNY' },
     ...over,
   });
-  const P = (name: string, aliases: string[] = [], facts: string[] = []) => ({ name, aliases, facts, relations: [], changes: [] });
+  const P = (name: string, aliases: string[] = [], facts: string[] = []) => ({ name, aliases, facts, relations: [], changes: [], changeParts: [] });
   const notes = new Map<string, SourceNote>([
     ['k0', note(0, { people: [P('沈遥', ['小遥'], ['邮递员']), P('李青山', ['师父'])], places: [{ name: '雾港', kind: '', description: '港口' }], events: [{ text: '开头', who: ['沈遥'], where: '', weight: 2, fork: false, part: 0 }], quotes: [{ speaker: '沈遥', text: '潮水来了', at: 5 }] })],
     ['k100', note(1, { people: [P('小遥', [], ['会游泳']), P('王五', ['师父']), P('小王', [])], places: [{ name: '雾港', kind: '', description: '起雾的港口' }], events: [{ text: '小遥游泳', who: ['小遥', '王五'], where: '', weight: 3, fork: true, part: 0 }] })],
@@ -207,6 +218,23 @@ describe('合并', () => {
     ]);
     expect(m.events[1]?.who).toEqual([yao?.id, m.people.find((p) => p.name === '王五')?.id]);
     expect(m.chapters).toEqual({ c0: '第1章的事', c100: '第2章的事', c200: '第3章的事', c300: '第4章的事' });
+  });
+
+  it('状态变化记在发生的那一章；不知道是哪一章的记在这一块的开头', () => {
+    // 一块两章：第 3、4 章
+    const two: SourceChunk = { id: 'k200', hash: 'h200', chapters: ['c200', 'c300'], ranges: [[200, 400]], chars: 200, role: 'story' };
+    const n = note(2, {
+      parts: [
+        { at: 0, chapter: 'c200', summary: '' },
+        { at: 100, chapter: 'c300', summary: '' },
+      ],
+      people: [{ ...P('林夕'), changes: ['离开了雾港', '受了伤'], changeParts: [1] }],
+    });
+    const m = mergeNotes({ chapters, chunks: [two], notes: new Map([['k200', n]]), memory: [], generic: [], ops: [], volumes: {} });
+    expect(m.people[0]?.changes).toEqual([
+      { text: '受了伤', at: 200, chapter: 'c200' },
+      { text: '离开了雾港', at: 300, chapter: 'c300' },
+    ]);
   });
 
   it('手动合并、拆开、改名、不是人物', () => {

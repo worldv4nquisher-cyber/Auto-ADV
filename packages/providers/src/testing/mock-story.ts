@@ -633,7 +633,11 @@ function sourceChunk(prompt: string, reference: boolean, count: number): string 
     aliases: name === '沈遥' && body.includes('小遥') ? ['小遥'] : [],
     facts: [`${name}出现在「${heading(parts[0] ?? body)}」`],
     relations: name === '沈遥' && present.includes('老周') ? [{ to: '老周', relation: '邻居' }] : [],
-    changes: name === '林夕' && body.includes('离开') ? ['离开了雾港'] : [],
+    // 正文里状态变化写上发生在第几章（〔〕里的数字）
+    changes:
+      name === '林夕' && body.includes('离开')
+        ? [reference ? '离开了雾港' : { text: '离开了雾港', part: Math.max(1, parts.findIndex((t) => t.includes('离开')) + 1) }]
+        : [],
   }));
   const places = SOURCE_PLACES.filter((n) => body.includes(n)).map((name) => ({ name, description: `${name}（模拟）` }));
   const terms = SOURCE_TERMS.filter((t) => body.includes(t.name));
