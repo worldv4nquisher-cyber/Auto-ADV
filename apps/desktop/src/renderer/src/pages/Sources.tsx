@@ -1,12 +1,13 @@
 /**
  * 原作库（M6 第 2 步，docs/ARCHITECTURE.md 23.2）：侧栏的「原作」页，和一部原作的页面（章节、原文、改章节）。
  */
-import type { SourceChapterOp, SourceDetail, SourceSummary } from '@auto-adv/engine/api';
+import type { SourceChapterOp, SourceDetail, SourceIndexView, SourceSummary } from '@auto-adv/engine/api';
 import { SOURCE_KIND_LABELS, type SourceChapter } from '@auto-adv/schema';
 import { BookPlus, ClipboardPaste, Eye, EyeOff, FilePlus2, Merge, Pencil, RotateCcw, Scissors, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PeopleTab, ReadTab, readLine, ThingsTab, TimelineTab, useSourceRead } from '../components/source-read.tsx';
 import { formatChars, KIND_TONE, SourceImportDialog, type SourceImportMode, SourceMetaDialog, SourceSpine } from '../components/sources.tsx';
-import { Badge, Button, Card, ConfirmButton, cx, Empty, Input, PageHeader, Spinner, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, ConfirmButton, Empty, Input, PageHeader, Segmented, Spinner, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, onConnectionChange } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
 import { useCrumb } from '../lib/shell.tsx';
@@ -90,6 +91,11 @@ export function SourcesPage() {
                           {s.files > 1 && <span>{s.files} 个文件</span>}
                         </>
                       )}
+                      {s.read.done > 0 && (
+                        <span className={s.read.done >= s.read.total ? 'text-ok' : undefined} data-testid="source-card-read">
+                          {readLine(s.read, s.kind)}
+                        </span>
+                      )}
                       <span>{ago(Date.parse(s.updatedAt))}</span>
                     </div>
                   </div>
@@ -116,14 +122,21 @@ export function SourcesPage() {
 
 const shortChars = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}万` : n.toLocaleString('zh-CN'));
 
+type SourceTab = 'chapters' | 'people' | 'things' | 'timeline' | 'read';
+
 export function SourcePage({ sourceId }: { sourceId: string }) {
   const { navigate } = useRouter();
   const toast = useToast();
   const [detail, setDetail] = useState<SourceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [focusAt, setFocusAt] = useState<{ at: number; n: number } | null>(null);
+  const [tab, setTab] = useState<SourceTab | null>(null);
+  const [person, setPerson] = useState<string | null>(null);
+  const [idx, setIdx] = useState<SourceIndexView | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [meta, setMeta] = useState(false);
+  const read = useSourceRead(sourceId);
   useCrumb(detail?.manifest.title);
 
   const load = useCallback(() => {
@@ -136,6 +149,42 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
       .catch((err) => setError(errorMessage(err)));
   }, [sourceId]);
   useEffect(load, [load]);
+
+  // 默认的标签：只有作品名的没有章节，先看读取
+  useEffect(() => {
+    if (detail && !tab) setTab(detail.manifest.kind === 'name' ? 'read' : 'chapters');
+  }, [detail, tab]);
+
+  // 读完一次（或者停下）：章节、索引都重新取
+  const idle = read?.state === 'idle';
+  const readKey = idle ? `${read?.last?.finishedAt ?? ''}|${read?.done ?? 0}|${detail?.manifest.updatedAt ?? ''}` : 'running';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 读完一次重新取
+  useEffect(() => {
+    if (readKey !== 'running') load();
+  }, [readKey]);
+  const indexTab = tab === 'people' || tab === 'things' || tab === 'timeline';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 看 readKey
+  useEffect(() => {
+    if (!indexTab || (readKey === 'running' && idx)) return;
+    let live = true;
+    engine
+      .call('getSourceIndex', { sourceId })
+      .then((v) => live && setIdx(v))
+      .catch((err) => live && toast('err', errorMessage(err)));
+    return () => {
+      live = false;
+    };
+  }, [sourceId, indexTab, readKey]);
+
+  const openChapter = useCallback((chapter: string, at?: number) => {
+    setSelected(chapter);
+    setFocusAt(at === undefined ? null : { at, n: Date.now() });
+    setTab('chapters');
+  }, []);
+  const openPerson = useCallback((id: string) => {
+    setPerson(id);
+    setTab('people');
+  }, []);
 
   // 默认选第一个不跳过的章节；选中的被合并掉了就选它前面那一章
   const chapters = detail?.chapters ?? [];
@@ -199,12 +248,21 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
   ]
     .filter(Boolean)
     .join(' · ');
+  const progress = read ? { done: read.done, total: read.total } : s.read;
+  const reading = !!read && read.state !== 'idle';
+  const name = m.kind === 'name';
+  const counts = idx ? { people: idx.people.length, things: idx.places.length + idx.terms.length, timeline: idx.events.length } : null;
 
   return (
     <div className="flex h-full flex-col" data-testid="source-page">
       <PageHeader
         title={m.title}
-        subtitle={<span data-testid="source-subtitle">{subtitle}</span>}
+        subtitle={
+          <>
+            <span data-testid="source-subtitle">{subtitle}</span>
+            {progress.total > 0 && <span className="text-faint"> · {reading ? '正在读' : readLine(progress, m.kind)}</span>}
+          </>
+        }
         actions={
           <>
             <Button variant="ghost" onClick={() => navigate({ page: 'sources' })}>
@@ -227,32 +285,90 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
           </>
         }
       />
-      {m.kind === 'name' ? (
-        <div className="mx-auto w-full max-w-3xl px-8">
-          <Card className="space-y-3 p-6" data-testid="source-name-only">
-            <div className="flex items-center gap-4">
-              <SourceSpine source={s} />
-              <div>
-                <div className="text-sm font-medium">只有作品名，没有正文</div>
-                <p className="mt-1 text-xs leading-relaxed text-faint">建世界时凭 AI 对这部作品的记忆来写，可能记错，也可能混进别的作品。有原文的话「加文件」或者「贴一段」，就能照着原文读。</p>
-              </div>
+      {name && (
+        <div className="px-8 pb-3">
+          <div className="panel flex items-center gap-4 rounded-2xl px-5 py-3.5" data-testid="source-name-only">
+            <SourceSpine source={s} className="scale-75" />
+            <div className="min-w-0">
+              <div className="text-sm font-medium">只有作品名，没有正文</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-faint">
+                凭 AI 对这部作品的记忆来写，可能记错，也可能混进别的作品。{m.note ? `说明：${m.note}。` : ''}有原文的话「加文件」或者「贴一段」，就能照着原文读。
+              </p>
             </div>
-            {m.note && <p className="panel-sunken rounded-xl px-4 py-3 text-sm leading-relaxed text-muted">{m.note}</p>}
-          </Card>
+          </div>
         </div>
-      ) : (
+      )}
+      <div className="flex items-center gap-3 px-8 pb-4">
+        <Segmented
+          value={tab ?? 'chapters'}
+          onChange={setTab}
+          testIdPrefix="source-tab"
+          items={[
+            ...(name ? [] : [{ value: 'chapters' as const, label: `章节 ${s.chapters || ''}` }]),
+            { value: 'people' as const, label: `人物${counts?.people ? ` ${counts.people}` : ''}` },
+            { value: 'things' as const, label: `地点和术语${counts?.things ? ` ${counts.things}` : ''}` },
+            { value: 'timeline' as const, label: `时间线${counts?.timeline ? ` ${counts.timeline}` : ''}` },
+            {
+              value: 'read' as const,
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  {reading && <Spinner className="size-2.5 text-accent" />}
+                  读取
+                  {progress.total > 0 && (
+                    <span className="text-faint tabular-nums" data-testid="source-read-count">
+                      {progress.done}/{progress.total}
+                    </span>
+                  )}
+                </span>
+              ),
+            },
+          ]}
+        />
+        {tab !== 'read' && progress.done < progress.total && !reading && (
+          <button type="button" className="text-xs text-faint hover:text-accent-strong" onClick={() => setTab('read')}>
+            {progress.done ? `还有 ${progress.total - progress.done} 块没读` : '还没读：人物、时间线要读过才有'}
+          </button>
+        )}
+      </div>
+      {tab === 'chapters' && !name && (
         <div className="flex min-h-0 flex-1 gap-4 px-8 pb-6">
           <ChapterList
             detail={detail}
             selected={selected}
-            onSelect={setSelected}
+            onSelect={(id) => {
+              setSelected(id);
+              setFocusAt(null);
+            }}
             onToggleSkip={(c) => void apply({ kind: 'skip', chapterIds: [c.id], skip: !c.skip })}
             onRenameVolume={(from, to) => void apply({ kind: 'renameVolume', from, to }, '已改卷名')}
             onReset={() => void apply({ kind: 'reset' }, '已按自动认出来的样子重新分章')}
           />
-          {selected && <ChapterReader key={selected} sourceId={sourceId} detail={detail} chapterId={selected} apply={apply} onSelect={setSelected} />}
+          {selected && (
+            <ChapterReader
+              key={selected}
+              sourceId={sourceId}
+              detail={detail}
+              chapterId={selected}
+              focusAt={focusAt}
+              apply={apply}
+              onSelect={setSelected}
+            />
+          )}
         </div>
       )}
+      {tab === 'read' && <ReadTab sourceId={sourceId} detail={detail} view={read} onOpenChapter={openChapter} />}
+      {indexTab &&
+        (!idx ? (
+          <div className="px-8">
+            <Spinner />
+          </div>
+        ) : tab === 'people' ? (
+          <PeopleTab sourceId={sourceId} detail={detail} idx={idx} onIdx={setIdx} selected={person} onSelect={setPerson} onOpenChapter={openChapter} />
+        ) : tab === 'things' ? (
+          <ThingsTab detail={detail} idx={idx} onOpenChapter={openChapter} />
+        ) : (
+          <TimelineTab detail={detail} idx={idx} onOpenChapter={openChapter} onOpenPerson={openPerson} />
+        ))}
       {dialog && (
         <SourceImportDialog
           key={`${dialog.mode}:${dialog.files?.join('|') ?? ''}`}
@@ -387,12 +503,15 @@ function ChapterReader({
   sourceId,
   detail,
   chapterId,
+  focusAt,
   apply,
   onSelect,
 }: {
   sourceId: string;
   detail: SourceDetail;
   chapterId: string;
+  /** 打开时滚到原文的这个位置（人物的台词、时间线跳过来的）。 */
+  focusAt?: { at: number; n: number } | null;
   apply: (op: SourceChapterOp, done?: string) => Promise<SourceDetail | null>;
   onSelect: (id: string) => void;
 }) {
@@ -429,6 +548,19 @@ function ChapterReader({
     while (out.length && !out[out.length - 1]?.line) out.pop();
     return out;
   }, [text, chapter]);
+
+  // 跳到原文的某个位置：滚过去，闪一下
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusAt || !lines.length) return;
+    const hit = [...lines].reverse().find((l) => l.at <= focusAt.at && l.line);
+    const el = hit && box.current?.querySelector<HTMLElement>(`.ch-line[data-at="${hit.at}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.classList.remove('ch-flash');
+    void el.offsetWidth;
+    el.classList.add('ch-flash');
+  }, [focusAt, lines]);
 
   if (!chapter) return null;
   const mergeable = !!next && next.role === chapter.role;
@@ -496,7 +628,7 @@ function ChapterReader({
         {text === null ? (
           <Spinner />
         ) : (
-          <div className="ch-text mx-auto max-w-[46em]" data-testid="chapter-text">
+          <div ref={box} className="ch-text mx-auto max-w-[46em]" data-testid="chapter-text">
             {lines.map(({ at, line }, i) =>
               !line ? (
                 <div key={at} className="ch-line-gap" />

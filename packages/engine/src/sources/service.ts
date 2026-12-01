@@ -2,11 +2,14 @@ import type { SourceChapter, SourceManifest, SourceSettings, TextEncoding } from
 import type { ImportSourceParams, SourceChapterOp, SourceDetail, SourceFileInfo, SourceSummary } from '../api.ts';
 import { placeChapters, splitChapters } from './chapters.ts';
 import { formatOf, loadPastedText, loadSourceFile } from './load.ts';
+import type { SourceReader } from './reader.ts';
 import { type SourcePart, SourceStore } from './store.ts';
 
 interface Deps {
   store: SourceStore;
   settings: () => Promise<SourceSettings>;
+  /** 读原作（23.3）：读的时候不能改章节、接文件；卡片上显示读到哪了。 */
+  reader?: SourceReader;
 }
 
 /** 原作库（23.2）：导入、整理、分章、切块。只在本地处理，不调模型。 */
@@ -18,12 +21,22 @@ export class SourceService {
   }
 
   async list(): Promise<SourceSummary[]> {
+    const s = await this.d.settings();
     const out: SourceSummary[] = [];
     for (const m of await this.d.store.list()) {
       const { chapters } = await this.d.store.chapters(m.id).catch(() => ({ chapters: [] as SourceChapter[] }));
-      out.push(summarize(m, chapters));
+      out.push(summarize(m, chapters, await this.progress(m, s.chunkSize).catch(() => ({ done: 0, total: 0 }))));
     }
     return out;
+  }
+
+  private async progress(m: SourceManifest, size: number): Promise<{ done: number; total: number }> {
+    const chunks = m.kind === 'name' ? null : m.chars ? await this.d.store.chunks(m.id, size) : [];
+    return this.d.reader ? this.d.reader.progress(m.id, chunks) : { done: 0, total: chunks?.length ?? 3 };
+  }
+
+  private busy(id: string, what: string): void {
+    if (this.d.reader?.reading(id)) throw new Error(`正在读这部原作，先暂停再${what}`);
   }
 
   async inspect(files: string[], encodings: Record<string, TextEncoding> = {}): Promise<SourceFileInfo[]> {
@@ -91,7 +104,9 @@ export class SourceService {
     let m: SourceManifest;
     if (p.sourceId) {
       if (!parts.length) throw new Error('没有要加进去的文件');
+      this.busy(p.sourceId, '加文件');
       m = await this.d.store.append(p.sourceId, parts, s.maxChars);
+      this.d.reader?.changed(p.sourceId);
       if (p.title !== undefined || p.author !== undefined || p.note !== undefined) {
         m = await this.d.store.updateMeta(p.sourceId, { title: p.title, author: p.author, note: p.note });
       }
@@ -110,7 +125,7 @@ export class SourceService {
     const ch = await this.d.store.chapters(id);
     const chunks = m.chars ? await this.d.store.chunks(id, s.chunkSize) : [];
     return {
-      summary: summarize(m, ch.chapters),
+      summary: summarize(m, ch.chapters, await this.progress(m, s.chunkSize)),
       manifest: m,
       chapters: ch.chapters,
       edited: !sameChapters(ch.chapters, ch.detected),
@@ -127,22 +142,26 @@ export class SourceService {
   }
 
   async edit(id: string, op: SourceChapterOp): Promise<SourceDetail> {
+    this.busy(id, '改章节');
     await this.d.store.editChapters(id, op);
+    this.d.reader?.changed(id);
     return this.get(id);
   }
 
   async update(id: string, p: { title?: string; author?: string; note?: string }): Promise<SourceDetail> {
     await this.d.store.updateMeta(id, p);
+    this.d.reader?.changed(id);
     return this.get(id);
   }
 
   async delete(id: string): Promise<void> {
     await this.d.store.manifest(id);
+    await this.d.reader?.forget(id);
     await this.d.store.delete(id);
   }
 }
 
-function summarize(m: SourceManifest, chapters: SourceChapter[]): SourceSummary {
+function summarize(m: SourceManifest, chapters: SourceChapter[], read: { done: number; total: number }): SourceSummary {
   return {
     id: m.id,
     title: m.title,
@@ -154,6 +173,7 @@ function summarize(m: SourceManifest, chapters: SourceChapter[]): SourceSummary 
     chapters: chapters.length,
     skipped: chapters.filter((c) => c.skip).length,
     volumes: new Set(chapters.map((c) => c.volume).filter(Boolean)).size,
+    read,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };

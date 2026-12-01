@@ -5,11 +5,18 @@ import {
   SourceChapters,
   type SourceChunk,
   SourceChunks,
+  SourceEdits,
   type SourceFile,
+  SourceIndex,
   type SourceKind,
   SourceManifest,
+  SourceNote,
+  SourceReadState,
+  SourceReview,
   type SourceRole,
+  SourceSummaries,
 } from '@auto-adv/schema';
+import type { z } from 'zod';
 import type { SourceChapterOp } from '../api.ts';
 import { readJsonFile, SerialQueue, shortId, writeFileAtomic } from '../util.ts';
 import { placeChapters, splitChapters } from './chapters.ts';
@@ -195,6 +202,97 @@ export class SourceStore {
     await this.queue(id).run(() => fs.rm(this.dir(id), { recursive: true, force: true, maxRetries: 5 }));
     this.texts.delete(id);
   }
+
+  // ───────────── 抽取结果（23.3） ─────────────
+
+  /** 一块在全文里的文字：几段原文用换行接起来（和切块时算哈希的一样）。 */
+  async body(id: string, chunk: SourceChunk): Promise<string> {
+    return chunkBody(await this.text(id), chunk);
+  }
+
+  /** notes/ 下所有块的抽取结果（读坏的跳过）。 */
+  async notes(id: string): Promise<Map<string, SourceNote>> {
+    const dir = path.join(this.dir(id), 'notes');
+    let names: string[];
+    try {
+      names = await fs.readdir(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+      throw err;
+    }
+    const out = new Map<string, SourceNote>();
+    await Promise.all(
+      names
+        .filter((n) => n.endsWith('.json'))
+        .map(async (n) => {
+          const r = SourceNote.safeParse(await readJsonFile(path.join(dir, n)).catch(() => undefined));
+          if (r.success) out.set(r.data.chunk, r.data);
+        }),
+    );
+    return out;
+  }
+
+  async writeNote(id: string, note: SourceNote): Promise<void> {
+    if (!/^[\w-]+$/.test(note.chunk)) throw new Error('块 id 不对');
+    await writeFileAtomic(path.join(this.dir(id), 'notes', `${note.chunk}.json`), JSON.stringify(note));
+  }
+
+  private async readAux<T>(id: string, name: string, schema: z.ZodType<T>, fallback: T): Promise<T> {
+    const r = schema.safeParse(await readJsonFile(path.join(this.dir(id), name)).catch(() => undefined));
+    return r.success ? r.data : fallback;
+  }
+
+  private async writeAux(id: string, name: string, data: unknown): Promise<void> {
+    await this.queue(id).run(() => writeFileAtomic(path.join(this.dir(id), name), JSON.stringify(data)));
+  }
+
+  edits(id: string): Promise<SourceEdits> {
+    return this.readAux(id, 'edits.json', SourceEdits, { ops: [] });
+  }
+  writeEdits(id: string, e: SourceEdits): Promise<void> {
+    return this.writeAux(id, 'edits.json', e);
+  }
+  review(id: string): Promise<SourceReview | null> {
+    return this.readAux<SourceReview | null>(id, 'review.json', SourceReview, null);
+  }
+  writeReview(id: string, r: SourceReview | null): Promise<void> {
+    if (!r) return this.queue(id).run(() => fs.rm(path.join(this.dir(id), 'review.json'), { force: true }));
+    return this.writeAux(id, 'review.json', r);
+  }
+  summaries(id: string): Promise<SourceSummaries> {
+    return this.readAux(id, 'summaries.json', SourceSummaries, { volumes: {} });
+  }
+  writeSummaries(id: string, s: SourceSummaries): Promise<void> {
+    return this.writeAux(id, 'summaries.json', s);
+  }
+  readState(id: string): Promise<SourceReadState> {
+    return this.readAux(id, 'read.json', SourceReadState, { last: null, failed: {}, until: null });
+  }
+  writeReadState(id: string, s: SourceReadState): Promise<void> {
+    return this.writeAux(id, 'read.json', s);
+  }
+  index(id: string): Promise<SourceIndex | null> {
+    return this.readAux<SourceIndex | null>(id, 'index.json', SourceIndex, null);
+  }
+  writeIndex(id: string, idx: SourceIndex): Promise<void> {
+    return this.writeAux(id, 'index.json', idx);
+  }
+}
+
+/** 块的正文：几段原文用换行接起来。 */
+export function chunkBody(text: string, chunk: SourceChunk): string {
+  return chunk.ranges.map(([a, b]) => text.slice(a, b)).join('\n');
+}
+
+/** 块正文里的位置 → 全文里的位置。 */
+export function absoluteAt(chunk: SourceChunk, rel: number): number {
+  let r = Math.max(0, rel);
+  for (const [a, b] of chunk.ranges) {
+    if (r <= b - a) return a + r;
+    r -= b - a + 1;
+  }
+  const last = chunk.ranges.at(-1);
+  return last ? last[1] : 0;
 }
 
 /** 把几个文件接在已有的文字后面，算出每个文件的位置和章节。 */

@@ -24,7 +24,9 @@
  * → 命令面板 → 设置里的「角色卡」「剧情」→ 首页导入 SillyTavern 角色卡和世界书建成新世界（AI 整理、图当参考图）
  *   → 编辑器里导入角色卡、改设定集的新字段、导出角色卡 / 世界书 / 所有角色卡、重复的世界书条目跳过、世界自己的剧情设置（M6 第 1 步）
  * → 设置里的「原作」→ 导入 GBK 编码的长篇 txt（换编码看乱码提示）→ 原作页改名、拆开、合并、跳过、改卷名、重新认章节
- *   → 贴一段设定资料接在后面 → 导入 epub → 只写作品名 → 命令面板找到原作 → 删掉一部（M6 第 2 步）。
+ *   → 贴一段设定资料接在后面 → 导入 epub → 只写作品名 → 命令面板找到原作 → 删掉一部（M6 第 2 步）
+ * → 设置里的读取和合并人物 → 导入一部两卷的小说 → 读取页的预估 → 读（两块同时读）→ 读完：人物（AI 复核并了两个人）、台词跳到原文、
+ *   改名 / 合并 / 拆开 / 撤销 → 地点和术语 → 时间线（卷的摘要、岔路口）→ 重读一块 → 原作卡片上"读完了"（M6 第 3 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -2173,6 +2175,163 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="source-card"]').length === 2);
   assert.equal((await readdir(path.join(dataDir, 'sources'))).length, 2);
   step('命令面板找到原作；删掉一部');
+
+  // ───── M6 第 3 步：分块抽取 ─────
+  // 设置里的读取和合并人物：同时读 3 块、重试 1 次，泛称加一个
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-concurrency"]', '3');
+  await page.fill('[data-testid="source-retries"]', '1');
+  await page.waitForSelector('[data-testid="source-review"][aria-checked="true"]');
+  const generic = page.locator('[data-testid="source-generic"]');
+  await generic.fill(`${await generic.inputValue()}、守夜人`);
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  {
+    const saved = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { sources: { concurrency: number; retries: number; genericNames: string[]; chunkSize: number } };
+    assert.equal(saved.sources.concurrency, 3);
+    assert.equal(saved.sources.retries, 1);
+    assert.ok(saved.sources.genericNames.includes('守夜人') && saved.sources.genericNames.includes('师父'));
+  }
+  // 职责路由里有「读原作」
+  await page.click('[data-testid="tab-roles"]');
+  await page.waitForSelector('text=读原作');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-chunk-size"]', '2000');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  step('设置里的「原作」：同时读几块、重试、泛称；职责路由里有「读原作」');
+
+  // 一部两卷六章的小说：分块 2000 字时两章并成一块，一共四块
+  const filler = Array.from({ length: 36 }, () => '　　雨水顺着屋檐滴下来，街上没有什么人，远处传来几声汽笛。').join('\n\n');
+  const tideLines = ['书名：雾港旧事', '作者：守灯人', '', '第一卷 潮起', ''];
+  const tideCh = (title: string, body: string[]) => tideLines.push(title, '', ...body.map((b) => `　　${b}`), '', filler, '');
+  tideCh('第1章 雾港', ['沈遥站在旧邮局的门口，看着远处的灯塔。', '沈遥说：「今晚的潮水来得早。」', '老周把最后一箱货搬上船。', '老周说：「别在外面待太久，小遥。」']);
+  tideCh('第2章 旧信', ['小遥打开了一封旧信。', '林夕说：「这封信没有寄出去……」']);
+  tideCh('第3章 钟楼', ['林夕在钟楼上等了一夜。']);
+  tideLines.push('第二卷 潮落', '');
+  tideCh('第4章 修船', ['周叔在码头修船。', '周叔说：「灯塔又亮了！」']);
+  tideCh('第5章 决定', ['沈遥决定去灯塔看看。', '林夕离开了雾港。']);
+  tideCh('第6章 尾声', ['雾散了。']);
+  const tideFile = path.join(srcDir, '雾港旧事.txt');
+  await writeFile(tideFile, tideLines.join('\n'));
+  await stubOpen([tideFile]);
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-import"]');
+  await page.locator('[data-testid="source-file"] [data-testid="source-file-stats"] >> text=7 章 · 2 卷').waitFor();
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「雾港旧事」');
+  await page.waitForSelector('[data-testid="source-read-count"] >> text=0/4');
+  await page.waitForSelector('text=还没读：人物、时间线要读过才有');
+
+  // 读取页：用的模型、预估
+  await page.click('[data-testid="source-tab-read"]');
+  await page.waitForSelector('[data-testid="read-model"] >> text=mock-chat');
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 4 块');
+  assert.match(await page.locator('[data-testid="read-estimate"]').innerText(), /调用约 7 次/);
+  assert.equal(await page.locator('[data-testid="read-chunk"]').count(), 4);
+  await page.waitForSelector('[data-testid="read-chunk"][data-title="第1章 雾港 ～ 第2章 旧信"] >> text=没读');
+  // 只读到第 2 章：只要读一块
+  await page.click('[data-testid="read-scope-until"]');
+  await page.selectOption('[data-testid="read-until"]', { label: '第一卷 潮起 · 第2章 旧信' });
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 1 块');
+  await page.click('[data-testid="read-scope-all"]');
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 4 块');
+  await shot(page, '93-source-read');
+  const chunkReqs = () => server.requests.filter((b) => JSON.stringify(b).includes('schema 名：source_chunk')).length;
+  const readBefore = chunkReqs();
+  await page.click('[data-testid="read-start"]');
+  await page.waitForSelector('[data-testid="read-last"] >> text=上次读完了：读了 4 块', { timeout: 60_000 });
+  await page.waitForSelector('[data-testid="read-progress"] >> text=4');
+  assert.equal(chunkReqs() - readBefore, 4);
+  assert.equal(await page.locator('[data-testid="read-chunk"] >> text=读完了').count(), 4);
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=这次范围里的都读完了');
+  assert.equal(await page.isDisabled('[data-testid="read-start"]'), true);
+  assert.match(await page.locator('[data-testid="read-chunks"]').innerText(), /丢掉了 3 句找不到的台词/);
+  step('原作「雾港旧事」：读取页的预估（整本 4 块 / 读到第 2 章 1 块），读完 4 块，编出来的台词丢掉');
+
+  // 人物：AI 复核把"周叔"并进了"老周"
+  await page.click('[data-testid="source-tab-people"]');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="周叔"]').count(), 0);
+  await page.waitForSelector('[data-testid="people-review-line"] >> text=并了 1 处');
+  await page.click('[data-testid="person-row"][data-name="老周"]');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=周叔');
+  await page.waitForSelector('[data-testid="person-quotes"] >> text=灯塔又亮了！');
+  await page.click('[data-testid="person-row"][data-name="沈遥"]');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=小遥');
+  await page.waitForSelector('[data-testid="person-relations"] >> text=邻居');
+  await shot(page, '94-source-people');
+  // 台词跳到原文：章节页打开那一章，那一行亮一下
+  await page.locator('[data-testid="person-quotes"] [data-testid="source-ref"]').first().click();
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港');
+  await page.waitForSelector('.ch-line.ch-flash >> text=今晚的潮水来得早');
+  step('人物：复核把周叔并进老周；称呼、关系、原文台词；点台词跳到原文那一行');
+
+  // 改名、合并、拆开、撤销
+  await page.click('[data-testid="source-tab-people"]');
+  await page.click('[data-testid="person-row"][data-name="林夕"]');
+  await page.click('[data-testid="person-rename"]');
+  await page.fill('[data-testid="person-rename-input"]', '林夕月');
+  await page.click('[data-testid="person-rename-save"]');
+  await page.waitForSelector('text=已改名为「林夕月」');
+  await page.waitForSelector('[data-testid="person-name"] >> text=林夕月');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=林夕');
+  await page.click('[data-testid="person-merge"]');
+  await page.selectOption('[data-testid="person-merge-with"]', '沈遥');
+  await page.click('[data-testid="person-merge-go"]');
+  await page.waitForSelector('text=已把「沈遥」并进来');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="沈遥"]').count(), 0);
+  await page.click('[data-testid="person-split"]');
+  await page.click('[data-testid="person-split-name"] >> text=沈遥');
+  await page.click('[data-testid="person-split-name"] >> text=小遥');
+  await page.click('[data-testid="person-split-go"]');
+  await page.waitForSelector('text=已拆出「沈遥、小遥」');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  await page.click('[data-testid="people-undo"]');
+  await page.waitForSelector('text=已撤销上一步');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="沈遥"]').count(), 0);
+  await page.click('[data-testid="people-reset"]');
+  await page.click('[data-testid="people-reset"]');
+  await page.waitForSelector('text=已清空手动修改');
+  await page.waitForSelector('[data-testid="person-row"][data-name="林夕"]');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  step('人物：改名、合并、拆开、撤销、清空手动修改');
+
+  // 地点和术语
+  await page.click('[data-testid="source-tab-things"]');
+  await page.waitForSelector('[data-testid="thing-card"][data-name="灯塔"]');
+  await page.click('[data-testid="things-terms"]');
+  await page.waitForSelector('[data-testid="thing-card"][data-name="旧信"] >> text=物品');
+  step('地点和术语');
+
+  // 时间线：卷的摘要，默认只看重要以上；全部里有岔路口
+  await page.click('[data-testid="source-tab-timeline"]');
+  await page.waitForSelector('[data-testid="volume-summary"] >> text=「第二卷 潮落」的摘要');
+  assert.equal(await page.locator('[data-testid="timeline-volume"]').count(), 2);
+  await page.click('[data-testid="timeline-weight-1"]');
+  assert.equal(await page.locator('[data-testid="timeline-event"]').count(), 6);
+  await page.click('[data-testid="timeline-forks"]');
+  assert.equal(await page.locator('[data-testid="timeline-event"]').count(), 1);
+  await page.waitForSelector('[data-testid="timeline-event"] >> text=岔路口');
+  await page.click('[data-testid="timeline-forks"]');
+  await shot(page, '95-source-timeline');
+  // 点事件里的人名跳到人物
+  await page.locator('[data-testid="timeline-event"] button', { hasText: '沈遥' }).first().click();
+  await page.waitForSelector('[data-testid="person-name"] >> text=沈遥');
+  step('时间线：两卷的摘要、重要程度筛选、只看岔路口、点人名跳到人物');
+
+  // 重读一块
+  await page.click('[data-testid="source-tab-read"]');
+  const before2 = chunkReqs();
+  await page.locator('[data-testid="read-chunk"]').nth(1).hover();
+  await page.locator('[data-testid="read-chunk"]').nth(1).locator('[data-testid="read-chunk-again"]').click();
+  await page.waitForSelector('[data-testid="read-last"] >> text=上次读完了：读了 1 块', { timeout: 60_000 });
+  assert.equal(chunkReqs() - before2, 1);
+  // 原作卡片上：读完了
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="source-card"][data-title="雾港旧事"] [data-testid="source-card-read"] >> text=读完了');
+  step('重读一块；原作卡片上显示读完了');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

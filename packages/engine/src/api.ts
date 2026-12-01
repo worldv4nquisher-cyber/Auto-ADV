@@ -2,7 +2,7 @@
  * 引擎对外提供的接口契约。界面进程只依赖这个文件里的类型（和 rpc），不会把引擎实现打包进去。
  */
 import type { ChatMessage, ProbeStep, StreamEvent, ToolCall, Usage } from '@auto-adv/providers';
-import type { AssetEstimate } from './assets/estimate.ts';
+import type { AssetEstimate, Range } from './assets/estimate.ts';
 import type { TextEstimate } from './genesis/estimate.ts';
 import type {
   AppSettings,
@@ -19,10 +19,15 @@ import type {
   CompatSettings,
   StorySettings,
   StorySettingsPatch,
+  IndexEvent,
+  IndexPerson,
+  IndexThing,
   SourceChapter,
   SourceFormat,
   SourceKind,
   SourceManifest,
+  SourcePeopleOp,
+  SourceReadEnd,
   SourceRole,
   SourceSettings,
   TextEncoding,
@@ -696,6 +701,8 @@ export interface SourceSummary {
   /** 跳过的章节（不抽取）。 */
   skipped: number;
   volumes: number;
+  /** 读到哪了（23.3）：读完了几块、一共几块（只有作品名的是凭记忆问的三次）。 */
+  read: { done: number; total: number };
   createdAt: string;
   updatedAt: string;
 }
@@ -748,6 +755,145 @@ export interface ImportSourceParams {
   /** 贴进来的一段文字（默认当设定资料）。 */
   text?: { content: string; title: string; role?: SourceRole };
 }
+
+// ───────────── 分块抽取（23.3） ─────────────
+
+/**
+ * 一块读到哪了：read 读完了；pending 还没读；reading 正在读；failed 读失败了（能单独重读）；
+ * other 用别的模型读的（算读完了，可以重读）；out 不在这次要读的范围里（"读到第几章"以后的）。
+ */
+export type SourceChunkStatus = 'read' | 'pending' | 'reading' | 'failed' | 'other' | 'out';
+
+export interface SourceChunkView {
+  id: string;
+  /** 第一章到最后一章的标题（凭记忆的是"人物""地点和术语""主要事件"）。 */
+  title: string;
+  /** 第一章的 id（凭记忆的是空的）。 */
+  chapter: string;
+  chars: number;
+  mode: 'story' | 'reference' | 'memory';
+  status: SourceChunkStatus;
+  error?: string;
+  /** 用哪个模型读的。 */
+  model?: string;
+  /** 核对时丢掉的（原文里找不到的台词、不在这一块的人、格式不对的条目）。 */
+  dropped?: { quotes: number; names: number; items: number };
+}
+
+export interface SourceReadView {
+  sourceId: string;
+  /** idle 没在读；running 在读；stopping 正在停（在读的块中断）。 */
+  state: 'idle' | 'running' | 'stopping';
+  /** 在做什么：读块、写卷的摘要、复核人物、整理索引。 */
+  phase: 'chunks' | 'volumes' | 'review' | 'index' | null;
+  total: number;
+  done: number;
+  chunks: SourceChunkView[];
+  /** 用的模型（「读原作」职责，没配用「默认」）；都没配是 null。 */
+  model: string | null;
+  /** 这个模型的接入点用什么币种（预算里的钱按它算）。 */
+  currency: 'CNY' | 'USD' | null;
+  /** 正在读的这一次。 */
+  run: {
+    startedAt: string;
+    done: number;
+    total: number;
+    input: number;
+    output: number;
+    costs: { currency: 'CNY' | 'USD'; amount: number }[];
+    budgetTokens: number;
+    budgetMoney: number;
+  } | null;
+  /** 上一次读完（或停下）的情况。 */
+  last: {
+    startedAt: string;
+    finishedAt: string;
+    end: SourceReadEnd;
+    message: string;
+    chunks: number;
+    input: number;
+    output: number;
+    costs: { currency: 'CNY' | 'USD'; amount: number }[];
+  } | null;
+  /** 读到哪一章为止（null 整本）。 */
+  until: string | null;
+  /** 有几块是用别的模型读的。 */
+  otherModel: number;
+}
+
+export interface SourceReadParams {
+  sourceId: string;
+  /** 读到哪一章为止（含这一章）；null 或不给是整本。 */
+  until?: string | null;
+  /** 用别的模型读过的块也重读。 */
+  rereadOtherModel?: boolean;
+  /** 只读（重读）这几块。 */
+  chunks?: string[];
+  /** 这一次的预算（不给用设置里的）：token、钱，0 不限。 */
+  budgetTokens?: number;
+  budgetMoney?: number;
+}
+
+/** 开始读之前的预估（23.3"花多少"）。 */
+export interface SourceReadEstimate {
+  /** 要读几块、多少字。 */
+  chunks: number;
+  chars: number;
+  /** 调几次模型（读块，加上卷的摘要和复核）。 */
+  calls: number;
+  input: Range;
+  output: Range;
+  /** 设置里开了用量估算、模型填了单价才有。 */
+  cost: { currency: 'CNY' | 'USD'; range: Range } | null;
+  model: string | null;
+  /** 开了估算但模型没填单价。 */
+  unpriced: boolean;
+  /** 这个模型没有调用记录，不知道会不会先想一大段（输出可能多出好几倍）。 */
+  reasoningUnknown: boolean;
+}
+
+/** 人物页上的一行（详情另取）。 */
+export interface SourcePersonRow {
+  id: string;
+  name: string;
+  aliases: string[];
+  mentions: number;
+  first: { at: number; chapter: string };
+  last: { at: number; chapter: string };
+  /** 一句话：第一条事实。 */
+  line: string;
+  facts: number;
+  quotes: number;
+  edited: boolean;
+}
+
+export interface SourceIndexView {
+  sourceId: string;
+  builtAt: string;
+  /** 用了几块的抽取结果，一共几块。 */
+  notes: number;
+  total: number;
+  /** 凭 AI 的记忆（只有作品名）：可能记错、可能混进别的作品。 */
+  memory: boolean;
+  people: SourcePersonRow[];
+  places: IndexThing[];
+  terms: IndexThing[];
+  events: IndexEvent[];
+  /** 按原文顺序的章节和摘要（跳过的不在里面）。 */
+  chapters: { id: string; title: string; volume: string; summary: string }[];
+  volumes: { name: string; summary: string }[];
+  /** AI 复核：什么时候、并了几处、拆了几处；stale 人物名单变了，该再复核。 */
+  review: { at: string; merges: number; splits: number; stale: boolean; items: { op: SourcePeopleOp; reason: string }[] } | null;
+  /** 你在人物页上做了几次修改。 */
+  edits: SourcePeopleOp[];
+  nameless: number;
+}
+
+/** 人物页的详情。 */
+export type SourcePersonDetail = IndexPerson;
+
+/** 人物的修改：合并、拆开、改名、不是人物，或者撤销上一步、清空手动修改。 */
+export type SourcePeopleEdit = SourcePeopleOp | { type: 'undo' } | { type: 'reset' };
 
 /** 改章节：改名、改卷名、和下一章合并、在某一行拆开、跳过、回到自动认出来的样子。 */
 export type SourceChapterOp =
@@ -1272,6 +1418,24 @@ export type EngineContract = {
   editSourceChapters: Unary<{ id: string; op: SourceChapterOp }, SourceDetail>;
   updateSource: Unary<{ id: string; title?: string; author?: string; note?: string }, SourceDetail>;
   deleteSource: Unary<{ id: string }, void>;
+  /** 读原作（23.3）：现在读到哪了。 */
+  getSourceRead: Unary<{ sourceId: string }, SourceReadView>;
+  /** 开始读之前估一下要读多少、大约花多少。 */
+  estimateSourceRead: Unary<SourceReadParams, SourceReadEstimate>;
+  /** 开始读（或接着读、重读几块）：在后台读，用 watchSourceRead 看进度。 */
+  startSourceRead: Unary<SourceReadParams, SourceReadView>;
+  /** 暂停：正在读的块中断，读完的留着，之后接着读。 */
+  stopSourceRead: Unary<{ sourceId: string }, SourceReadView>;
+  /** 订阅读的进度：先推一次现在的，之后每次变化推一次。 */
+  watchSourceRead: Streaming<{ sourceId: string }, { type: 'view'; view: SourceReadView }, void>;
+  /** 合并以后的原作索引：人物、地点、术语、时间线、章和卷的摘要。 */
+  getSourceIndex: Unary<{ sourceId: string }, SourceIndexView>;
+  /** 一个人物的详情：事实、状态变化、关系、台词。 */
+  getSourcePerson: Unary<{ sourceId: string; personId: string }, SourcePersonDetail>;
+  /** 人物的手动修改。 */
+  editSourcePeople: Unary<{ sourceId: string; edit: SourcePeopleEdit }, SourceIndexView>;
+  /** 让 AI 复核人物名单（调一次模型）。 */
+  reviewSourcePeople: Unary<{ sourceId: string }, SourceIndexView>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */

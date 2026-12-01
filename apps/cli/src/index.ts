@@ -90,6 +90,12 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
   source name <作品名>     只有作品名的原作（--note 写一句是哪一部、什么版本）
   source list              列出原作库
   source show <原作 id>    看一部原作的章节和切块
+  source read <原作 id>    读原作：逐块抽人物、地点、术语、事件和台词（要 --mock 或者 --base-url / --model）
+      --until <章节>       读到这一章为止（章节名或 id），不给是整本
+      --budget-tokens <n>  这一次最多用多少 token，到了就停（之后再跑一次接着读）
+      --reread             用别的模型读过的块也重读
+  source people <原作 id>  读完以后的人物表
+  source timeline <原作 id> 读完以后的时间线（重要和关键的事）
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
@@ -135,6 +141,8 @@ const { positionals, values } = parseArgs({
     encoding: { type: 'string' },
     reference: { type: 'boolean' },
     source: { type: 'string' },
+    until: { type: 'string' },
+    reread: { type: 'boolean' },
     note: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -412,6 +420,10 @@ const SOURCE_KINDS = { novel: '长篇', reference: '设定资料', name: '只有
 
 async function sourceCommand() {
   const [sub, ...args] = rest;
+  if (sub === 'read') {
+    await sourceRead(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
   const engine = plainEngine();
   const show = (d: SourceDetail) => {
     const s = d.summary;
@@ -460,9 +472,75 @@ async function sourceCommand() {
       }
       return;
     }
-    fail('用法：source import <文件...>、source name <作品名>、source list、source show <原作 id>');
+    if (sub === 'people') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const idx = await engine.reader.indexView(id);
+      if (!idx.people.length) console.log('还没有人物（先 source read 读一遍）');
+      const title = new Map(idx.chapters.map((c) => [c.id, c.title]));
+      for (const p of idx.people) {
+        console.log(`${p.name}${p.aliases.length ? `（${p.aliases.join('、')}）` : ''}  出现 ${p.mentions} 块${p.first.chapter ? `  从「${title.get(p.first.chapter) ?? ''}」起` : ''}${p.edited ? '  改过' : ''}`);
+        if (p.line) console.log(`    ${p.line}`);
+      }
+      if (idx.review) console.log(`AI 复核：并了 ${idx.review.merges} 处、拆了 ${idx.review.splits} 处${idx.review.stale ? '（人物名单变了，该再复核）' : ''}`);
+      return;
+    }
+    if (sub === 'timeline') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const idx = await engine.reader.indexView(id);
+      const names = new Map(idx.people.map((p) => [p.id, p.name]));
+      const title = new Map(idx.chapters.map((c) => [c.id, c.title]));
+      let chapter = '';
+      for (const e of idx.events.filter((x) => x.weight >= 2)) {
+        if (e.chapter !== chapter) console.log(`  ${title.get((chapter = e.chapter)) ?? ''}`);
+        const who = e.who.map((w) => names.get(w)).filter(Boolean).join('、');
+        console.log(`    ${e.weight === 3 ? '★' : '·'} ${e.text}${who ? `（${who}）` : ''}${e.fork ? '  ← 岔路口' : ''}`);
+      }
+      return;
+    }
+    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline <原作 id>');
   } finally {
     engine.close();
+  }
+}
+
+/** 读原作（23.3）：先估一下，然后读，打印进度。 */
+async function sourceRead(id: string) {
+  const env = await makeEngine();
+  const { engine } = env;
+  try {
+    const d = await engine.sources.get(id);
+    const ch = values.until ? (d.chapters.find((c) => c.id === values.until || c.title === values.until) ?? fail(`没有这一章：${values.until}`)) : null;
+    const params = {
+      sourceId: id,
+      ...(ch ? { until: ch.id } : {}),
+      ...(values.reread ? { rereadOtherModel: true } : {}),
+      ...(values['budget-tokens'] ? { budgetTokens: Number(values['budget-tokens']) } : {}),
+    };
+    const est = await engine.reader.estimate(params);
+    const range = (r: [number, number]) => `${r[0]}～${r[1]}`;
+    console.log(`要读 ${est.chunks} 块（${est.chars} 字），调用约 ${est.calls} 次，输入约 ${range(est.input)} token，输出约 ${range(est.output)} token`);
+    const started = Date.now();
+    await engine.reader.start(params);
+    let shown = -1;
+    for (;;) {
+      const v = await engine.reader.view(id);
+      if (v.run && v.run.done !== shown) {
+        shown = v.run.done;
+        console.log(`  读了 ${v.run.done}/${v.run.total} 块，用了 ${v.run.input + v.run.output} token`);
+      }
+      if (v.state === 'idle') {
+        const last = v.last;
+        const END = { done: '读完了', paused: '暂停了', budget: '到了预算，停下了', failed: '读完了，有块没读成', error: '出错停下了' } as const;
+        console.log(`${last ? END[last.end] : '读完了'}：一共 ${v.done}/${v.total} 块，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒${last?.message ? `；${last.message}` : ''}`);
+        for (const c of v.chunks.filter((x) => x.status === 'failed')) console.log(`  ! ${c.title}：${c.error ?? ''}`);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const idx = await engine.reader.indexView(id);
+    console.log(`人物 ${idx.people.length} 个，地点 ${idx.places.length} 个，术语 ${idx.terms.length} 个，事件 ${idx.events.length} 件`);
+  } finally {
+    await env.close();
   }
 }
 

@@ -426,6 +426,23 @@ export function storyReply(info: MockRequestInfo): string | undefined {
         characters: names.map((name) => ({ name, knows: `${name}记得最近发生的几件事（模拟 #${info.count}）` })),
       });
     }
+    case 'source_chunk':
+    case 'source_reference':
+      return sourceChunk(firstUser, info.schemaName === 'source_reference', info.count);
+    case 'source_memory_people':
+    case 'source_memory_world':
+    case 'source_memory_events':
+      return sourceMemory(firstUser, info.schemaName);
+    case 'source_volume': {
+      const v = /# 「(.+?)」各章的摘要/.exec(firstUser)?.[1] ?? '';
+      return JSON.stringify({ summary: `「${v}」的摘要：雾港里的人围着旧信和灯塔打转（模拟 #${info.count}）。` });
+    }
+    case 'source_review': {
+      // 名单里"老周"和"周叔"分成了两个人：建议合并
+      const names = [...firstUser.matchAll(/^\d+\. ([^（：\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      const merges = names.includes('老周') && names.includes('周叔') ? [{ names: ['老周', '周叔'], reason: '周叔就是老周（模拟）' }] : [];
+      return JSON.stringify({ merges, splits: [] });
+    }
     case 'story_opening': {
       const loc = /# 地点\n- ([^：\n]+)：/.exec(firstUser)?.[1] ?? LOCATIONS[0]?.name;
       const first = /# 其他角色\n## ([^\s（\n]+)/.exec(firstUser)?.[1] ?? '林夕';
@@ -514,6 +531,71 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   }
 
   return undefined;
+}
+
+/** 读原作（23.3）用的人物、地点、术语：原文里出现了才写。 */
+const SOURCE_PEOPLE = ['沈遥', '老周', '周叔', '林夕', '白鸦', '顾长风', '苏芷', '阿澈'];
+const SOURCE_PLACES = ['雾港', '旧邮局', '灯塔', '码头', '钟楼'];
+const SOURCE_TERMS = [
+  { name: '旧信', kind: '物品', description: '没有人来取的旧信（模拟）' },
+  { name: '守灯会', kind: '组织', description: '守着灯塔的人（模拟）' },
+];
+
+/** 模拟读一块原文：按原文里出现的名字写人物、地点、事件，台词从"某某说：「……」"里抄，再故意编一句原文里没有的（引擎应当丢掉）。 */
+function sourceChunk(prompt: string, reference: boolean, count: number): string {
+  const body = /# 原文\n([\s\S]*?)\n\n# 要写的/.exec(prompt)?.[1] ?? '';
+  const parts = body.split(/^〔\d+〕$/m).slice(1);
+  const heading = (t: string) => t.trim().split('\n')[0]?.trim() ?? '';
+  const present = SOURCE_PEOPLE.filter((n) => body.includes(n));
+  const people = present.map((name) => ({
+    name,
+    aliases: name === '沈遥' && body.includes('小遥') ? ['小遥'] : [],
+    facts: [`${name}出现在「${heading(parts[0] ?? body)}」`],
+    relations: name === '沈遥' && present.includes('老周') ? [{ to: '老周', relation: '邻居' }] : [],
+    changes: name === '林夕' && body.includes('离开') ? ['离开了雾港'] : [],
+  }));
+  const places = SOURCE_PLACES.filter((n) => body.includes(n)).map((name) => ({ name, description: `${name}（模拟）` }));
+  const terms = SOURCE_TERMS.filter((t) => body.includes(t.name));
+  if (reference) return JSON.stringify({ people, places, terms });
+  const events = parts.flatMap((t, i) => {
+    const who = SOURCE_PEOPLE.filter((n) => t.includes(n));
+    return [{ text: `「${heading(t)}」里发生的事`, who, where: SOURCE_PLACES.find((n) => t.includes(n)) ?? '', weight: (i % 3) + 1, fork: t.includes('决定'), part: i + 1 }];
+  });
+  const quotes = [...body.matchAll(/(\S{2,3})说：[「“]([^」”]+)[」”]/g)].map((m) => ({ speaker: m[1] ?? '', text: m[2] ?? '' }));
+  if (present[0]) quotes.push({ speaker: present[0], text: '这句话原文里没有（模拟）' });
+  return JSON.stringify({
+    people,
+    places,
+    terms,
+    events,
+    quotes,
+    parts: parts.map((t, i) => ({ part: i + 1, summary: `「${heading(t)}」的摘要（模拟 #${count}）` })),
+  });
+}
+
+/** 模拟凭记忆说一部作品：说明里写了"不知道"就说不知道。 */
+function sourceMemory(prompt: string, schema: string | null): string {
+  // 书名那一行的说明（括号里）写了"不知道这部"
+  if (/（[^）]*不知道这部[^）]*）/.test(prompt.split('\n')[1] ?? '')) return JSON.stringify({ known: false });
+  if (schema === 'source_memory_people') {
+    return JSON.stringify({
+      known: true,
+      people: [
+        { name: '星野', aliases: ['小星'], facts: ['主角，凭记忆写的（模拟）'], relations: [{ to: '月岛', relation: '搭档' }], changes: [] },
+        { name: '月岛', aliases: [], facts: ['星野的搭档（模拟）'], relations: [], changes: ['后来离开了队伍'] },
+      ],
+    });
+  }
+  if (schema === 'source_memory_world') {
+    return JSON.stringify({ known: true, places: [{ name: '天空城', description: '浮在云上的城（模拟）' }], terms: [{ name: '星核', kind: '物品', description: '城的动力（模拟）' }] });
+  }
+  return JSON.stringify({
+    known: true,
+    events: [
+      { text: '星野来到天空城', who: ['星野'], where: '天空城', weight: 2, fork: false },
+      { text: '星野决定和月岛组队', who: ['星野', '月岛'], where: '天空城', weight: 3, fork: true },
+    ],
+  });
 }
 
 /** 第一次写角色时的主角。 */

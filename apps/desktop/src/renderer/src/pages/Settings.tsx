@@ -29,7 +29,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
 import { PresetsSettings } from '../components/presets.tsx';
-import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, Toggle, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import type { SettingsTab } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
@@ -1532,6 +1532,86 @@ function SourceSettingsTab() {
             字
           </>,
         )}
+        {row(
+          '同时读几块',
+          '块和块之间互不依赖，可以几块一起读，读得快；接口限流严的话调小。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={16}
+              className="w-24"
+              value={draft.concurrency}
+              onChange={(e) => setDraft({ ...draft, concurrency: clamp(e.target.value, 1, 16) })}
+              data-testid="source-concurrency"
+            />
+            块
+          </>,
+        )}
+        {row(
+          '一块失败了重试几次',
+          '还是失败就标出来，读取页上能单独重读这一块。',
+          <>
+            <Input
+              type="number"
+              min={0}
+              max={10}
+              className="w-24"
+              value={draft.retries}
+              onChange={(e) => setDraft({ ...draft, retries: clamp(e.target.value, 0, 10) })}
+              data-testid="source-retries"
+            />
+            次
+          </>,
+        )}
+        {row(
+          '读一次最多用多少',
+          '到了就停，之后可以接着读。token 算输入加输出；钱按「读原作」那个模型在接入点里填的单价和币种算，没填单价时只看 token。0 是不限。开始读之前也能单独改这一次的。',
+          <>
+            <Input
+              type="number"
+              min={0}
+              step={10}
+              className="w-24"
+              value={Math.round(draft.budgetTokens / 10_000)}
+              onChange={(e) => setDraft({ ...draft, budgetTokens: Math.max(0, Math.round(Number(e.target.value) || 0)) * 10_000 })}
+              data-testid="source-budget-tokens"
+            />
+            万 token，钱
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              className="w-24"
+              value={draft.budgetMoney}
+              onChange={(e) => setDraft({ ...draft, budgetMoney: Math.max(0, Number(e.target.value) || 0) })}
+              data-testid="source-budget-money"
+            />
+          </>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">合并人物</div>
+        {row(
+          '读完以后让 AI 复核人物',
+          '引擎按名字和称呼把同一个人并在一起；复核时把人物名单交给模型（一次调用），问哪些其实是同一个人、哪些被错并了。原作的人物页上也能手动合并、拆开。',
+          <Toggle checked={draft.review} onChange={(v) => setDraft({ ...draft, review: v })} label="读完以后让 AI 复核人物" testId="source-review" />,
+        )}
+        <div>
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <div className="text-sm font-medium">不参与合并的泛称</div>
+              <p className="mt-1 text-xs leading-relaxed text-faint">两个人都被叫"师父""大哥"，不能因此算成同一个人。用顿号、逗号或者换行隔开。</p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={JSON.stringify(draft.genericNames) === JSON.stringify(SOURCE_DEFAULTS.genericNames)}
+              onClick={() => setDraft({ ...draft, genericNames: SOURCE_DEFAULTS.genericNames })}
+            >
+              恢复默认
+            </Button>
+          </div>
+          <GenericNames value={draft.genericNames} onChange={(genericNames) => setDraft({ ...draft, genericNames })} />
+        </div>
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(SOURCE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SOURCE_DEFAULTS)}>
             恢复默认
@@ -1542,6 +1622,28 @@ function SourceSettingsTab() {
         </div>
       </Card>
     </div>
+  );
+}
+
+/** 泛称的表：自己记着正在打的字，打完一个词再拆成列表。 */
+function GenericNames({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(value.join('、'));
+  const joined = value.join('、');
+  const parse = (t: string) => [...new Set(t.split(/[、，,;；\s]+/).map((x) => x.trim()).filter(Boolean))];
+  // 外面换了（恢复默认）就跟着换
+  useEffect(() => {
+    setText((cur) => (parse(cur).join('、') === joined ? cur : joined));
+  }, [joined]);
+  return (
+    <Textarea
+      className="mt-2 min-h-24 text-xs leading-relaxed"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parse(e.target.value));
+      }}
+      data-testid="source-generic"
+    />
   );
 }
 

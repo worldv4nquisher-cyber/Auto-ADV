@@ -58,6 +58,7 @@ import type {
   EndpointView,
   GenesisChunk,
   ObserverChunk,
+  SourceReadView,
   WorldDetail,
   WorldSummary,
   EngineContract,
@@ -84,6 +85,7 @@ import type {
 } from './api.ts';
 import { AssetService } from './assets/service.ts';
 import { CardService } from './compat/cards.ts';
+import { SourceReader } from './sources/reader.ts';
 import { SourceService } from './sources/service.ts';
 import { SourceStore } from './sources/store.ts';
 import { VoiceService } from './voice/service.ts';
@@ -155,6 +157,8 @@ export interface EngineOptions {
   timeoutMs?: number;
   /** 素材生成失败后重试的基础等待时间，默认 2 秒（测试里调小）。 */
   assetRetryBaseMs?: number;
+  /** 读原作时一块失败后重试的基础等待时间，默认 1.5 秒（测试里调小）。 */
+  sourceRetryBaseMs?: number;
   /** 内置曲库的文件夹（里面有 manifest.json，18.7）。不给就没有内置曲库。 */
   builtinBgmDir?: string;
 }
@@ -175,6 +179,7 @@ export class Engine {
   readonly voice: VoiceService;
   readonly cards: CardService;
   readonly sources: SourceService;
+  readonly reader: SourceReader;
   /** 导入世界包一个一个来。 */
   private readonly importQueue = new SerialQueue();
 
@@ -213,9 +218,18 @@ export class Engine {
         await this.assets.uploadSprite(worldId, `sprite/${characterId}/neutral`, file);
       },
     });
+    const sourceStore = new SourceStore(path.join(opts.dataDir, 'sources'));
+    this.reader = new SourceReader({
+      store: sourceStore,
+      gateway: this.gateway,
+      settings: this.settings,
+      calls: this.calls,
+      retryBaseMs: opts.sourceRetryBaseMs,
+    });
     this.sources = new SourceService({
-      store: new SourceStore(path.join(opts.dataDir, 'sources')),
+      store: sourceStore,
       settings: async () => (await this.settings.get()).sources,
+      reader: this.reader,
     });
     this.assets.onRefresh = (worldId) => this.voice.invalidate(worldId);
     this.play.onView = (worldId, v) => {
@@ -249,6 +263,7 @@ export class Engine {
     this.genesis.abortAll();
     this.assets.dispose();
     this.play.dispose();
+    this.reader.dispose();
     this.calls.close();
   }
 
@@ -1442,6 +1457,16 @@ export class Engine {
       editSourceChapters: (p) => this.sources.edit(p.id, p.op),
       updateSource: (p) => this.sources.update(p.id, p),
       deleteSource: (p) => this.sources.delete(p.id),
+      getSourceRead: (p) => this.reader.view(p.sourceId),
+      estimateSourceRead: (p) => this.reader.estimate(p),
+      startSourceRead: (p) => this.reader.start(p),
+      stopSourceRead: (p) => this.reader.stop(p.sourceId),
+      watchSourceRead: (p, ctx) =>
+        fromCallback<{ type: 'view'; view: SourceReadView }, void>((emit) => this.reader.watch(p.sourceId, (view) => emit({ type: 'view', view }), ctx.signal)),
+      getSourceIndex: (p) => this.reader.indexView(p.sourceId),
+      getSourcePerson: (p) => this.reader.person(p.sourceId, p.personId),
+      editSourcePeople: (p) => this.reader.editPeople(p.sourceId, p.edit),
+      reviewSourcePeople: (p) => this.reader.review(p.sourceId),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),

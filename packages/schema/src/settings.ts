@@ -56,7 +56,7 @@ export const Endpoint = z.object({
 export type Endpoint = z.infer<typeof Endpoint>;
 
 /** 引擎里的模型职责。见 docs/ARCHITECTURE.md 7.2。 */
-export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'worldgen', 'critic'] as const;
+export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'worldgen', 'critic', 'reader'] as const;
 export const RoleId = z.enum(ROLE_IDS);
 export type RoleId = z.infer<typeof RoleId>;
 
@@ -68,6 +68,7 @@ export const ROLE_LABELS: Record<RoleId, { name: string; hint: string }> = {
   archivist: { name: '书记', hint: '写摘要、更新记忆，便宜模型即可' },
   worldgen: { name: '创世', hint: '一键生成世界，建议用强模型' },
   critic: { name: '审校', hint: '检查设定矛盾，可关闭' },
+  reader: { name: '读原作', hint: '读原作库里的长篇，抽人物、事件和台词；调用次数多，建议用便宜、上下文长的模型' },
 };
 
 export const RoleRoute = z.object({
