@@ -2211,3 +2211,149 @@ html[data-motion='reduced'] *::after {
       0 0 26px -10px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
   }
 }
+
+/* 原作库（M6 第 2 步）：书脊、原作卡片、章节列表、原文 */
+@layer components {
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    color: var(--color-muted);
+    transition:
+      background-color 0.2s,
+      color 0.2s;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--color-fg);
+  }
+  .icon-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  /* 书脊：颜色跟着书名走；左边一道暗的装订折痕，顶上很淡的一层光，底下往暗处平滑地过渡 */
+  .source-spine {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 46px;
+    height: 64px;
+    border-radius: 5px 9px 9px 5px;
+    background:
+      linear-gradient(90deg, rgb(0 0 0 / 0.26) 0 5px, rgb(0 0 0 / 0.08) 5px 7px, transparent 7px),
+      linear-gradient(165deg, oklch(0.66 0.11 var(--spine-h)), oklch(0.36 0.08 calc(var(--spine-h) + 40)));
+    box-shadow:
+      inset 0 12px 16px -12px rgb(255 255 255 / 0.3),
+      inset 0 -16px 20px -16px rgb(0 0 0 / 0.45),
+      0 8px 18px -10px rgb(0 0 0 / 0.7),
+      0 0 26px -10px oklch(0.62 0.12 var(--spine-h) / calc(0.8 * var(--glow)));
+  }
+  .source-spine span {
+    padding-left: 5px;
+    font: 600 19px/1 var(--font-serif);
+    color: rgb(255 255 255 / 0.88);
+    text-shadow: 0 1px 6px rgb(0 0 0 / 0.35);
+  }
+  /* 只有作品名：没有书，只有一个淡淡的影子 */
+  .source-spine-ghost {
+    background: radial-gradient(130% 90% at 30% 12%, oklch(0.72 0.09 var(--spine-h) / 0.22), oklch(0.6 0.08 var(--spine-h) / 0.05) 72%);
+    box-shadow:
+      inset 0 12px 16px -12px rgb(255 255 255 / 0.12),
+      inset 0 -16px 20px -16px oklch(0.6 0.1 var(--spine-h) / 0.35);
+  }
+  .source-spine-ghost span {
+    padding-left: 0;
+    color: oklch(0.82 0.07 var(--spine-h));
+  }
+
+  .source-card {
+    display: flex;
+    gap: 14px;
+    padding: 14px;
+    border-radius: 18px;
+    text-align: left;
+    background: rgb(255 255 255 / 0.035);
+    box-shadow: var(--edge-sm);
+    transition:
+      background-color 0.2s,
+      box-shadow 0.3s;
+  }
+  .source-card:hover {
+    background: rgb(255 255 255 / 0.06);
+    box-shadow:
+      var(--edge-sm),
+      0 0 30px -12px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+  }
+
+  /* 章节列表的一行；选中的带强调色的光，跳过的变淡 */
+  .ch-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 5px 8px 5px 10px;
+    border-radius: 10px;
+    text-align: left;
+    transition: background-color 0.15s;
+  }
+  .ch-row:hover {
+    background: rgb(255 255 255 / 0.045);
+  }
+  .ch-row[data-on='true'] {
+    background: color-mix(in oklab, var(--color-accent) 14%, rgb(255 255 255 / 0.04));
+    box-shadow: inset 0 -12px 18px -14px color-mix(in oklab, var(--color-accent) 60%, transparent);
+  }
+  .ch-row[data-skip='true'] .ch-title {
+    color: var(--color-faint);
+    text-decoration: line-through;
+    text-decoration-color: rgb(255 255 255 / 0.25);
+  }
+  .ch-volume {
+    min-height: 34px;
+    padding: 10px 6px 2px 12px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: var(--color-faint);
+  }
+
+  /* 原文：每一行左边悬停时出现"从这里拆开" */
+  .ch-text {
+    font: 15px/1.95 var(--font-serif);
+    color: rgb(255 255 255 / 0.84);
+  }
+  .ch-line {
+    position: relative;
+    padding: 1px 0 1px 36px;
+    border-radius: 6px;
+  }
+  .ch-line-gap {
+    height: 0.8em;
+  }
+  .ch-split {
+    position: absolute;
+    top: 50%;
+    left: 4px;
+    translate: 0 -50%;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .ch-line:hover {
+    background: rgb(255 255 255 / 0.025);
+  }
+  .ch-line:hover .ch-split,
+  .ch-split:focus-visible {
+    opacity: 1;
+  }
+  .ch-cut {
+    margin: 8px 0 8px 36px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--color-accent) 10%, rgb(255 255 255 / 0.03));
+    box-shadow: var(--edge-sm);
+    font-family: var(--font-sans);
+  }
+}

@@ -19,6 +19,13 @@ import type {
   CompatSettings,
   StorySettings,
   StorySettingsPatch,
+  SourceChapter,
+  SourceFormat,
+  SourceKind,
+  SourceManifest,
+  SourceRole,
+  SourceSettings,
+  TextEncoding,
   Capabilities,
   ImageTemplates,
   MediaRoleId,
@@ -102,6 +109,8 @@ export interface SettingsView {
   story: StorySettings;
   /** 角色卡（23.7）：导入时怎么整理、卡片的图怎么用，导出的默认格式。 */
   compat: CompatSettings;
+  /** 原作库（23.8）：字数和文件的上限、分块大小。 */
+  sources: SourceSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -673,6 +682,82 @@ export type CardFileInfo =
       titles: string[];
     };
 
+/** 原作库里的一部原作（23.2）。 */
+export interface SourceSummary {
+  id: string;
+  title: string;
+  author: string;
+  note: string;
+  kind: SourceKind;
+  /** 字数（整理以后）。 */
+  chars: number;
+  files: number;
+  chapters: number;
+  /** 跳过的章节（不抽取）。 */
+  skipped: number;
+  volumes: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SourceDetail {
+  summary: SourceSummary;
+  manifest: SourceManifest;
+  chapters: SourceChapter[];
+  /** 章节手改过（能「重新认章节」回到自动认出来的样子）。 */
+  edited: boolean;
+  /** 按现在的章节和块大小切成几块（23.3）。 */
+  chunks: { count: number; chars: number; size: number };
+}
+
+/** 导入前看一眼一个文件：认出来的格式、编码、章节，开头一段文字（看是不是乱码）。 */
+export interface SourceFileInfo {
+  file: string;
+  name: string;
+  format?: SourceFormat;
+  size: number;
+  /** 这次按什么编码读的。 */
+  encoding?: TextEncoding;
+  /** 自动认出来的编码。 */
+  detected?: TextEncoding;
+  /** 看起来像乱码（编码多半不对，换一个试试）。 */
+  garbled: boolean;
+  chars: number;
+  chapters: number;
+  volumes: number;
+  /** 前几章的名字。 */
+  titles: string[];
+  /** 开头一段文字。 */
+  sample: string;
+  /** 从文件名或者文件里猜的书名、作者。 */
+  title: string;
+  author: string;
+  error?: string;
+}
+
+export interface ImportSourceParams {
+  /** 接在这部原作后面；不给就新建一部。 */
+  sourceId?: string;
+  /** 新建时的书名（不给用第一个文件猜的）。 */
+  title?: string;
+  author?: string;
+  /** 一句说明：哪一部、什么版本。 */
+  note?: string;
+  /** 按这个顺序接起来。 */
+  files?: { file: string; encoding?: TextEncoding; role?: SourceRole }[];
+  /** 贴进来的一段文字（默认当设定资料）。 */
+  text?: { content: string; title: string; role?: SourceRole };
+}
+
+/** 改章节：改名、改卷名、和下一章合并、在某一行拆开、跳过、回到自动认出来的样子。 */
+export type SourceChapterOp =
+  | { kind: 'rename'; chapterId: string; title: string }
+  | { kind: 'renameVolume'; from: string; to: string }
+  | { kind: 'merge'; chapterId: string }
+  | { kind: 'split'; chapterId: string; at: number; title?: string }
+  | { kind: 'skip'; chapterIds: string[]; skip: boolean }
+  | { kind: 'reset' };
+
 export interface ImportCardsParams {
   /** 角色卡（PNG / JSON / CharX）和世界书 JSON 的完整路径；可以几张卡一起导。 */
   files: string[];
@@ -1117,6 +1202,8 @@ export type EngineContract = {
   saveStorySettings: Unary<{ settings: Partial<StorySettings> }, void>;
   /** 角色卡设置（23.7）：只给要改的项也行。 */
   saveCompatSettings: Unary<{ settings: Partial<CompatSettings> }, void>;
+  /** 原作设置（23.8）：只给要改的项也行。 */
+  saveSourceSettings: Unary<{ settings: Partial<SourceSettings> }, void>;
   /** 这个世界一共花了多少（20.8）。 */
   worldUsage: Unary<{ worldId: string }, WorldUsage>;
   /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
@@ -1173,6 +1260,18 @@ export type EngineContract = {
   exportLorebook: Unary<{ worldId: string; file: string; ids?: string[] }, { file: string; entries: number }>;
   /** 所有角色卡（主角除外）和全局设定打成一个 zip。 */
   exportCards: Unary<{ worldId: string; file: string }, { file: string; cards: number }>;
+  /** 原作库（23.2）：最近改过的在前。 */
+  listSources: Unary<void, SourceSummary[]>;
+  /** 导入前看一眼文件（encodings：按文件路径手动指定的编码）。只在本地处理，不调模型。 */
+  inspectSourceFiles: Unary<{ files: string[]; encodings?: Record<string, TextEncoding> }, SourceFileInfo[]>;
+  /** 新建一部原作（文件、贴的文字，或者只有作品名），或者接在已有的原作后面。 */
+  importSource: Unary<ImportSourceParams, SourceDetail>;
+  getSource: Unary<{ id: string }, SourceDetail>;
+  /** 一章的文字。 */
+  getSourceChapter: Unary<{ id: string; chapterId: string }, { chapter: SourceChapter; text: string }>;
+  editSourceChapters: Unary<{ id: string; op: SourceChapterOp }, SourceDetail>;
+  updateSource: Unary<{ id: string; title?: string; author?: string; note?: string }, SourceDetail>;
+  deleteSource: Unary<{ id: string }, void>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */

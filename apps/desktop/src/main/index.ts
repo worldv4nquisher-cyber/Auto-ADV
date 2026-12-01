@@ -316,6 +316,21 @@ ipcMain.handle('dialog:pickCards', async (event, title: unknown, lorebook: unkno
   return r.canceled ? [] : r.filePaths;
 });
 
+/** 选原作的文件（23.2）：可以几个，按选的顺序接起来。 */
+ipcMain.handle('dialog:pickSources', async (event, title: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.OpenDialogOptions = {
+    title: typeof title === 'string' ? title : '选择原作的文件',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '小说和资料（txt、epub、Markdown、HTML）', extensions: ['txt', 'epub', 'md', 'markdown', 'html', 'htm', 'xhtml'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? [] : r.filePaths;
+});
+
 const SAVE_KINDS: Record<string, Electron.FileFilter> = {
   png: { name: 'PNG 角色卡', extensions: ['png'] },
   json: { name: 'JSON', extensions: ['json'] },

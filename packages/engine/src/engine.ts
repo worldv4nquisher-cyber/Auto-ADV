@@ -25,6 +25,7 @@ import {
   ShareSettings,
   AppearanceSettings,
   CompatSettings,
+  SourceSettings,
   StorySettings,
   StorySettingsPatch,
   mergeStorySettings,
@@ -83,6 +84,8 @@ import type {
 } from './api.ts';
 import { AssetService } from './assets/service.ts';
 import { CardService } from './compat/cards.ts';
+import { SourceService } from './sources/service.ts';
+import { SourceStore } from './sources/store.ts';
 import { VoiceService } from './voice/service.ts';
 import { estimateAssets } from './assets/estimate.ts';
 import { estimateGenesisText, type StepModel } from './genesis/estimate.ts';
@@ -171,6 +174,7 @@ export class Engine {
   readonly assets: AssetService;
   readonly voice: VoiceService;
   readonly cards: CardService;
+  readonly sources: SourceService;
   /** 导入世界包一个一个来。 */
   private readonly importQueue = new SerialQueue();
 
@@ -208,6 +212,10 @@ export class Engine {
         await this.assets.refresh(worldId);
         await this.assets.uploadSprite(worldId, `sprite/${characterId}/neutral`, file);
       },
+    });
+    this.sources = new SourceService({
+      store: new SourceStore(path.join(opts.dataDir, 'sources')),
+      settings: async () => (await this.settings.get()).sources,
     });
     this.assets.onRefresh = (worldId) => this.voice.invalidate(worldId);
     this.play.onView = (worldId, v) => {
@@ -261,6 +269,7 @@ export class Engine {
       appearance: s.appearance,
       story: s.story,
       compat: s.compat,
+      sources: s.sources,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -424,6 +433,11 @@ export class Engine {
   /** 角色卡设置（23.7）：只给要改的项也行。 */
   async saveCompatSettings(settings: Partial<CompatSettings>): Promise<void> {
     await this.settings.update((s) => ({ ...s, compat: CompatSettings.parse({ ...s.compat, ...settings }) }));
+  }
+
+  /** 原作设置（23.8）：只给要改的项也行。 */
+  async saveSourceSettings(settings: Partial<SourceSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, sources: SourceSettings.parse({ ...s.sources, ...settings }) }));
   }
 
   /** 画一张小图试试图像职责。 */
@@ -1384,6 +1398,7 @@ export class Engine {
       saveAppearance: (p) => this.saveAppearance(p.settings),
       saveStorySettings: (p) => this.saveStorySettings(p.settings),
       saveCompatSettings: (p) => this.saveCompatSettings(p.settings),
+      saveSourceSettings: (p) => this.saveSourceSettings(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
@@ -1419,6 +1434,14 @@ export class Engine {
       exportCard: (p, ctx) => this.exportCard(p, ctx),
       exportLorebook: (p) => (assertWorldId(p.worldId), this.cards.exportLorebook(p)),
       exportCards: (p) => (assertWorldId(p.worldId), this.cards.exportCards(p)),
+      listSources: () => this.sources.list(),
+      inspectSourceFiles: (p) => this.sources.inspect(p.files, p.encodings),
+      importSource: (p) => this.sources.import(p),
+      getSource: (p) => this.sources.get(p.id),
+      getSourceChapter: (p) => this.sources.chapter(p.id, p.chapterId),
+      editSourceChapters: (p) => this.sources.edit(p.id, p.op),
+      updateSource: (p) => this.sources.update(p.id, p),
+      deleteSource: (p) => this.sources.delete(p.id),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),

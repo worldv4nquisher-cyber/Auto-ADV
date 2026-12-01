@@ -2,9 +2,10 @@
  * 命令面板（22.7）：Ctrl+K 或者点标题栏的搜索框打开。找世界、角色、地点，或者直接跳到某一页、某个设置。
  * 输入就筛，↑↓ 选，回车打开，Esc 关。
  */
-import type { WorldDetail, WorldSummary } from '@auto-adv/engine/api';
+import type { SourceSummary, WorldDetail, WorldSummary } from '@auto-adv/engine/api';
 import {
   BookOpen,
+  BookOpenText,
   CirclePlay,
   Cog,
   FlaskConical,
@@ -31,8 +32,8 @@ import { WorldThumb } from './world-art.tsx';
 /** 快捷键里的修饰键：Mac 上是 ⌘，别的系统是 Ctrl。 */
 export const MOD_KEY = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl';
 
-type Group = '命令' | '世界' | '角色' | '地点';
-const GROUPS: Group[] = ['命令', '世界', '角色', '地点'];
+type Group = '命令' | '世界' | '原作' | '角色' | '地点';
+const GROUPS: Group[] = ['命令', '世界', '原作', '角色', '地点'];
 
 interface Item {
   id: string;
@@ -56,6 +57,7 @@ const SETTINGS: { tab: SettingsTab; label: string; keywords: string }[] = [
   { tab: 'editor', label: '编辑器设置', keywords: '自动锁 过期 剧情图 吸附' },
   { tab: 'story', label: '剧情设置', keywords: '设定集 关键词 递归 世界书 上下文' },
   { tab: 'cards', label: '角色卡设置', keywords: 'sillytavern 酒馆 角色卡 世界书 导入 导出 png charx' },
+  { tab: 'sources', label: '原作设置', keywords: '同人 小说 txt epub 字数 分块' },
   { tab: 'appearance', label: '外观', keywords: '玻璃 模糊 光晕 颗粒 动效 指针 主题' },
   { tab: 'share', label: '分享设置', keywords: '导出 导入 advworld' },
   { tab: 'about', label: '关于', keywords: '版本 许可 开源' },
@@ -128,6 +130,19 @@ function PaletteBody({ onClose, worlds }: { onClose: () => void; worlds: WorldSu
     };
   }, [currentId]);
 
+  // 原作库：打开面板时取一次
+  const [sources, setSources] = useState<SourceSummary[]>([]);
+  useEffect(() => {
+    let stale = false;
+    engine
+      .call('listSources')
+      .then((s) => !stale && setSources(s))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, []);
+
   useEffect(() => {
     input.current?.focus();
   }, []);
@@ -152,6 +167,10 @@ function PaletteBody({ onClose, worlds }: { onClose: () => void; worlds: WorldSu
       }
     }
     out.push({ id: 'cmd:home', group: '命令', label: '所有世界', keywords: '主页 首页 home', icon: LibraryBig, route: { page: 'home' } });
+    out.push({ id: 'cmd:sources', group: '命令', label: '原作库', keywords: '同人 小说 txt epub 导入', icon: BookOpenText, route: { page: 'sources' } });
+    for (const s of sources) {
+      out.push({ id: `source:${s.id}`, group: '原作', label: s.title, hint: s.author, keywords: s.note, icon: BookOpenText, route: { page: 'source', sourceId: s.id } });
+    }
     out.push({ id: 'cmd:playground', group: '命令', label: '调试台', keywords: '对话 测试 模型', icon: FlaskConical, route: { page: 'playground' } });
     out.push({ id: 'cmd:logs', group: '命令', label: '调用日志', keywords: '花费 用量 token', icon: ScrollText, route: { page: 'logs' } });
     for (const s of SETTINGS) {
@@ -217,12 +236,12 @@ function PaletteBody({ onClose, worlds }: { onClose: () => void; worlds: WorldSu
       }
     }
     return out;
-  }, [worlds, current, detail]);
+  }, [worlds, current, detail, sources]);
 
   const shown = useMemo(() => {
     const q = query.trim();
     // 没输入时每组只放几条：最常用的命令、最近的世界、开着的世界里的角色
-    const caps: Record<Group, number> = q ? { 命令: 8, 世界: 6, 角色: 8, 地点: 6 } : { 命令: 6, 世界: 5, 角色: 6, 地点: 0 };
+    const caps: Record<Group, number> = q ? { 命令: 8, 世界: 6, 原作: 5, 角色: 8, 地点: 6 } : { 命令: 6, 世界: 5, 原作: 0, 角色: 6, 地点: 0 };
     return GROUPS.flatMap((g) =>
       items
         .filter((it) => it.group === g)

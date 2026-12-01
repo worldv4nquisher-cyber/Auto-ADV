@@ -13,6 +13,7 @@ import { useRouter } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
 import { Modal } from '../pages/WorldEditor.tsx';
 import { CARD_FILE_RE, CardImportDialog, exportAllCards } from './cards.tsx';
+import { SOURCE_FILE_RE, SourceImportDialog } from './sources.tsx';
 import { Badge, Button, cx, Input, Spinner, useToast } from './ui.tsx';
 
 /** 世界本身总是带的部分（对话框里写给你看）。 */
@@ -163,6 +164,7 @@ export function usePackageImport() {
 export function PackageImportProvider({ children }: { children: ReactNode }) {
   const [file, setFile] = useState<string | null>(null);
   const [cards, setCards] = useState<string[] | null>(null);
+  const [sources, setSources] = useState<string[] | null>(null);
   const { navigate } = useRouter();
   /** 一组文件：有世界包就导入世界包（一次一个），不然都交给角色卡导入。 */
   const route = useCallback((files: string[]) => {
@@ -190,7 +192,7 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // 把 .advworld、角色卡、世界书拖进窗口。别的文件拖进来什么都不做（不然窗口会跳去打开那个文件）
+  // 把 .advworld、角色卡、世界书、原作（txt、epub……）拖进窗口。别的文件拖进来什么都不做（不然窗口会跳去打开那个文件）
   useEffect(() => {
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
@@ -200,8 +202,15 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
       e.preventDefault();
       const files = [...e.dataTransfer.files];
       const pkg = files.find((x) => new RegExp(`\\.${WORLD_PACKAGE_EXT}$`, 'i').test(x.name));
-      const paths = (pkg ? [pkg] : files.filter((x) => CARD_FILE_RE.test(x.name))).map((x) => window.autoAdv?.pathOfFile(x) ?? '').filter(Boolean);
-      route(paths);
+      const pathOf = (list: File[]) => list.map((x) => window.autoAdv?.pathOfFile(x) ?? '').filter(Boolean);
+      const cardFiles = files.filter((x) => CARD_FILE_RE.test(x.name));
+      // 没有世界包和角色卡、只有小说之类的文件：交给原作导入
+      if (!pkg && !cardFiles.length) {
+        const texts = pathOf(files.filter((x) => SOURCE_FILE_RE.test(x.name)));
+        if (texts.length) setSources(texts);
+        return;
+      }
+      route(pathOf(pkg ? [pkg] : cardFiles));
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -221,6 +230,15 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
           files={cards}
           onClose={() => setCards(null)}
           onImported={(r) => navigate({ page: 'world', worldId: r.worldId, reload: Date.now() })}
+        />
+      )}
+      {sources && (
+        <SourceImportDialog
+          key={sources.join('|')}
+          mode="files"
+          files={sources}
+          onClose={() => setSources(null)}
+          onImported={(d) => navigate({ page: 'source', sourceId: d.manifest.id })}
         />
       )}
     </ImportContext.Provider>

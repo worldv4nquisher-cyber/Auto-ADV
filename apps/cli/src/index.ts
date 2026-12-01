@@ -14,6 +14,7 @@ import {
   type PathEvent,
   type PlayRef,
   runTranscript,
+  type SourceDetail,
   totalCost,
 } from '@auto-adv/engine';
 import {
@@ -80,6 +81,16 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
   lorebook export <世界>   设定集导出成 SillyTavern 的世界书 JSON
       --out <文件>         默认 ./<世界 id>.lorebook.json
 
+  source import <文件...>  把原作（txt / epub / Markdown / HTML，几个文件按顺序接起来）导入 --data-dir 的原作库
+      --title <书名>       默认从第一个文件猜
+      --author <作者>
+      --encoding <编码>    txt 等文本文件的编码：utf-8、gb18030、big5、utf-16le、utf-16be；不给自动认
+      --reference          这几个文件是设定资料（不是正文）
+      --source <原作 id>   接在这部原作后面，不新建
+  source name <作品名>     只有作品名的原作（--note 写一句是哪一部、什么版本）
+  source list              列出原作库
+  source show <原作 id>    看一部原作的章节和切块
+
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
   --key <密钥>             也可以用环境变量 AUTO_ADV_API_KEY
@@ -120,6 +131,11 @@ const { positionals, values } = parseArgs({
     image: { type: 'string' },
     format: { type: 'string' },
     lore: { type: 'string' },
+    author: { type: 'string' },
+    encoding: { type: 'string' },
+    reference: { type: 'boolean' },
+    source: { type: 'string' },
+    note: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -226,6 +242,10 @@ async function main() {
     }
     case 'lorebook': {
       await lorebookCommand();
+      return;
+    }
+    case 'source': {
+      await sourceCommand();
       return;
     }
     default:
@@ -382,6 +402,65 @@ async function lorebookCommand() {
       return;
     }
     fail('用法：lorebook import <文件> --world <世界 id> 或者 lorebook export <世界>');
+  } finally {
+    engine.close();
+  }
+}
+
+const TEXT_ENCODINGS = ['utf-8', 'gb18030', 'big5', 'utf-16le', 'utf-16be'] as const;
+const SOURCE_KINDS = { novel: '长篇', reference: '设定资料', name: '只有作品名' } as const;
+
+async function sourceCommand() {
+  const [sub, ...args] = rest;
+  const engine = plainEngine();
+  const show = (d: SourceDetail) => {
+    const s = d.summary;
+    console.log(`「${s.title}」${s.author ? ` ${s.author}` : ''}（id：${s.id}）：${SOURCE_KINDS[s.kind]}，${s.chars} 字，${s.chapters} 章${s.skipped ? `（跳过 ${s.skipped} 章）` : ''}，切成 ${d.chunks.count} 块`);
+  };
+  try {
+    if (sub === 'import') {
+      if (!args.length) fail('缺少要导入的文件');
+      const encoding = oneOf(values.encoding, TEXT_ENCODINGS, '--encoding');
+      const files = args.map((f) => path.resolve(f));
+      for (const info of await engine.sources.inspect(files, encoding ? Object.fromEntries(files.map((f) => [f, encoding])) : {})) {
+        if (info.error) fail(`「${info.name}」：${info.error}`);
+        console.log(
+          `${info.name}：${info.format}${info.encoding ? `，${info.encoding}` : ''}，${info.chars} 字，${info.chapters} 章${info.volumes ? `、${info.volumes} 卷` : ''}${info.garbled ? '（看起来像乱码，用 --encoding 换个编码试试）' : ''}`,
+        );
+      }
+      const role = values.reference ? 'reference' : 'story';
+      const d = await engine.sources.import({
+        ...(values.source ? { sourceId: values.source } : {}),
+        ...(values.title ? { title: values.title } : {}),
+        ...(values.author ? { author: values.author } : {}),
+        ...(values.note ? { note: values.note } : {}),
+        files: files.map((file) => ({ file, role, ...(encoding ? { encoding } : {}) })),
+      });
+      show(d);
+      return;
+    }
+    if (sub === 'name') {
+      const title = args.join(' ').trim() || fail('缺少作品名');
+      show(await engine.sources.import({ title, ...(values.author ? { author: values.author } : {}), ...(values.note ? { note: values.note } : {}) }));
+      return;
+    }
+    if (sub === 'list') {
+      const list = await engine.sources.list();
+      if (!list.length) console.log('原作库是空的');
+      for (const s of list) console.log(`${s.id}  「${s.title}」${s.author ? ` ${s.author}` : ''}  ${SOURCE_KINDS[s.kind]}  ${s.chars} 字  ${s.chapters} 章`);
+      return;
+    }
+    if (sub === 'show') {
+      const d = await engine.sources.get(args[0] ?? fail('缺少原作 id'));
+      show(d);
+      let volume = '';
+      for (const c of d.chapters) {
+        if (c.volume && c.volume !== volume) console.log(`  ${(volume = c.volume)}`);
+        console.log(`    ${c.skip ? '（跳过）' : ''}${c.title}  ${c.end - c.start} 字${c.role === 'reference' ? '  设定资料' : ''}`);
+      }
+      return;
+    }
+    fail('用法：source import <文件...>、source name <作品名>、source list、source show <原作 id>');
   } finally {
     engine.close();
   }

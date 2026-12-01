@@ -4,6 +4,7 @@ import { AssetSettings, MediaRoute } from './assets.ts';
 import { GenesisSettings } from './genesis-options.ts';
 import { UserPreset } from './presets.ts';
 import { ShareSettings } from './share.ts';
+import { SourceSettings } from './source.ts';
 
 /** 某个接入点上某个模型的价格，单位：每百万 token。 */
 export const ModelPricing = z.object({
@@ -178,6 +179,8 @@ export const AppSettings = z.object({
   story: StorySettings.prefault({}),
   /** SillyTavern 角色卡（23.7）。 */
   compat: CompatSettings.prefault({}),
+  /** 原作库（23.8）：字数和文件的上限、分块大小。 */
+  sources: SourceSettings.prefault({}),
   /** 外观（22.6）：界面的材质和光晕。读不懂的项用默认值。 */
   appearance: z.unknown().optional().transform(parseAppearance),
   /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */

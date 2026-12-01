@@ -22,6 +22,7 @@ import {
   type RoleId,
   type RoleRoute,
   ShareSettings,
+  SourceSettings,
   StorySettings,
   type VoiceDef,
 } from '@auto-adv/schema';
@@ -59,6 +60,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
               { value: 'editor', label: '编辑器' },
               { value: 'story', label: '剧情' },
               { value: 'cards', label: '角色卡' },
+              { value: 'sources', label: '原作' },
               { value: 'appearance', label: '外观' },
               { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
@@ -75,6 +77,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
         {tab === 'editor' && <EditorSettingsTab />}
         {tab === 'story' && <StorySettingsTab />}
         {tab === 'cards' && <CompatSettingsTab />}
+        {tab === 'sources' && <SourceSettingsTab />}
         {tab === 'appearance' && <AppearanceTab />}
         {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
@@ -1435,6 +1438,105 @@ function StorySettingsTab() {
             恢复默认
           </Button>
           <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="story-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const SOURCE_DEFAULTS = SourceSettings.parse({});
+
+/** 原作（23.8）：导入的上限、分块大小。抽取、同人的设置在后面几步加。 */
+function SourceSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<SourceSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.sources);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: SourceSettings) => {
+    try {
+      await engine.call('saveSourceSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存原作设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.sources);
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
+  const row = (title: string, hint: string, input: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">{input}</div>
+    </div>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">同人用的原作（侧栏「原作」）：导入时整理、分章，读的时候切块。原作库是整个应用共用的，没有世界一层。</p>
+      <Card className="space-y-5 p-5" data-testid="source-settings">
+        <div className="text-xs font-medium text-muted">导入</div>
+        {row(
+          '一部原作最多多少字',
+          '超过就不导入。长篇连载动辄几百万字，读一遍要花不少钱，可以先只导入要用的几卷。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={5000}
+              className="w-24"
+              value={Math.round(draft.maxChars / 10_000)}
+              onChange={(e) => setDraft({ ...draft, maxChars: clamp(e.target.value, 1, 5000) * 10_000 })}
+              data-testid="source-max-chars"
+            />
+            万字
+          </>,
+        )}
+        {row(
+          '一个文件最大多少',
+          '太大的文件多半不是小说（比如带了很多图的 epub）。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={2048}
+              className="w-24"
+              value={draft.maxFileMB}
+              onChange={(e) => setDraft({ ...draft, maxFileMB: clamp(e.target.value, 1, 2048) })}
+              data-testid="source-max-file"
+            />
+            MB
+          </>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">读取</div>
+        {row(
+          '分块大小',
+          '读原作时每次交给模型多少字。块大，调用次数少，但每块里的细节容易漏；块小反过来。改了以后只重读内容变了的块。',
+          <>
+            <Input
+              type="number"
+              min={2000}
+              max={50000}
+              step={1000}
+              className="w-24"
+              value={draft.chunkSize}
+              onChange={(e) => setDraft({ ...draft, chunkSize: clamp(e.target.value, 2000, 50_000) })}
+              data-testid="source-chunk-size"
+            />
+            字
+          </>,
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(SOURCE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SOURCE_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="source-settings-save">
             保存
           </Button>
         </div>

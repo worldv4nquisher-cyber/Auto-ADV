@@ -22,7 +22,9 @@
  *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）
  * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）
  * → 命令面板 → 设置里的「角色卡」「剧情」→ 首页导入 SillyTavern 角色卡和世界书建成新世界（AI 整理、图当参考图）
- *   → 编辑器里导入角色卡、改设定集的新字段、导出角色卡 / 世界书 / 所有角色卡、重复的世界书条目跳过、世界自己的剧情设置（M6 第 1 步）。
+ *   → 编辑器里导入角色卡、改设定集的新字段、导出角色卡 / 世界书 / 所有角色卡、重复的世界书条目跳过、世界自己的剧情设置（M6 第 1 步）
+ * → 设置里的「原作」→ 导入 GBK 编码的长篇 txt（换编码看乱码提示）→ 原作页改名、拆开、合并、跳过、改卷名、重新认章节
+ *   → 贴一段设定资料接在后面 → 导入 epub → 只写作品名 → 命令面板找到原作 → 删掉一部（M6 第 2 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -33,7 +35,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { CardData, parseLorebookJson, readPngCard, writePngCard } from '@auto-adv/compat';
-import { ZipReader } from '@auto-adv/engine/zip';
+import { ZipReader, ZipWriter } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
 import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
 import { _electron as electron, type Page } from 'playwright-core';
@@ -1973,6 +1975,204 @@ try {
   const lilyStory = (JSON.parse(await readFile(path.join(lilyDir, 'world.json'), 'utf8')) as { story?: unknown }).story;
   assert.deepEqual(lilyStory, { loreRecursion: false, loreScanDepth: 2 });
   step('世界自己的剧情设置：往回看 2 条、递归触发关掉');
+
+  // ───────────── M6 第 2 步：原作库 ─────────────
+
+  // 设置里的「原作」：分块大小改成 6000 字
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-chunk-size"]', '6000');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  step('设置里的「原作」：分块大小改成 6000 字');
+
+  // 一部 GBK 编码的长篇 txt：开头有书名、作者，两卷 32 章，三十多万字
+  const srcDir = path.join(dataDir, 'src-files');
+  await mkdir(srcDir, { recursive: true });
+  const gbkTable = new Map<string, number[]>();
+  {
+    const dec = new TextDecoder('gbk');
+    for (let hi = 0x81; hi <= 0xfe; hi++)
+      for (let lo = 0x40; lo <= 0xfe; lo++) {
+        if (lo === 0x7f) continue;
+        const ch = dec.decode(new Uint8Array([hi, lo]));
+        if (ch.length === 1 && ch !== '�' && !gbkTable.has(ch)) gbkTable.set(ch, [hi, lo]);
+      }
+  }
+  const encodeGbk = (text: string) => {
+    const out: number[] = [];
+    for (const ch of text) {
+      const code = ch.codePointAt(0) ?? 0;
+      if (code < 0x80) out.push(code);
+      else out.push(...(gbkTable.get(ch) ?? assert.fail(`GBK 里没有「${ch}」`)));
+    }
+    return Buffer.from(out);
+  };
+  const paras = [
+    '雾从海面上漫过来，码头的灯一盏一盏地亮起来。沈遥站在旧邮局的门口，看着远处的灯塔，心里想着那封没有寄出去的信。',
+    '老周把最后一箱货搬上船，回头冲她喊了一声，说今天晚上的潮水来得早，让她别在外面待太久。',
+    '她点点头，把手里的伞收起来。风里有咸味，也有一点点煤烟的味道，那是从镇子另一头的工厂飘过来的。',
+    '邮局里只剩下一盏灯。柜台后面的架子上放着一排排旧信，每一封都写着收信人的名字，却从来没有人来取。',
+  ];
+  const novelLines = ['书名：潮汐旧信', '作者：灯塔看守', ''];
+  const volumes = ['第一卷 潮起', '第二卷 潮落'];
+  for (let v = 0; v < 2; v++) {
+    novelLines.push(volumes[v] as string, '');
+    for (let c = 1; c <= 16; c++) {
+      const n = v * 16 + c;
+      novelLines.push(`第${n}章 ${n === 1 ? '雾港' : `旧信之${n}`}`, '');
+      for (let i = 0; i < 200; i++) novelLines.push(`　　${paras[i % paras.length]}`, '');
+    }
+  }
+  const novelFile = path.join(srcDir, '潮汐旧信.txt');
+  await writeFile(novelFile, encodeGbk(novelLines.join('\r\n')));
+
+  await stubOpen([novelFile]);
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="sources"] >> text=原作库还是空的');
+  await page.click('[data-testid="source-import"]');
+  const novelRow = page.locator('[data-testid="source-file"]');
+  await novelRow.locator('[data-testid="source-file-stats"] >> text=33 章 · 2 卷').waitFor();
+  assert.equal(await novelRow.locator('[data-testid="source-file-encoding"]').inputValue(), 'gb18030');
+  assert.match(await novelRow.locator('[data-testid="source-file-sample"]').innerText(), /书名：潮汐旧信/);
+  assert.equal(await page.getAttribute('[data-testid="source-title"]', 'placeholder'), '潮汐旧信');
+  // 换成 Big5 读：看起来像乱码；换回来就好了
+  await novelRow.locator('[data-testid="source-file-encoding"]').selectOption('big5');
+  await novelRow.locator('[data-testid="source-file-garbled"]').waitFor();
+  assert.doesNotMatch(await novelRow.locator('[data-testid="source-file-sample"]').innerText(), /潮汐旧信/);
+  await novelRow.locator('[data-testid="source-file-encoding"]').selectOption('gb18030');
+  await novelRow.locator('[data-testid="source-file-sample"] >> text=书名：潮汐旧信').waitFor();
+  assert.equal(await novelRow.locator('[data-testid="source-file-garbled"]').count(), 0);
+  await shot(page, '89-source-import');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「潮汐旧信」');
+  await page.waitForSelector('[data-testid="source-page"]');
+  const subtitle = () => page.innerText('[data-testid="source-subtitle"]');
+  assert.match(await subtitle(), /^灯塔看守 · 长篇 · 3\d\.\d 万字 · 33 章（跳过 1 章） · 读的时候切成 64 块$/);
+  assert.equal(await page.locator('[data-testid="chapter-volume"]').count(), 2);
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港');
+  assert.match(await page.innerText('[data-testid="chapter-text"]'), /^第一卷 潮起\s+第1章 雾港\s+雾从海面上漫过来/);
+  const [novelId] = await readdir(path.join(dataDir, 'sources'));
+  const novelDir = path.join(dataDir, 'sources', novelId as string);
+  const novelManifest = JSON.parse(await readFile(path.join(novelDir, 'source.json'), 'utf8')) as { kind: string; files: { encoding: string }[] };
+  assert.deepEqual([novelManifest.kind, novelManifest.files[0]?.encoding], ['novel', 'gb18030']);
+  step('导入 GBK 编码的长篇 txt：认出编码、两卷 33 章（很短的开头跳过），换成 Big5 提示乱码');
+
+  // 改名；在第 1 章中间拆开、再合并回去；跳过第 2 章；改卷名；搜章节
+  await page.click('[data-testid="chapter-rename"]');
+  await page.fill('[data-testid="chapter-title-input"]', '第1章 雾港的早晨');
+  await page.click('[data-testid="chapter-title-save"]');
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港的早晨');
+  const cutLine = page.locator('[data-testid="chapter-text"] .ch-line').nth(24);
+  const cutAt = Number(await cutLine.getAttribute('data-at'));
+  await cutLine.locator('[data-testid="chapter-split"]').click();
+  await page.fill('[data-testid="chapter-cut-title"]', '第1章（下）');
+  await shot(page, '90-source-split');
+  await page.click('[data-testid="chapter-cut-go"]');
+  await page.waitForSelector('text=已拆成两章');
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章（下）');
+  assert.match(await subtitle(), / 34 章（跳过 1 章）/);
+  const chaptersFile = async () => JSON.parse(await readFile(path.join(novelDir, 'chapters.json'), 'utf8')) as { chapters: { id: string; title: string; skip: boolean; volume: string }[] };
+  assert.ok((await chaptersFile()).chapters.some((c) => c.id === `c${cutAt}` && c.title === '第1章（下）'));
+  await page.click('[data-testid="chapter-row"][data-title="第1章 雾港的早晨"]');
+  await page.click('[data-testid="chapter-merge"]');
+  await page.waitForSelector('text=已把「第1章（下）」并进来');
+  assert.match(await subtitle(), / 33 章（跳过 1 章）/);
+  await page.locator('[data-testid="chapter-row"][data-title="第2章 旧信之2"] + [data-testid="chapter-skip-toggle"]').click();
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="第2章 旧信之2"][data-skip="true"]');
+  assert.match(await subtitle(), / 33 章（跳过 2 章） · 读的时候切成 62 块$/);
+  await page.locator('[data-testid="chapter-volume"]').nth(1).locator('[data-testid="volume-rename"]').click();
+  await page.fill('[data-testid="volume-name"]', '第二卷 归潮');
+  await page.click('[data-testid="volume-save"]');
+  await page.waitForSelector('text=已改卷名');
+  assert.equal((await chaptersFile()).chapters.filter((c) => c.volume === '第二卷 归潮').length, 16);
+  await page.fill('[data-testid="chapter-search"]', '第3');
+  const found = await page.locator('[data-testid="chapter-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-title')));
+  assert.deepEqual(found, ['第3章 旧信之3', ...Array.from({ length: 3 }, (_, i) => `第${30 + i}章 旧信之${30 + i}`)]);
+  await page.fill('[data-testid="chapter-search"]', '');
+  await shot(page, '91-source-chapters');
+  step('原作页：改章节名、从一行拆开再合并回去、跳过一章（块跟着少）、改卷名、搜章节');
+
+  // 重新认章节：手改的都丢掉
+  await page.click('[data-testid="chapter-reset"]');
+  await page.click('[data-testid="chapter-reset"]');
+  await page.waitForSelector('text=已按自动认出来的样子重新分章');
+  assert.match(await subtitle(), / 33 章（跳过 1 章） · 读的时候切成 64 块$/);
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="第1章 雾港"]');
+  assert.equal(await page.locator('[data-testid="chapter-reset"]').count(), 0);
+  // 贴一段设定资料，接在这部原作后面
+  await page.click('[data-testid="source-add-paste"]');
+  await page.fill('[data-testid="source-paste-text"]', '守灯会：镇上守着灯塔的人。每年潮水最大的那一夜，他们会把旧信烧掉。');
+  await page.fill('[data-testid="source-title"]', '组织');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已加进「潮汐旧信」');
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="组织"] >> text=设定');
+  assert.match(await subtitle(), / 34 章（跳过 1 章）/);
+  step('重新认章节回到导入时的样子；贴一段设定资料接在后面');
+
+  // 再导入一个 epub：目录里有一卷，第二章指到第一页中间
+  const epubFile = path.join(srcDir, 'lighthouse.epub');
+  {
+    const z = await ZipWriter.create(epubFile);
+    const xhtml = (body: string) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
+    await z.add('mimetype', Buffer.from('application/epub+zip'), { compress: false });
+    await z.add('META-INF/container.xml', Buffer.from('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'));
+    await z.add(
+      'OEBPS/content.opf',
+      Buffer.from(
+        '<package><metadata><dc:title>灯塔守则</dc:title><dc:creator>海边的人</dc:creator></metadata><manifest>' +
+          '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="v" href="v.xhtml" media-type="application/xhtml+xml"/>' +
+          '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="v"/><itemref idref="a"/></spine></package>',
+      ),
+    );
+    await z.add(
+      'OEBPS/nav.xhtml',
+      Buffer.from(xhtml('<nav epub:type="toc"><ol><li><a href="v.xhtml">上卷</a><ol><li><a href="a.xhtml">守则一</a></li><li><a href="a.xhtml#two">守则二</a></li></ol></li></ol></nav>')),
+    );
+    await z.add('OEBPS/v.xhtml', Buffer.from(xhtml('<h1>上卷</h1>')));
+    await z.add('OEBPS/a.xhtml', Buffer.from(xhtml(`<h2>守则一</h2><p>${paras[0]}</p><h2 id="two">守则二</h2><p>${paras[1]}</p>`)));
+    await z.close();
+  }
+  await stubOpen([epubFile]);
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-import"]');
+  await page.locator('[data-testid="source-file"] [data-testid="source-file-stats"] >> text=2 章 · 1 卷').waitFor();
+  assert.equal(await page.locator('[data-testid="source-file-encoding"]').count(), 0);
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「灯塔守则」');
+  assert.match(await subtitle(), /^海边的人 · 长篇 · .+ · 2 章/);
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="守则二"]');
+  step('导入 epub：书名、作者、目录里的卷和章（锚点指到页中间）');
+
+  // 只写作品名
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-new-name"]');
+  await page.fill('[data-testid="source-title"]', '某部动画');
+  await page.fill('[data-testid="source-note"]', '2019 年的 TV 动画');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已加进原作库：「某部动画」（只有作品名）');
+  await page.waitForSelector('[data-testid="source-name-only"] >> text=2019 年的 TV 动画');
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="source-card"][data-title="某部动画"]');
+  assert.equal(await page.locator('[data-testid="source-card"]').count(), 3);
+  await shot(page, '92-sources');
+  step('只写作品名；原作库里有三部');
+
+  // 命令面板找到原作；删掉只有作品名的那一部
+  await page.keyboard.press('Control+K');
+  await page.fill('[data-testid="palette"] input', '灯塔守则');
+  await page.waitForSelector('[data-testid="palette"] >> text=海边的人');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid="source-page"] >> text=灯塔守则');
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="某部动画"]');
+  await page.click('[data-testid="source-delete"]');
+  await page.click('[data-testid="source-delete"]');
+  await page.waitForSelector('text=已删除「某部动画」');
+  await page.waitForSelector('[data-testid="sources"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="source-card"]').length === 2);
+  assert.equal((await readdir(path.join(dataDir, 'sources'))).length, 2);
+  step('命令面板找到原作；删掉一部');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {
