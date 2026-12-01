@@ -104,9 +104,15 @@ describe('ComfyUI 客户端', () => {
   it('取消：把排队的任务删掉', async () => {
     const s = await mock({ comfyPolls: 1000 });
     const ctrl = new AbortController();
-    const c = new ComfyImageClient(settings(), { baseURL: s.comfyURL, sleep: (_ms, signal) => new Promise((_r, reject) => signal?.addEventListener('abort', () => reject(new ProviderError('已取消', { aborted: true })))) });
+    // 等到客户端已经拿到任务 id、开始等下一次轮询了再取消（只等服务端收到请求的话，客户端可能还没读到 id）
+    let waiting = false;
+    const sleep = (_ms: number, signal?: AbortSignal) => {
+      waiting = true;
+      return new Promise<void>((_r, reject) => signal?.addEventListener('abort', () => reject(new ProviderError('已取消', { aborted: true }))));
+    };
+    const c = new ComfyImageClient(settings(), { baseURL: s.comfyURL, sleep });
     const p = c.generate({ model: 'mock-sdxl.safetensors', prompt: '码头' }, ctrl.signal).catch((e: unknown) => e);
-    for (let i = 0; i < 100 && !s.comfyRequests.length; i++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 400 && !waiting; i++) await new Promise((r) => setTimeout(r, 5));
     ctrl.abort();
     expect(((await p) as ProviderError).aborted).toBe(true);
     for (let i = 0; i < 100 && !s.comfyDeleted.length; i++) await new Promise((r) => setTimeout(r, 5));
