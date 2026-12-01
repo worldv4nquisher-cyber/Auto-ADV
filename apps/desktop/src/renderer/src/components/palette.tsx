@@ -54,6 +54,8 @@ const SETTINGS: { tab: SettingsTab; label: string; keywords: string }[] = [
   { tab: 'genesis', label: '创世设置', keywords: '向导 一键 手动 附加要求' },
   { tab: 'presets', label: '题材和风格预设', keywords: '预设 题材 风格 画风 文风' },
   { tab: 'editor', label: '编辑器设置', keywords: '自动锁 过期 剧情图 吸附' },
+  { tab: 'story', label: '剧情设置', keywords: '设定集 关键词 递归 世界书 上下文' },
+  { tab: 'cards', label: '角色卡设置', keywords: 'sillytavern 酒馆 角色卡 世界书 导入 导出 png charx' },
   { tab: 'appearance', label: '外观', keywords: '玻璃 模糊 光晕 颗粒 动效 指针 主题' },
   { tab: 'share', label: '分享设置', keywords: '导出 导入 advworld' },
   { tab: 'about', label: '关于', keywords: '版本 许可 开源' },

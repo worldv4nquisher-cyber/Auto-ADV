@@ -661,7 +661,7 @@ export type CardFileInfo =
       lore: number;
       /** 卡片的图（data: 地址）；没有图是 null。 */
       image: string | null;
-      /** 卡片带了系统提示词或越狱提示词（不会导入，只提醒一下）。 */
+      /** 卡片带了系统提示词、对话后的提示词或角色备注（不会自动用，只提醒一下）。 */
       hasPrompt: boolean;
     }
   | {

@@ -166,8 +166,14 @@ export function describeFile(f: LoadedFile): CardFileInfo {
     creator: d.creator,
     lore,
     image: f.image ? `data:${f.image.mime};base64,${Buffer.from(f.image.data).toString('base64')}` : null,
-    hasPrompt: !!(d.system_prompt.trim() || d.post_history_instructions.trim()),
+    hasPrompt: !!(d.system_prompt.trim() || d.post_history_instructions.trim() || depthPrompt(d)),
   };
+}
+
+/** SillyTavern 的角色备注（extensions.depth_prompt）。 */
+function depthPrompt(d: CardData): string {
+  const dp = d.extensions.depth_prompt;
+  return dp && typeof dp === 'object' && typeof (dp as { prompt?: unknown }).prompt === 'string' ? ((dp as { prompt: string }).prompt.trim()) : '';
 }
 
 /** 交给模型整理的卡片内容。 */

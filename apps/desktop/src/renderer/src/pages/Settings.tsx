@@ -3,6 +3,7 @@ import { ENDPOINT_PRESETS, PROBE_STEP_LABELS, type ProbeStep } from '@auto-adv/p
 import {
   type AssetSettings,
   type Capabilities,
+  CompatSettings,
   ComfySettings,
   comfyUsesModel,
   type CustomApi,
@@ -21,6 +22,7 @@ import {
   type RoleId,
   type RoleRoute,
   ShareSettings,
+  StorySettings,
   type VoiceDef,
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -55,6 +57,8 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
               { value: 'genesis', label: '创世' },
               { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
+              { value: 'story', label: '剧情' },
+              { value: 'cards', label: '角色卡' },
               { value: 'appearance', label: '外观' },
               { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
@@ -69,6 +73,8 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
         {tab === 'genesis' && <GenesisSettingsTab />}
         {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
+        {tab === 'story' && <StorySettingsTab />}
+        {tab === 'cards' && <CompatSettingsTab />}
         {tab === 'appearance' && <AppearanceTab />}
         {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
@@ -1120,7 +1126,7 @@ function ShareSettingsTab() {
   return (
     <div className="mx-auto max-w-4xl space-y-3">
       <p className="text-sm text-muted">
-        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入世界」，或者把文件拖进窗口、双击打开。
+        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入」，或者把文件拖进窗口、双击打开。
       </p>
       <Card className="space-y-5 p-5" data-testid="share-settings">
         <div>
@@ -1358,6 +1364,175 @@ function EditorSettingsTab() {
             恢复默认
           </Button>
           <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="editor-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const STORY_DEFAULTS = StorySettings.parse({});
+
+/** 剧情（23.8）：游玩时拼提示词的几项。每个世界可以另设（世界页「设置」）。 */
+function StorySettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<StorySettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.story);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: StorySettings) => {
+    try {
+      await engine.call('saveStorySettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存剧情设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.story);
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">游玩时（自由对话、剧情 ADV、观察模式）给模型带哪些资料。每个世界可以另设：世界页「设置」。</p>
+      <Card className="space-y-5 p-5" data-testid="story-settings">
+        <div className="text-xs font-medium text-muted">设定集</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">往回看几条记录找关键词</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              最近这几条对话里出现了哪条设定的关键词，就把那条设定带给模型。看得多，前面提过的东西不容易忘，但带的设定也多，占的上下文多。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              className="w-20"
+              value={draft.loreScanDepth}
+              onChange={(e) => setDraft({ ...draft, loreScanDepth: Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))) })}
+              data-testid="story-scan-depth"
+            />
+            条
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">递归触发</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              带上的设定正文里又出现了别的设定的关键词，把那条也带上（最多三层）。设定之间引用多的世界（比如从 SillyTavern 导入的世界书）打开更完整。
+            </p>
+          </div>
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.loreRecursion} onChange={(e) => setDraft({ ...draft, loreRecursion: e.target.checked })} data-testid="story-recursion" />
+            打开
+          </label>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(STORY_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(STORY_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="story-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const COMPAT_DEFAULTS = CompatSettings.parse({});
+
+/** 角色卡（23.7）：导入时怎么整理、卡片的图怎么用，导出时的默认。 */
+function CompatSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<CompatSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.compat);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: CompatSettings) => {
+    try {
+      await engine.call('saveCompatSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存角色卡设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.compat);
+  const row = (title: string, hint: string, control: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      {control}
+    </div>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">
+        SillyTavern 的角色卡（PNG、JSON、CharX）和世界书：首页「导入」或者拖进窗口，编辑器的角色页「导入角色卡」、设定集「导入世界书」；角色页「导出卡片」，世界页「导出」里有「所有角色卡」。导入、导出时还能临时改。
+      </p>
+      <Card className="space-y-5 p-5" data-testid="compat-settings">
+        <div className="text-xs font-medium text-muted">导入</div>
+        {row(
+          '整理成字段',
+          '用 AI 把卡片的描述拆进外貌、性格、经历、目标、关系，画图用的外貌提示词也写好（每张卡用一次文本模型，没配模型时按原文）。按原文：描述放进经历，性格按逗号拆成特点。',
+          <Select className="w-44 shrink-0" value={draft.structure} onChange={(e) => setDraft({ ...draft, structure: e.target.value as CompatSettings['structure'] })} data-testid="compat-structure">
+            <option value="ai">有文本模型时整理</option>
+            <option value="raw">按原文</option>
+          </Select>,
+        )}
+        {row(
+          '卡片的图',
+          '当参考图：画基础立绘时拿它当参考，长相衣着跟卡片一致、画风跟世界走。直接当立绘：本来就是透明背景的立绘选这个，不是透明的先抠图。',
+          <Select className="w-44 shrink-0" value={draft.image} onChange={(e) => setDraft({ ...draft, image: e.target.value as CompatSettings['image'] })} data-testid="compat-image">
+            <option value="reference">当参考图</option>
+            <option value="sprite">直接当立绘</option>
+            <option value="none">不用</option>
+          </Select>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">导出</div>
+        {row(
+          '格式',
+          'PNG：图和卡片在一起，V2 和 V3 两种都写，老版本的 SillyTavern 也能读。JSON：只有卡片（V3）。',
+          <Select className="w-44 shrink-0" value={draft.exportFormat} onChange={(e) => setDraft({ ...draft, exportFormat: e.target.value as CompatSettings['exportFormat'] })} data-testid="compat-format">
+            <option value="png">PNG</option>
+            <option value="json">JSON</option>
+          </Select>,
+        )}
+        {row(
+          '卡片里带哪些设定',
+          '设定集里的条目写成卡片内嵌的世界书。「所有角色卡」每张卡只带这个角色的，全局的另存一本世界书。',
+          <Select className="w-44 shrink-0" value={draft.exportLore} onChange={(e) => setDraft({ ...draft, exportLore: e.target.value as CompatSettings['exportLore'] })} data-testid="compat-lore">
+            <option value="all">这个角色的和全局的</option>
+            <option value="character">只带这个角色的</option>
+            <option value="none">不带</option>
+          </Select>,
+        )}
+        {row(
+          '作者名',
+          '写进卡片的 creator。',
+          <Input className="w-44 shrink-0" value={draft.creator} maxLength={100} placeholder="不写" onChange={(e) => setDraft({ ...draft, creator: e.target.value })} data-testid="compat-creator" />,
+        )}
+        {row(
+          '没有开场白时让 AI 写一段',
+          '卡片原来有开场白、或者开场里这个角色有台词时不写。会用一次文本模型。',
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.exportGreeting} onChange={(e) => setDraft({ ...draft, exportGreeting: e.target.checked })} data-testid="compat-greeting" />
+            写
+          </label>,
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(COMPAT_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(COMPAT_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="compat-settings-save">
             保存
           </Button>
         </div>

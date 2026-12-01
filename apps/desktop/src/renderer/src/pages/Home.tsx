@@ -391,9 +391,14 @@ function Shelf({
         <h2 className="text-[15px] font-semibold tracking-wide">我的世界</h2>
         {all.length > 0 && <Segmented size="sm" value={filter} onChange={setFilter} items={items} testIdPrefix="shelf" />}
         <span className="flex-1" />
-        <Button size="sm" data-testid="import-world" onClick={onImportPackage} title="导入别人分享的 .advworld（也可以直接拖进窗口、双击打开）">
+        <Button
+          size="sm"
+          data-testid="import-world"
+          onClick={onImportPackage}
+          title="导入别人分享的 .advworld，或者 SillyTavern 的角色卡（PNG、JSON、CharX）、世界书。也可以直接拖进窗口"
+        >
           <Import className="size-3.5" strokeWidth={1.8} />
-          导入世界
+          导入
         </Button>
         <Button size="sm" variant="ghost" data-testid="import-world-folder" loading={importing} onClick={onImportFolder} title="导入一个世界文件夹（里面有 world.json），比如自带的示例世界">
           {!importing && <FolderInput className="size-3.5" strokeWidth={1.8} />}

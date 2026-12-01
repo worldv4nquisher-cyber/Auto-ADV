@@ -29,6 +29,9 @@ importers:
 
   apps/desktop:
     devDependencies:
+      '@auto-adv/compat':
+        specifier: workspace:*
+        version: link:../../packages/compat
       '@auto-adv/engine':
         specifier: workspace:*
         version: link:../../packages/engine

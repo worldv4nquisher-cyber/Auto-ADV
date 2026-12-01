@@ -1,6 +1,7 @@
 /**
  * 分享世界（20.9）：导出 .advworld 的对话框，和导入的对话框。
  * 导入可以从首页的按钮开始，也可以双击 .advworld、把它拖进窗口：所以导入放在最外面，哪个页面都能弹出来。
+ * 角色卡和世界书（23.7）也从这里进：首页选的、拖进窗口的 .png、.json、.charx 交给角色卡导入。
  */
 import type { ImportWorldPackageResult, WorldPackageInfo } from '@auto-adv/engine/api';
 import { EXPORT_PART_NAMES, EXPORT_PARTS, type ExportParts, WORLD_PACKAGE_EXT } from '@auto-adv/schema';
@@ -11,6 +12,7 @@ import { useGenesis } from '../lib/genesis.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
 import { Modal } from '../pages/WorldEditor.tsx';
+import { CARD_FILE_RE, CardImportDialog, exportAllCards } from './cards.tsx';
 import { Badge, Button, cx, Input, Spinner, useToast } from './ui.tsx';
 
 /** 世界本身总是带的部分（对话框里写给你看）。 */
@@ -37,6 +39,7 @@ export function ExportWorldDialog({
   const [parts, setParts] = useState<ExportParts | null>(settings?.share.export ?? null);
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cardsBusy, setCardsBusy] = useState(false);
   useEffect(() => {
     if (settings && !parts) setParts(settings.share.export);
   }, [settings, parts]);
@@ -65,8 +68,23 @@ export function ExportWorldDialog({
     }
   };
 
+  const exportCards = async () => {
+    setCardsBusy(true);
+    try {
+      const msg = await exportAllCards(worldId, title);
+      if (msg) {
+        toast('ok', msg);
+        onClose();
+      }
+    } catch (err) {
+      toast('err', errorMessage(err));
+    } finally {
+      setCardsBusy(false);
+    }
+  };
+
   return (
-    <Modal onClose={busy ? () => {} : onClose} testId="export-dialog">
+    <Modal onClose={busy || cardsBusy ? () => {} : onClose} testId="export-dialog">
       <h2 className="text-base font-semibold">导出世界</h2>
       <p className="mt-1.5 text-sm leading-relaxed text-muted">
         把「{title}」打成一个 .{WORLD_PACKAGE_EXT} 文件，发给别人，对方在 Auto-ADV 里导入就能玩。
@@ -105,6 +123,14 @@ export function ExportWorldDialog({
           </label>
         ))}
       </div>
+      <div className="panel-sunken mt-4 flex items-center justify-between gap-4 rounded-lg px-4 py-3">
+        <span className="text-xs leading-relaxed text-faint">
+          <span className="text-muted">给 SillyTavern 用：</span>每个角色一张角色卡（主角除外），全局的设定另存一本世界书，打成一个 zip。
+        </span>
+        <Button size="sm" loading={cardsBusy} disabled={busy} onClick={() => void exportCards()} data-testid="export-cards">
+          所有角色卡
+        </Button>
+      </div>
       <div className="mt-5 flex items-center justify-between gap-3 border-t border-line pt-4">
         <label className={cx('flex items-center gap-2 text-xs', changed ? 'text-muted' : 'text-faint')}>
           <input type="checkbox" disabled={!changed} checked={remember && changed} onChange={(e) => setRemember(e.target.checked)} data-testid="export-remember" />
@@ -125,8 +151,10 @@ export function ExportWorldDialog({
 
 // ───────────── 导入 ─────────────
 
-/** 开始导入一个世界包：给了路径就用它，没给就弹出选文件。 */
+/** 开始导入：给了路径就用它，没给就弹出选文件（世界包、角色卡、世界书都行）。 */
 const ImportContext = createContext<(file?: string) => void>(() => {});
+
+const PACKAGE_RE = new RegExp(`\\.(${WORLD_PACKAGE_EXT}|zip)$`, 'i');
 
 export function usePackageImport() {
   return useContext(ImportContext);
@@ -134,13 +162,21 @@ export function usePackageImport() {
 
 export function PackageImportProvider({ children }: { children: ReactNode }) {
   const [file, setFile] = useState<string | null>(null);
-  const begin = useCallback((f?: string) => {
-    if (f) {
-      setFile(f);
-      return;
-    }
-    void window.autoAdv?.pickWorldPackage('选择要导入的世界（.advworld）').then((p) => p && setFile(p));
+  const [cards, setCards] = useState<string[] | null>(null);
+  const { navigate } = useRouter();
+  /** 一组文件：有世界包就导入世界包（一次一个），不然都交给角色卡导入。 */
+  const route = useCallback((files: string[]) => {
+    const pkg = files.find((f) => PACKAGE_RE.test(f));
+    if (pkg) setFile(pkg);
+    else if (files.length) setCards(files);
   }, []);
+  const begin = useCallback(
+    (f?: string) => {
+      if (f) return route([f]);
+      void window.autoAdv?.pickImport('导入世界（.advworld），或者 SillyTavern 的角色卡、世界书').then((p) => route(p));
+    },
+    [route],
+  );
 
   // 双击 .advworld 打开的：启动时取一次，之后应用开着时再双击会发消息过来
   useEffect(() => {
@@ -154,7 +190,7 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // 把 .advworld 拖进窗口。别的文件拖进来什么都不做（不然窗口会跳去打开那个文件）
+  // 把 .advworld、角色卡、世界书拖进窗口。别的文件拖进来什么都不做（不然窗口会跳去打开那个文件）
   useEffect(() => {
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
@@ -162,9 +198,10 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
     const drop = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
-      const f = [...e.dataTransfer.files].find((x) => new RegExp(`\\.${WORLD_PACKAGE_EXT}$`, 'i').test(x.name));
-      const p = f ? window.autoAdv?.pathOfFile(f) : '';
-      if (p) setFile(p);
+      const files = [...e.dataTransfer.files];
+      const pkg = files.find((x) => new RegExp(`\\.${WORLD_PACKAGE_EXT}$`, 'i').test(x.name));
+      const paths = (pkg ? [pkg] : files.filter((x) => CARD_FILE_RE.test(x.name))).map((x) => window.autoAdv?.pathOfFile(x) ?? '').filter(Boolean);
+      route(paths);
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -172,12 +209,20 @@ export function PackageImportProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };
-  }, []);
+  }, [route]);
 
   return (
     <ImportContext.Provider value={begin}>
       {children}
       {file && <ImportPackageDialog key={file} file={file} onClose={() => setFile(null)} />}
+      {cards && (
+        <CardImportDialog
+          key={cards.join('|')}
+          files={cards}
+          onClose={() => setCards(null)}
+          onImported={(r) => navigate({ page: 'world', worldId: r.worldId, reload: Date.now() })}
+        />
+      )}
     </ImportContext.Provider>
   );
 }

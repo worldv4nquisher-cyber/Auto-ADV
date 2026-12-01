@@ -286,6 +286,57 @@ ipcMain.handle('dialog:saveWorldPackage', async (event, title: unknown, defaultN
   return r.canceled ? null : (r.filePath ?? null);
 });
 
+/** 首页「导入」：世界包，或者 SillyTavern 的角色卡、世界书（23.7），可以多选。返回空数组表示取消。 */
+ipcMain.handle('dialog:pickImport', async (event, title: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.OpenDialogOptions = {
+    title: typeof title === 'string' ? title : '选择要导入的文件',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '世界包、角色卡、世界书', extensions: ['advworld', 'zip', 'png', 'json', 'charx'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? [] : r.filePaths;
+});
+
+/** 选角色卡（PNG、JSON、CharX，可以多选）或者世界书（JSON，也可以是带世界书的角色卡）。返回空数组表示取消。 */
+ipcMain.handle('dialog:pickCards', async (event, title: unknown, lorebook: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const opts: Electron.OpenDialogOptions = {
+    title: typeof title === 'string' ? title : lorebook ? '选择世界书' : '选择角色卡',
+    properties: lorebook ? ['openFile'] : ['openFile', 'multiSelections'],
+    filters: [
+      lorebook ? { name: '世界书（或者带世界书的角色卡）', extensions: ['json', 'png', 'charx'] } : { name: '角色卡', extensions: ['png', 'json', 'charx'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? [] : r.filePaths;
+});
+
+const SAVE_KINDS: Record<string, Electron.FileFilter> = {
+  png: { name: 'PNG 角色卡', extensions: ['png'] },
+  json: { name: 'JSON', extensions: ['json'] },
+  zip: { name: 'ZIP', extensions: ['zip'] },
+};
+
+/** 选导出的文件保存到哪（角色卡、世界书、所有角色卡）。返回 null 表示取消。 */
+ipcMain.handle('dialog:saveFile', async (event, title: unknown, defaultName: unknown, kind: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const filter = SAVE_KINDS[typeof kind === 'string' ? kind : ''] ?? SAVE_KINDS.json;
+  const ext = filter?.extensions[0] ?? 'json';
+  const raw = typeof defaultName === 'string' && defaultName.trim() ? defaultName.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 80) : 'auto-adv';
+  const opts: Electron.SaveDialogOptions = {
+    title: typeof title === 'string' ? title : '保存',
+    defaultPath: path.join(app.getPath('documents'), raw.toLowerCase().endsWith(`.${ext}`) ? raw : `${raw}.${ext}`),
+    filters: filter ? [filter] : [],
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  return r.canceled ? null : (r.filePath ?? null);
+});
+
 // ── 双击 .advworld 打开应用进入导入（20.9）：Windows、Linux 从命令行参数拿到文件，macOS 是 open-file 事件
 let pendingOpen: string | null = null;
 const packageArg = (argv: readonly string[]) => argv.find((a) => /\.advworld$/i.test(a) && existsSync(a)) ?? null;

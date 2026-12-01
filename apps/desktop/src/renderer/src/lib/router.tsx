@@ -3,7 +3,7 @@ import { createContext, type ReactNode, useCallback, useContext, useState } from
 /** 世界页的标签。 */
 export type WorldTab = 'overview' | 'worldview' | 'characters' | 'locations' | 'plot' | 'variables' | 'collection' | 'assets' | 'lore' | 'opening';
 /** 设置页的标签。 */
-export type SettingsTab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'appearance' | 'share' | 'about';
+export type SettingsTab = 'endpoints' | 'roles' | 'assets' | 'genesis' | 'presets' | 'editor' | 'story' | 'cards' | 'appearance' | 'share' | 'about';
 
 /** 界面里的"页面地址"。没有用 URL 路由：桌面应用不需要，状态放内存里更简单。 */
 export type Route =

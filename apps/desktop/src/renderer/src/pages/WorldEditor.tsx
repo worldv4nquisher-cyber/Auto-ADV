@@ -28,7 +28,8 @@ import {
 } from '@auto-adv/schema';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
-import { BgImage } from '../lib/assets.tsx';
+import { CardImportDialog, CardInfo, CardPromptsHint, ExportCardDialog, LorebookButtons } from '../components/cards.tsx';
+import { assetUrl, BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
 import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Modal, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
@@ -295,6 +296,8 @@ interface PanelProps<T> {
   save: (draft: T, locks: { locked: string[]; unlocked: string[] }) => Promise<void>;
   /** 编辑时右上角多出来的按钮（删除）。 */
   actions?: ReactNode;
+  /** 不在编辑时右上角多出来的按钮（导出角色卡）。 */
+  viewActions?: ReactNode;
   className?: string;
   /** 只在编辑时加的样式（比如在网格里占满一行）。 */
   editClassName?: string;
@@ -306,7 +309,7 @@ interface PanelProps<T> {
   reroll?: { kind: EntityKind; id: string; name: string };
 }
 
-export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDiscard, view, form, save, actions, className, editClassName, partKey, wholeLock, reroll }: PanelProps<T>) {
+export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDiscard, view, form, save, actions, viewActions, className, editClassName, partKey, wholeLock, reroll }: PanelProps<T>) {
   const { world, setDirty, onSaved } = useEdit();
   // 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）
   const autoLock = world.editor.autoLock;
@@ -433,6 +436,7 @@ export function EditPanel<T>({ id, title, value, locked, historyKey, isNew, onDi
                 重抽
               </Button>
             )}
+            {viewActions}
             {historyKey && (
               <Button size="sm" variant="ghost" onClick={() => setHistory(true)} data-testid={`history-${id}`}>
                 历史
@@ -1169,13 +1173,29 @@ export const ROLE_NAMES: Record<string, string> = {
 const newCharacter = (): Character => ({ ...Character.parse({ id: 'new', name: '-' }), name: '' });
 
 export function CharactersTab() {
-  const { world } = useEdit();
+  const { world, onSaved } = useEdit();
   const [adding, setAdding] = useState(0);
+  const [cardFiles, setCardFiles] = useState<string[] | null>(null);
+  const pickCards = async () => {
+    const files = (await window.autoAdv?.pickCards('选择角色卡（PNG、JSON、CharX，可以多选）')) ?? [];
+    if (files.length) setCardFiles(files);
+  };
   return (
     <div className="grid gap-3">
+      {cardFiles && (
+        <CardImportDialog
+          files={cardFiles}
+          worldId={world.manifest.id}
+          onClose={() => setCardFiles(null)}
+          onImported={() => void engine.call('getWorld', { id: world.manifest.id }).then(onSaved)}
+        />
+      )}
       {world.editable && (
         <div className="flex justify-end gap-1">
           <DeletedButton kind="character" />
+          <Button size="sm" variant="ghost" onClick={() => void pickCards()} data-testid="import-cards" title="SillyTavern 的角色卡：PNG、JSON、CharX">
+            导入角色卡
+          </Button>
           <AiAddButton kind="character" />
           <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-character">
             添加角色
@@ -1197,9 +1217,11 @@ function CharacterPanel({ c, isNew, onDiscard }: { c: Character; isNew?: boolean
   const others = world.characters.filter((x) => x.id !== c.id);
   const key = `character:${c.id}` as const;
   const rn = useRename('character', c.id, isNew ? '' : c.name);
+  const [exporting, setExporting] = useState(false);
   return (
     <>
     {rn.dialog}
+    {exporting && <ExportCardDialog world={world} character={c} onClose={() => setExporting(false)} />}
     <EditPanel
       id={isNew ? 'character-new' : key}
       title={isNew ? '新角色' : c.name}
@@ -1212,7 +1234,14 @@ function CharacterPanel({ c, isNew, onDiscard }: { c: Character; isNew?: boolean
       isNew={isNew}
       onDiscard={onDiscard}
       actions={!isNew && <DeleteButton kind="character" id={c.id} name={c.name} />}
-      view={<CharacterCard c={c} all={world.characters} />}
+      viewActions={
+        !isNew && (
+          <Button size="sm" variant="ghost" onClick={() => setExporting(true)} data-testid={`export-card-${c.id}`} title="导出成 SillyTavern 的角色卡">
+            导出卡片
+          </Button>
+        )
+      }
+      view={<CharacterCard c={c} all={world.characters} worldId={world.manifest.id} />}
       form={(d, set, lock) => (
         <div className="grid grid-cols-2 gap-4">
           <LField label="名字" path="name" lock={lock}>
@@ -1247,6 +1276,24 @@ function CharacterPanel({ c, isNew, onDiscard }: { c: Character; isNew?: boolean
           <LField label="画图用的外貌提示词" path="appearance.imagePrompt" lock={lock} className="col-span-2" ai hint="改了以后这个角色的立绘会标成过期，在素材页点了才重画">
             <Input value={d.appearance.imagePrompt} onChange={(e) => set({ ...d, appearance: { ...d.appearance, imagePrompt: e.target.value } })} />
           </LField>
+          {d.appearance.referenceImage && (
+            <LField label="参考图" path="appearance.referenceImage" lock={lock} className="col-span-2" hint="画基础立绘时拿它当参考（角色卡的图）。去掉以后立绘按外貌描述重新画">
+              <div className="flex items-center gap-3">
+                <img src={assetUrl(world.manifest.id, d.appearance.referenceImage)} alt="" className="h-20 w-14 rounded-lg object-cover" draggable={false} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const { referenceImage: _r, ...appearance } = d.appearance;
+                    set({ ...d, appearance });
+                  }}
+                  data-testid="field-reference-remove"
+                >
+                  不用参考图
+                </Button>
+              </div>
+            </LField>
+          )}
           <LField label="性格特点" path="personality.traits" lock={lock}>
             <ListInput value={d.personality.traits} onChange={(v) => set({ ...d, personality: { ...d.personality, traits: v } })} />
           </LField>
@@ -1325,6 +1372,10 @@ function CharacterPanel({ c, isNew, onDiscard }: { c: Character; isNew?: boolean
           </LField>
           <LField label="表情" path="expressions" lock={lock} hint="表情 id，用顿号分开；画哪些表情由素材设置决定">
             <ListInput value={d.expressions} onChange={(v) => set({ ...d, expressions: v })} />
+          </LField>
+          <LField label="附加说明" path="notes" lock={lock} className="col-span-2" hint="交给演这个角色的模型，原样附在角色设定后面（比如口癖的细节、不能做的事）">
+            <Textarea rows={3} value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} data-testid="field-notes" />
+            <CardPromptsHint c={c} notes={d.notes} onUse={(notes) => set({ ...d, notes })} />
           </LField>
         </div>
       )}
@@ -1426,9 +1477,14 @@ export function Chips({ options, value, onChange, testId }: { options: { id: str
   );
 }
 
-export function CharacterCard({ c, all }: { c: Character; all: Character[] }) {
+export function CharacterCard({ c, all, worldId }: { c: Character; all: Character[]; worldId?: string }) {
+  const ref = c.appearance.referenceImage;
   return (
-    <Card className="p-5">
+    <Card className="flex gap-4 p-5">
+      {ref && worldId && (
+        <img src={assetUrl(worldId, ref)} alt="" title="参考图（角色卡的图）" className="h-28 w-20 shrink-0 rounded-lg object-cover" draggable={false} data-testid="character-reference" />
+      )}
+      <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2 pr-28">
         <span className="text-base font-semibold">{c.name}</span>
         <Badge tone={c.role === 'protagonist' ? 'accent' : 'neutral'}>{ROLE_NAMES[c.role] ?? c.role}</Badge>
@@ -1460,6 +1516,9 @@ export function CharacterCard({ c, all }: { c: Character; all: Character[] }) {
             <p className="mt-1 text-muted">{c.secrets.map((s) => s.text).join('；')}</p>
           </details>
         )}
+        <Info label="附加说明" value={c.notes} className="col-span-2 whitespace-pre-wrap" />
+        <CardInfo c={c} />
+      </div>
       </div>
     </Card>
   );
@@ -1571,15 +1630,23 @@ function LocationPanel({ l, isNew, onDiscard }: { l: Location; isNew?: boolean; 
 // ───────────── 设定集 ─────────────
 
 const ACTIVATION = { always: '总是', keyword: '关键词', semantic: '语义' } as const;
+/** 次关键词的逻辑（23.7，和 SillyTavern 的一样）。 */
+const LOGIC: Record<LoreEntry['logic'], string> = {
+  andAny: '且出现任意一个',
+  andAll: '且全都出现',
+  notAny: '且一个都没出现',
+  notAll: '且没有全都出现',
+};
 const newLore = (): LoreEntry => ({ ...LoreEntry.parse({ id: 'new', title: '-', content: '' }), title: '' });
 
 export function LoreTab() {
-  const { world } = useEdit();
+  const { world, onSaved } = useEdit();
   const [adding, setAdding] = useState(0);
   return (
     <div className="grid gap-2">
       {world.editable && (
         <div className="flex justify-end gap-1">
+          <LorebookButtons world={world} onSaved={onSaved} />
           <DeletedButton kind="lore" />
           <AiAddButton kind="lore" />
           <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-lore">
@@ -1622,13 +1689,20 @@ function LorePanel({ e, isNew, onDiscard }: { e: LoreEntry; isNew?: boolean; onD
       view={
         <Card className="p-4">
           <div className="flex items-center gap-2 pr-28">
-            <span className="font-medium">{e.title}</span>
+            <span className={cx('font-medium', !e.enabled && 'text-faint line-through decoration-faint/50')}>{e.title}</span>
             <Badge>{e.category}</Badge>
+            {!e.enabled && <Badge tone="warn">停用</Badge>}
             {e.activation === 'always' && <Badge tone="accent">常驻</Badge>}
             {e.scope !== 'global' && <Badge>{scopeLabel(world, e.scope)}</Badge>}
           </div>
-          <p className="mt-1.5 text-sm leading-relaxed text-muted">{e.content}</p>
-          {e.activation === 'keyword' && <div className="mt-2 text-xs text-faint">触发词：{e.keys.join('、')}</div>}
+          <p className={cx('mt-1.5 text-sm leading-relaxed', e.enabled ? 'text-muted' : 'text-faint')}>{e.content}</p>
+          {e.activation === 'keyword' && (
+            <div className="mt-2 text-xs text-faint">
+              触发词：{e.keys.join('、')}
+              {e.secondaryKeys.length > 0 && `；${LOGIC[e.logic]}：${e.secondaryKeys.join('、')}`}
+              {(e.caseSensitive || e.wholeWord) && `（${[e.caseSensitive && '区分大小写', e.wholeWord && '整词'].filter(Boolean).join('、')}）`}
+            </div>
+          )}
         </Card>
       }
       form={(d, set, lock) => (
@@ -1651,9 +1725,37 @@ function LorePanel({ e, isNew, onDiscard }: { e: LoreEntry; isNew?: boolean; onD
               ))}
             </Select>
           </LField>
-          <LField label="关键词" path="keys" lock={lock} hint="对话里出现这些词时带上这条设定">
+          <LField label="关键词" path="keys" lock={lock} hint="对话里出现这些词时带上这条设定；写成 /…/ 是正则">
             <ListInput value={d.keys} onChange={(keys) => set({ ...d, keys })} testId="field-keys" />
           </LField>
+          {d.activation === 'keyword' && (
+            <>
+              <LField label="次关键词" path="secondaryKeys" lock={lock} hint="不填就只看关键词">
+                <ListInput value={d.secondaryKeys} onChange={(secondaryKeys) => set({ ...d, secondaryKeys })} testId="field-secondary-keys" />
+              </LField>
+              <LField label="次关键词怎么算" path="logic" lock={lock} hint="关键词出现以后，再看次关键词">
+                <Select value={d.logic} onChange={(ev) => set({ ...d, logic: ev.target.value as LoreEntry['logic'] })} disabled={!d.secondaryKeys.length} data-testid="field-logic">
+                  {Object.entries(LOGIC).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+              </LField>
+              <LField label="怎么匹配" path="caseSensitive" lock={lock} className="col-span-2">
+                <div className="flex h-9 items-center gap-5 text-sm">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={d.caseSensitive} onChange={(ev) => set({ ...d, caseSensitive: ev.target.checked })} data-testid="field-case" />
+                    区分大小写
+                  </label>
+                  <label className="flex items-center gap-2" title="英文的词前后不能连着字母和数字，比如 cat 不会在 concatenate 里触发">
+                    <input type="checkbox" checked={d.wholeWord} onChange={(ev) => set({ ...d, wholeWord: ev.target.checked })} data-testid="field-whole-word" />
+                    整词匹配（英文）
+                  </label>
+                </div>
+              </LField>
+            </>
+          )}
           <LField label="范围" path="scope" lock={lock}>
             <Select value={d.scope} onChange={(ev) => set({ ...d, scope: ev.target.value })}>
               <option value="global">全局</option>
@@ -1675,6 +1777,12 @@ function LorePanel({ e, isNew, onDiscard }: { e: LoreEntry; isNew?: boolean; onD
           </LField>
           <LField label="谁知道" path="knownBy" lock={lock} className="col-span-2">
             <KnownByPicker value={d.knownBy} onChange={(knownBy) => set({ ...d, knownBy })} />
+          </LField>
+          <LField label="停用" path="enabled" lock={lock} className="col-span-2" hint="停用的条目留着，但游玩时不会带上">
+            <label className="flex h-9 items-center gap-2 text-sm">
+              <input type="checkbox" checked={!d.enabled} onChange={(ev) => set({ ...d, enabled: !ev.target.checked })} data-testid="field-disabled" />
+              先不用这一条
+            </label>
           </LField>
         </div>
       )}

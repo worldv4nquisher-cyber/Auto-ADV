@@ -377,7 +377,7 @@
       box-shadow 0.3s,
       transform 0.5s var(--ease-spring);
   }
-  .choice-card:hover:not(:disabled) {
+  .choice-card:hover:not(:disabled, [data-on='true']) {
     background: rgb(255 255 255 / 0.055);
   }
   .choice-card[data-on='true'] {

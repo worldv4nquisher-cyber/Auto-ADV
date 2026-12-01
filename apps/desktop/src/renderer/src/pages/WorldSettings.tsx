@@ -3,7 +3,7 @@
  * 向导停在哪几步。没另设的跟着全局走（全局改了这里也跟着变）。素材的世界设置在「素材」标签里。
  */
 import type { WorldDetail } from '@auto-adv/engine/api';
-import type { EditorSettings, GenesisOptions, WizardStopId } from '@auto-adv/schema';
+import type { EditorSettings, GenesisOptions, StorySettingsPatch, WizardStopId } from '@auto-adv/schema';
 import { useState } from 'react';
 import { StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
 import { Button, Input, Select, useToast } from '../components/ui.tsx';
@@ -33,6 +33,8 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
   const [notes, setNotes] = useState<GenesisOptions['notes']>(world.options.notes);
   const wizardOpen = world.summary.mode === 'wizard' && world.summary.status !== 'ready';
   const [stops, setStops] = useState<WizardStopId[]>((world.manifest.genesis.stops ?? []) as WizardStopId[]);
+  const [story, setStory] = useState<StorySettingsPatch>(world.storyOverride);
+  const globalStory = settings?.story;
   const [saving, setSaving] = useState(false);
   const nameOf = (key: keyof Patch, v: unknown) => CHOICES.find((c) => c.key === key)?.options.find(([k]) => k === show(v))?.[1] ?? show(v);
 
@@ -57,6 +59,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         models,
         notes,
         ...(wizardOpen ? { stops } : {}),
+        story: Object.keys(story).length ? story : null,
       });
       onSaved(w);
       toast('ok', '已保存这个世界的设置');
@@ -98,6 +101,48 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
             <Input className="w-16" value={patch.sceneMaxBeats ?? ''} placeholder={String(global?.sceneMaxBeats ?? '')} onChange={(e) => putNumber('sceneMaxBeats', e.target.value)} />
             拍
           </div>
+        </div>
+      </div>
+
+      <div className="mt-5 text-xs font-medium text-muted">剧情：设定集</div>
+      <div className="mt-2 space-y-2">
+        <div className="grid grid-cols-[1fr_200px] items-center gap-3">
+          <div>
+            <div className="text-sm">往回看几条记录找关键词</div>
+            <div className="text-xs text-faint">看得多前面提过的不容易忘，但带的设定也多</div>
+          </div>
+          <div className="flex items-center gap-1.5 text-sm text-muted">
+            <Input
+              className="w-20"
+              value={story.loreScanDepth ?? ''}
+              placeholder={String(globalStory?.loreScanDepth ?? '')}
+              onChange={(e) => {
+                const { loreScanDepth: _d, ...rest } = story;
+                const raw = e.target.value.trim();
+                setStory(raw ? { ...rest, loreScanDepth: Math.max(1, Math.min(50, Math.round(Number(raw) || 1))) } : rest);
+              }}
+              data-testid="world-story-depth"
+            />
+            条
+          </div>
+        </div>
+        <div className="grid grid-cols-[1fr_200px] items-center gap-3">
+          <div>
+            <div className="text-sm">递归触发</div>
+            <div className="text-xs text-faint">带上的设定里又提到别的设定，把那条也带上</div>
+          </div>
+          <Select
+            value={story.loreRecursion === undefined ? '' : String(story.loreRecursion)}
+            onChange={(e) => {
+              const { loreRecursion: _r, ...rest } = story;
+              setStory(e.target.value === '' ? rest : { ...rest, loreRecursion: e.target.value === 'true' });
+            }}
+            data-testid="world-story-recursion"
+          >
+            <option value="">跟设置（{globalStory ? (globalStory.loreRecursion ? '打开' : '关') : '…'}）</option>
+            <option value="true">打开</option>
+            <option value="false">关</option>
+          </Select>
         </div>
       </div>
 

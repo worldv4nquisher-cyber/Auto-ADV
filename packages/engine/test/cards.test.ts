@@ -205,6 +205,10 @@ describe('导入角色卡', () => {
     expect((await stat(engine.worlds.assetPath(r.worldId, rec?.file ?? ''))).isFile()).toBe(true);
     // 纯色的图抠不出人：留着原图，标成要看一下
     expect(rec?.review).toBeTruthy();
+    // 还没有画风也能用：素材页、舞台上都有这张立绘（别的素材等有了画风再画）
+    const v = await client.call('assetsView', { worldId: r.worldId });
+    expect(v.slots.map((x) => x.id)).toEqual([`sprite/${r.characterIds[0]}/neutral`]);
+    expect(v.slots[0]).toMatchObject({ source: 'uploaded', locked: true });
     const summary = (await client.call('listWorlds')).find((x) => x.id === r.worldId);
     expect(summary?.cast.find((c) => c.id === r.characterIds[0])?.sprite).toBe(rec?.file);
     const w = await client.call('getWorld', { id: r.worldId });

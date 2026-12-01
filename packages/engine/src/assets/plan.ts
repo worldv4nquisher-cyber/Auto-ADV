@@ -125,7 +125,10 @@ export function genesisGate(world: WorldData, immediate: boolean): WorldData | n
 /** 创世没做完时只算能画的那部分（见 genesisGate）。 */
 export function planWorldAssets(world: WorldData, settings: AssetSettings, index: AssetIndex, immediate: boolean): PlannedSlot[] {
   const gated = genesisGate(world, immediate);
-  return gated ? planAssets(gated, settings, index) : [];
+  if (gated) return planAssets(gated, settings, index);
+  // 手动建的世界还没有画风：什么都不画，但你自己放进来的图照样用（比如角色卡的图直接当立绘，23.7）
+  if (world.manifest.genesis.mode === 'manual' && !world.style) return planAssets(world, settings, index).filter((x) => index.slots[x.id]?.source === 'uploaded');
+  return [];
 }
 
 export function planAssets(world: WorldData, settings: AssetSettings, index: AssetIndex): PlannedSlot[] {

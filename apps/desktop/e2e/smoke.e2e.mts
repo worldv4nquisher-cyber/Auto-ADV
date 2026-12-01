@@ -20,7 +20,9 @@
  *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）
  * → 世界花了多少 → 设置里复制内置预设、改 → 新建世界选题材和风格（换题材时手改的留着）、创世的文本用量估算、
  *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）
- * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）。
+ * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）
+ * → 命令面板 → 设置里的「角色卡」「剧情」→ 首页导入 SillyTavern 角色卡和世界书建成新世界（AI 整理、图当参考图）
+ *   → 编辑器里导入角色卡、改设定集的新字段、导出角色卡 / 世界书 / 所有角色卡、重复的世界书条目跳过、世界自己的剧情设置（M6 第 1 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -30,6 +32,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { CardData, parseLorebookJson, readPngCard, writePngCard } from '@auto-adv/compat';
 import { ZipReader } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
 import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
@@ -1782,6 +1785,194 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForSelector('[data-testid="palette"]', { state: 'detached' });
   step('命令面板：Ctrl+K 找到「林夕」跳到角色页；标题栏搜索框打开，回车去「外观」设置；Esc 关上');
+
+  // ── M6 第 1 步：SillyTavern 角色卡和世界书
+  // 设置里的「角色卡」：导出卡片的作者名；「剧情」：往回看几条、递归触发
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-cards"]');
+  await page.waitForSelector('[data-testid="compat-settings"]');
+  assert.equal(await page.inputValue('[data-testid="compat-structure"]'), 'ai');
+  assert.equal(await page.inputValue('[data-testid="compat-image"]'), 'reference');
+  await page.fill('[data-testid="compat-creator"]', '测试者');
+  await shot(page, '84-compat-settings');
+  await page.click('[data-testid="compat-settings-save"]');
+  await page.waitForSelector('text=已保存角色卡设置');
+  await page.click('[data-testid="tab-story"]');
+  await page.waitForSelector('[data-testid="story-settings"]');
+  await page.fill('[data-testid="story-scan-depth"]', '6');
+  await page.check('[data-testid="story-recursion"]');
+  await page.click('[data-testid="story-settings-save"]');
+  await page.waitForSelector('text=已保存剧情设置');
+  const savedSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { compat: { creator: string }; story: { loreScanDepth: number; loreRecursion: boolean } };
+  assert.equal(savedSettings.compat.creator, '测试者');
+  assert.deepEqual(savedSettings.story, { loreScanDepth: 6, loreRecursion: true });
+  step('设置里的「角色卡」（作者名）和「剧情」（往回看 6 条、递归触发）');
+
+  // 一张 PNG 角色卡（带图、内嵌世界书、两句开场白）和一本单独的世界书
+  const cardsDir = path.join(dataDir, 'cards');
+  await mkdir(cardsDir, { recursive: true });
+  const lilyPng = path.join(cardsDir, 'lily.png');
+  await writeFile(
+    lilyPng,
+    writePngCard(
+      encodePng(48, 72, (x, y) => [180, 120 + Math.round((y / 72) * 80), 140 + Math.round((x / 48) * 60), 255]),
+      CardData.parse({
+        name: '林檎',
+        description: '{{char}}是港口小镇图书馆的管理员，银色长发，绿色眼睛，总穿一件墨绿色的开衫。{{char}}和{{user}}从小就认识。',
+        personality: '温柔，固执，好奇',
+        scenario: '下雨的夜里，{{user}}走进了老图书馆。',
+        first_mes: '*林檎从柜台后抬起头。*「啊，{{user}}，你都淋湿了。」',
+        alternate_greetings: ['「又来借书了？」*她笑了笑，把一本旧书推过来。*'],
+        mes_example: '<START>\n{{user}}：你好\n{{char}}：欢迎来到图书馆。',
+        system_prompt: '你是林檎，说话要温柔。',
+        tags: ['图书馆', '日常'],
+        creator: '原作者',
+        character_book: {
+          entries: [
+            { keys: ['图书馆'], content: '图书馆有两百年历史，地下室锁着。', comment: '图书馆', insertion_order: 10, enabled: true },
+            { keys: ['港口'], secondary_keys: ['夜'], selective: true, content: '夜里港口关闭。', comment: '夜港', insertion_order: 5, enabled: true, extensions: { selectiveLogic: 0, probability: 60 } },
+          ],
+        },
+      }),
+    ),
+  );
+  const bookJson = path.join(cardsDir, 'harbor.json');
+  await writeFile(
+    bookJson,
+    JSON.stringify({ name: '港口小镇', entries: { 0: { uid: 0, key: ['钟楼'], keysecondary: [], comment: '钟楼', content: '钟楼每到午夜会响十三下。', order: 50, disable: false, selectiveLogic: 0, depth: 4 } } }),
+  );
+  const rinJson = path.join(cardsDir, 'rin.json');
+  await writeFile(rinJson, JSON.stringify({ spec: 'chara_card_v2', spec_version: '2.0', data: { name: '凛', description: '{{char}}是灯塔看守，沉默寡言。', personality: '冷静', scenario: '{{char}}在灯塔上看着雾。', first_mes: '', mes_example: '', alternate_greetings: [], tags: [], extensions: {} } }));
+  const stubOpen = (files: string[]) =>
+    app.evaluate(({ dialog }, f) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: f })) as unknown as typeof dialog.showOpenDialog;
+    }, files);
+  const stubSave = (file: string) =>
+    app.evaluate(({ dialog }, f) => {
+      dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as unknown as typeof dialog.showSaveDialog;
+    }, file);
+
+  // 首页「导入」：选了一张角色卡和一本世界书，预览以后建成新世界（AI 整理，图当参考图，用第二句开场白）
+  await stubOpen([lilyPng, bookJson]);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="import-world"]');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-name"] >> text=林檎');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-lorebook"] >> text=港口小镇');
+  await page.waitForSelector('[data-testid="card-file"] >> text=卡片自带提示词');
+  assert.equal(await page.inputValue('[data-testid="card-world-title"]'), '');
+  assert.equal(await page.getAttribute('[data-testid="card-world-title"]', 'placeholder'), '林檎');
+  await page.fill('[data-testid="card-user-name"]', '阿明');
+  await page.check('[data-testid="card-greeting-1"]');
+  await page.waitForSelector('[data-testid="card-structure-ai"][aria-pressed="true"]');
+  await page.waitForSelector('[data-testid="card-image-reference"][aria-pressed="true"]');
+  await shot(page, '85-card-import');
+  await page.click('[data-testid="card-import-go"]');
+  await page.waitForSelector('text=已建好「林檎」');
+  await page.waitForSelector('h1:text-is("林檎")');
+  const lilyDir = await worldDirOf('林檎');
+  const lilyManifest = JSON.parse(await readFile(path.join(lilyDir, 'world.json'), 'utf8')) as { genesis: { mode: string } };
+  assert.equal(lilyManifest.genesis.mode, 'manual');
+  const opening = JSON.parse(await readFile(path.join(lilyDir, 'story', 'opening.json'), 'utf8')) as { lines: { text: string }[] };
+  assert.match(opening.lines[0]?.text ?? '', /又来借书了/, '用的是第二句开场白');
+  await page.click('[data-testid="tab-characters"]');
+  const lilyPanel = page.locator('[data-panel^="character:"]', { hasText: '林檎' });
+  await lilyPanel.locator('[data-testid="character-reference"]').waitFor();
+  await lilyPanel.locator('text=从角色卡整理来的角色').waitFor();
+  await lilyPanel.locator('[data-testid="card-info"]').waitFor();
+  assert.ok(await page.$('[data-panel^="character:"] >> text=阿明'), '建了主角「阿明」');
+  await shot(page, '86-card-world');
+  step('首页导入角色卡和世界书：预览、建成「林檎」（主角阿明、AI 整理、图当参考图、第二句开场白）');
+
+  // 编辑这个角色：卡片自带的系统提示词一键放进附加说明
+  const lilyId = (await lilyPanel.getAttribute('data-panel'))?.replace('character:', '') ?? '';
+  await page.click(`[data-testid="edit-character:${lilyId}"]`);
+  await page.waitForSelector('[data-testid="card-prompts"]');
+  await page.click('[data-testid="card-prompt-use"]');
+  assert.match(await page.inputValue('[data-testid="field-notes"]'), /说话要温柔/);
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector(`[data-testid="editing-character:${lilyId}"]`, { state: 'detached' });
+  await lilyPanel.getByText('附加说明', { exact: true }).waitFor();
+  step('角色页：卡片自带的提示词放进「附加说明」');
+
+  // 编辑器里「导入角色卡」：加进这个世界，这次按原文
+  await stubOpen([rinJson]);
+  await page.click('[data-testid="import-cards"]');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-name"] >> text=凛');
+  assert.equal(await page.$('[data-testid="card-target-new"]'), null, '编辑器里只能加进这个世界');
+  await page.click('[data-testid="card-structure-raw"]');
+  await page.click('[data-testid="card-import-go"]');
+  await page.waitForSelector('text=已加进「林檎」');
+  await page.locator('[data-panel^="character:"]', { hasText: '灯塔看守' }).waitFor();
+  step('编辑器里导入角色卡「凛」（按原文）');
+
+  // 导出「林檎」的角色卡：没改过的描述用卡片原文，作者名是设置里的
+  const outCard = path.join(cardsDir, 'out', '林檎.png');
+  await mkdir(path.dirname(outCard), { recursive: true });
+  await stubSave(outCard);
+  await lilyPanel.hover();
+  await page.click(`[data-testid="export-card-${lilyId}"]`);
+  await page.waitForSelector('[data-testid="export-card-dialog"]');
+  await page.waitForSelector('[data-testid="export-card-format-png"][aria-pressed="true"]');
+  await shot(page, '87-export-card');
+  await page.click('[data-testid="export-card-go"]');
+  await page.waitForSelector('text=已导出「林檎」的角色卡');
+  const exportedCard = readPngCard(await readFile(outCard));
+  assert.equal(exportedCard.data.name, '林檎');
+  assert.equal(exportedCard.spec, 'chara_card_v3');
+  assert.match(exportedCard.data.description, /\{\{user\}\}从小就认识/, '主角的名字换回 {{user}}');
+  assert.equal(exportedCard.data.creator, '原作者', '卡片原来有作者就留着');
+  assert.equal((exportedCard.data.character_book as { entries: unknown[] }).entries.length, 3, '这个角色的两条和全局的一条');
+  step('导出「林檎」的角色卡（PNG，V2 + V3，带世界书）');
+
+  // 设定集：钟楼停用、整词匹配；导出世界书；同一本世界书再导入一次，重复的跳过
+  await page.click('[data-testid="tab-lore"]');
+  const bell = page.locator('[data-panel^="lore:"]', { hasText: '钟楼' });
+  await bell.waitFor();
+  const bellKey = (await bell.getAttribute('data-panel')) ?? '';
+  await page.click(`[data-testid="edit-${bellKey}"]`);
+  await page.fill('[data-testid="field-secondary-keys"]', '午夜');
+  await page.selectOption('[data-testid="field-logic"]', 'andAll');
+  await page.check('[data-testid="field-whole-word"]');
+  await page.check('[data-testid="field-disabled"]');
+  await shot(page, '88-lore-form');
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector(`[data-testid="editing-${bellKey}"]`, { state: 'detached' });
+  await bell.getByText('停用', { exact: true }).waitFor();
+  const outBook = path.join(cardsDir, 'out', '世界书.json');
+  await stubSave(outBook);
+  await page.click('[data-testid="export-lorebook"]');
+  await page.waitForSelector('text=已导出 3 条设定');
+  const book = parseLorebookJson(await readFile(outBook, 'utf8'));
+  const bellOut = book.entries.find((e) => e.comment === '钟楼');
+  assert.deepEqual(bellOut && { enabled: bellOut.enabled, wholeWords: bellOut.wholeWords, secondaryKeys: bellOut.secondaryKeys, logic: bellOut.logic }, { enabled: false, wholeWords: true, secondaryKeys: ['午夜'], logic: 3 });
+  await stubOpen([bookJson]);
+  await page.click('[data-testid="import-lorebook"]');
+  await page.waitForSelector('text=1 条和已有的重复，跳过');
+  step('设定集：次关键词、逻辑、整词、停用；导出世界书；再导入一次重复的跳过');
+
+  // 世界页「导出」→「所有角色卡」
+  const outZip = path.join(cardsDir, 'out', '所有角色卡.zip');
+  await stubSave(outZip);
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  await page.click('[data-testid="export-cards"]');
+  await page.waitForSelector('text=已导出 2 张角色卡');
+  const cardsZip = await ZipReader.open(outZip);
+  const zipNames = cardsZip.entries.map((e) => e.name).sort();
+  await cardsZip.close();
+  assert.deepEqual(zipNames, ['凛.png', '林檎.lorebook.json', '林檎.png']);
+  step('世界页导出「所有角色卡」：每个角色一张卡，全局设定一本世界书');
+
+  // 这个世界自己的剧情设置：递归触发关掉（全局是开）
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  await page.selectOption('[data-testid="world-story-recursion"]', 'false');
+  await page.fill('[data-testid="world-story-depth"]', '2');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  const lilyStory = (JSON.parse(await readFile(path.join(lilyDir, 'world.json'), 'utf8')) as { story?: unknown }).story;
+  assert.deepEqual(lilyStory, { loreRecursion: false, loreScanDepth: 2 });
+  step('世界自己的剧情设置：往回看 2 条、递归触发关掉');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {
