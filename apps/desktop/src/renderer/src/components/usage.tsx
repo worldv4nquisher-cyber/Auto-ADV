@@ -57,7 +57,7 @@ export function WorldUsageCard({ worldId, version }: { worldId: string; version:
           const cost = costsText(r.costs);
           return (
             <li key={r.category} className="flex justify-between gap-3" data-usage={r.category}>
-              <span className="text-muted">{CATEGORY_NAMES[r.category]}</span>
+              <span className="shrink-0 whitespace-nowrap text-muted">{CATEGORY_NAMES[r.category]}</span>
               <span className="text-right text-faint">
                 {r.inputTokens + r.outputTokens > 0 && `${formatTokens(r.inputTokens + r.outputTokens)} tokens`}
                 {media && `${r.inputTokens + r.outputTokens > 0 ? '，' : ''}${media}`}

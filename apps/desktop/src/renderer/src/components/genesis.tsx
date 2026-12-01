@@ -234,7 +234,7 @@ function DesignatedCharacters({ value, onChange }: { value: DesignatedCharacter[
     <div className="col-span-full space-y-2" data-testid="designated-characters">
       <div className="text-xs font-medium text-muted">指定的角色（填了的定下来，没填的 AI 补）</div>
       {value.map((c, i) => (
-        <div key={i} className="rounded-lg border border-line p-2.5" data-designated-character={i}>
+        <div key={i} className="panel rounded-lg p-2.5" data-designated-character={i}>
           <div className="grid grid-cols-[140px_120px_1fr_auto] items-center gap-2">
             <Input value={c.name} onChange={(e) => put(i, { ...c, name: e.target.value })} placeholder="名字" data-testid="dc-name" />
             <EnumSelect value={c.role === 'protagonist' ? undefined : c.role} names={ROLE_NAMES} onChange={(role) => put(i, { ...c, role })} testId="dc-role" />

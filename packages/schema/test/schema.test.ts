@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AppSettings, Character, FORMAT_VERSION, LoreEntry, migrate } from '../src/index.ts';
+import { AppSettings, Character, FORMAT_VERSION, LoreEntry, migrate, parseAppearance } from '../src/index.ts';
 
 describe('原生格式 v0', () => {
   it('角色只填必填项时补齐默认值', () => {
@@ -30,6 +30,15 @@ describe('原生格式 v0', () => {
     expect(s.assets.cg).toEqual({ perScene: 1, perChapter: 2, reference: true });
     expect(s.assets.timeOfDay.mode).toBe('edit');
     expect(s.assets.timeOfDay.variants.map((v) => v.id)).toEqual(['dusk', 'night']);
+    // 外观的默认值（22.6）
+    expect(s.appearance).toEqual({ blur: 20, refraction: 90, chroma: 7, glow: 100, grain: 40, followWorld: true, pointerLight: true, motion: 'system' });
+  });
+
+  it('外观里坏掉的项用默认值，其余的留着', () => {
+    const a = parseAppearance({ blur: 999, refraction: 0, motion: 'fast', grain: 10, extra: 1 });
+    expect(a).toMatchObject({ blur: 20, refraction: 0, motion: 'system', grain: 10 });
+    expect(a).not.toHaveProperty('extra');
+    expect(AppSettings.parse({ appearance: 'oops' }).appearance.glow).toBe(100);
   });
 });
 

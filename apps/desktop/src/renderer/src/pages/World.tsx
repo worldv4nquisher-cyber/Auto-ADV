@@ -21,7 +21,10 @@ import { perBeatText, WorldUsageCard } from '../components/usage.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatTime, formatTokens } from '../lib/format.ts';
 import { useGenesis } from '../lib/genesis.tsx';
-import { useRouter } from '../lib/router.tsx';
+import { useRouter, type WorldTab } from '../lib/router.tsx';
+import { useCrumb } from '../lib/shell.tsx';
+import { useAmbientBase } from '../lib/ambient.tsx';
+import { coverUrl } from '../components/world-art.tsx';
 import { useSettings } from '../lib/settings.tsx';
 import { AssetsProvider, useAssetsContext } from '../lib/assets.tsx';
 import { AssetsTab } from './Assets.tsx';
@@ -43,23 +46,15 @@ import {
   WorldviewTab,
 } from './WorldEditor.tsx';
 
-type Tab =
-  | 'overview'
-  | 'worldview'
-  | 'characters'
-  | 'locations'
-  | 'plot'
-  | 'variables'
-  | 'collection'
-  | 'assets'
-  | 'lore'
-  | 'opening';
+type Tab = WorldTab;
 
-export function WorldPage({ worldId, initialTab, initialScene }: { worldId: string; initialTab?: Tab; initialScene?: string }) {
+export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: { worldId: string; initialTab?: Tab; initialScene?: string; initialFocus?: string }) {
   const { navigate } = useRouter();
   const genesis = useGenesis();
   const toast = useToast();
   const [world, setWorld] = useState<WorldDetail | null>(null);
+  useCrumb(world?.summary.title);
+  useAmbientBase(world ? coverUrl(world.summary) : null);
   const [plays, setPlays] = useState<PlaythroughInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab ?? 'overview');
@@ -109,6 +104,20 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
   useEffect(() => {
     void load();
   }, [load, genesis.finished]);
+
+  // 从命令面板跳过来：内容出来以后滚到那一块，闪一下
+  const loaded = !!world;
+  useEffect(() => {
+    if (!loaded || !initialFocus) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-panel="${CSS.escape(initialFocus)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.setAttribute('data-flash', '');
+      setTimeout(() => el.removeAttribute('data-flash'), 1800);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [loaded, initialFocus]);
 
   // 生成过程中，每完成一步（或者向导停下来等你看）就刷新一次内容
   const doneCount = GENESIS_STEPS.filter((s) => job?.steps[s.id]?.status === 'done' || job?.steps[s.id]?.status === 'review').length;
@@ -233,7 +242,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
         <div className={cx('mx-auto grid gap-6 py-6', wide ? 'max-w-[1600px] grid-cols-1 px-6' : 'max-w-6xl grid-cols-[1fr_280px] px-8')}>
           <div className="min-w-0 space-y-4">
             {review.length > 0 && (
-              <Card className="flex items-center gap-4 border-accent/40 bg-accent-soft px-5 py-3.5" data-testid="wizard-review">
+              <Card className="glass-accent flex items-center gap-4 px-5 py-3.5" data-testid="wizard-review">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium">写好了{stepNames(review)}，看一下再往下</div>
                   <p className="mt-0.5 text-xs leading-relaxed text-muted">
@@ -312,7 +321,7 @@ export function WorldPage({ worldId, initialTab, initialScene }: { worldId: stri
                 {plays.length === 0 && <p className="text-sm text-faint">还没有开始过。点右上角「开始新周目」。</p>}
                 <div className="space-y-2">
                   {plays.map((p) => (
-                    <div key={p.id} className="rounded-lg border border-line p-3" data-testid="playthrough">
+                    <div key={p.id} className="panel rounded-lg p-3" data-testid="playthrough">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-sm font-medium">{p.title}</span>
@@ -566,82 +575,78 @@ function StartDialog({
       data-testid={`mode-${value}`}
       disabled={blocked(value)}
       onClick={() => setMode(value)}
-      className={cx(
-        'flex-1 rounded-xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-        mode === value ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-      )}
+      data-on={mode === value}
+      className="choice-card flex-1 rounded-xl p-4 text-left disabled:cursor-not-allowed disabled:opacity-40"
     >
       <div className="text-sm font-medium">{title}</div>
       <p className="mt-1 text-xs leading-relaxed text-muted">{desc}</p>
     </button>
   );
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6" onClick={onCancel}>
-      <Card className="w-full max-w-lg p-6" onClick={(e) => e.stopPropagation()} data-testid="start-dialog">
-        <div className="mb-4 text-base font-semibold">开始新周目</div>
-        <div className="flex gap-3">
-          {option('chat', '自由对话', '你扮演主角，和角色们你一言我一语地推进故事。')}
-          {option('observer', '观察模式', 'AI 们自己演，故事自动展开。你可以随时下导演指令、对角色说悄悄话，或者接管一个角色。')}
-          {option('adv', '剧情 ADV', '按剧情图推进，在岔路做选择、掷骰检定，走向不同的结局。')}
+    <Modal onClose={onCancel} testId="start-dialog">
+      <div className="mb-4 text-base font-semibold">开始新周目</div>
+      <div className="flex gap-3">
+        {option('chat', '自由对话', '你扮演主角，和角色们你一言我一语地推进故事。')}
+        {option('observer', '观察模式', 'AI 们自己演，故事自动展开。你可以随时下导演指令、对角色说悄悄话，或者接管一个角色。')}
+        {option('adv', '剧情 ADV', '按剧情图推进，在岔路做选择、掷骰检定，走向不同的结局。')}
+      </div>
+      {mode === 'adv' && (
+        <p className="mt-4 text-xs leading-relaxed text-muted">
+          有手写剧本的幕照剧本播放；没有剧本的幕由 AI 演出，每一拍给你几个选项，你也可以直接输入想做的事（需要先在设置里配好模型）。背景、立绘和 CG 先用占位图。
+        </p>
+      )}
+      {plotCheck && !plotCheck.ok && (
+        <p className="mt-4 text-xs leading-relaxed text-warn">
+          剧情图没有通过结构检查，暂时不能玩剧情 ADV：{plotCheck.errors[0]?.message}
+          {plotCheck.errors.length > 1 ? `（共 ${plotCheck.errors.length} 个问题）` : ''}
+        </p>
+      )}
+      {!hasOpening && <p className="mt-4 text-xs leading-relaxed text-faint">这个世界没有开场，只能玩剧情 ADV。</p>}
+      {mode === 'observer' && (
+        <div className="mt-5 grid grid-cols-2 gap-4">
+          <Field label="演出方式">
+            <Select value={obs.strategy} onChange={(e) => setObs({ ...obs, strategy: e.target.value as ObserverSettings['strategy'] })}>
+              <option value="merged">合并（快、省）</option>
+              <option value="split">分演（每个角色单独演）</option>
+            </Select>
+          </Field>
+          <Field label="视角">
+            <Select value={obs.focus} onChange={(e) => setObs({ ...obs, focus: e.target.value as ObserverSettings['focus'] })}>
+              <option value="protagonist">围绕主角</option>
+              <option value="ensemble">群像</option>
+            </Select>
+          </Field>
+          <Field label="token 预算" hint={`用到 ${formatTokens(obs.budgetTokens)} 自动停下，0 表示不限`} className="col-span-2">
+            <Input
+              type="number"
+              min={0}
+              step={100000}
+              value={obs.budgetTokens}
+              onChange={(e) => setObs({ ...obs, budgetTokens: Number(e.target.value || 0) })}
+            />
+          </Field>
+          {!hasPlot && (
+            <p className="col-span-2 text-xs leading-relaxed text-warn">
+              这个世界还没有剧情图，导演只能自由发挥。建议先在「创世步骤」里点「继续生成」补上。
+            </p>
+          )}
         </div>
-        {mode === 'adv' && (
-          <p className="mt-4 text-xs leading-relaxed text-muted">
-            有手写剧本的幕照剧本播放；没有剧本的幕由 AI 演出，每一拍给你几个选项，你也可以直接输入想做的事（需要先在设置里配好模型）。背景、立绘和 CG 先用占位图。
-          </p>
-        )}
-        {plotCheck && !plotCheck.ok && (
-          <p className="mt-4 text-xs leading-relaxed text-warn">
-            剧情图没有通过结构检查，暂时不能玩剧情 ADV：{plotCheck.errors[0]?.message}
-            {plotCheck.errors.length > 1 ? `（共 ${plotCheck.errors.length} 个问题）` : ''}
-          </p>
-        )}
-        {!hasOpening && <p className="mt-4 text-xs leading-relaxed text-faint">这个世界没有开场，只能玩剧情 ADV。</p>}
-        {mode === 'observer' && (
-          <div className="mt-5 grid grid-cols-2 gap-4">
-            <Field label="演出方式">
-              <Select value={obs.strategy} onChange={(e) => setObs({ ...obs, strategy: e.target.value as ObserverSettings['strategy'] })}>
-                <option value="merged">合并（快、省）</option>
-                <option value="split">分演（每个角色单独演）</option>
-              </Select>
-            </Field>
-            <Field label="视角">
-              <Select value={obs.focus} onChange={(e) => setObs({ ...obs, focus: e.target.value as ObserverSettings['focus'] })}>
-                <option value="protagonist">围绕主角</option>
-                <option value="ensemble">群像</option>
-              </Select>
-            </Field>
-            <Field label="token 预算" hint={`用到 ${formatTokens(obs.budgetTokens)} 自动停下，0 表示不限`} className="col-span-2">
-              <Input
-                type="number"
-                min={0}
-                step={100000}
-                value={obs.budgetTokens}
-                onChange={(e) => setObs({ ...obs, budgetTokens: Number(e.target.value || 0) })}
-              />
-            </Field>
-            {!hasPlot && (
-              <p className="col-span-2 text-xs leading-relaxed text-warn">
-                这个世界还没有剧情图，导演只能自由发挥。建议先在「创世步骤」里点「继续生成」补上。
-              </p>
-            )}
-          </div>
-        )}
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            data-testid="start-confirm"
-            loading={starting}
-            disabled={blocked(mode)}
-            onClick={() => onStart(mode === 'observer' ? { mode, observer: obs } : { mode })}
-          >
-            {mode === 'observer' ? '开始观看' : '开始'}
-          </Button>
-        </div>
-      </Card>
-    </div>
+      )}
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onCancel}>
+          取消
+        </Button>
+        <Button
+          variant="primary"
+          data-testid="start-confirm"
+          loading={starting}
+          disabled={blocked(mode)}
+          onClick={() => onStart(mode === 'observer' ? { mode, observer: obs } : { mode })}
+        >
+          {mode === 'observer' ? '开始观看' : '开始'}
+        </Button>
+      </div>
+    </Modal>
   );
 }
 

@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_EXPRESSIONS, type ExpressionDef, type GenesisStepId, type MoodDef, ObserverSettings, type Scalar } from '@auto-adv/schema';
 import type {
   ObserverChunk,
   ObserverStatus,
   PathEvent,
+  PlayBrief,
   PlayChunk,
   PlayEvent,
   PlaythroughInfo,
@@ -184,6 +186,46 @@ export class PlayService {
       this.dbs.set(worldId, db);
     }
     return db;
+  }
+
+  /** 最近玩的周目（不算试玩）；这个世界还没玩过（没有数据库）时不建数据库，直接返回 null。 */
+  latest(worldId: string): PlaythroughInfo | null {
+    if (!this.dbs.has(worldId) && !existsSync(path.join(this.store.dir(worldId), 'playthroughs', 'play.db'))) return null;
+    const db = this.db(worldId);
+    let best: PlaythroughRow | null = null;
+    for (const pt of db.listPlaythroughs()) if (!pt.data.trial && (!best || pt.updatedAt > best.updatedAt)) best = pt;
+    return best ? this.info(worldId, db, best) : null;
+  }
+
+  /** 主页「继续上次的故事」的简报（22.5）：只读，不像 view 那样通知素材管线预取。 */
+  async brief(ref: PlayRef): Promise<PlayBrief> {
+    const world = await this.store.load(ref.worldId);
+    const db = this.db(ref.worldId);
+    const pt = db.getPlaythrough(ref.playthroughId);
+    const s = foldState(world, db.path(pt.id, pt.headId));
+    const p = s.plot;
+    const scenes = p?.graph.scenes ?? [];
+    const sceneOf = (id: string) => scenes.find((x) => x.id === id);
+    const scene = p?.scene ?? null;
+    const ending = p?.ending ? sceneOf(p.ending) : undefined;
+    return {
+      scene: scene ? { title: scene.title || scene.id, chapter: p?.graph.chapters.find((c) => c.id === scene.chapter)?.title || null } : null,
+      visited: p ? p.visited.filter((id) => !sceneOf(id)?.ending).length : 0,
+      total: scenes.filter((x) => !x.ending).length,
+      ending: ending ? ending.title || ending.id : null,
+      location: world.locations.find((l) => l.id === s.scene.locationId)?.name ?? null,
+      time: s.time,
+      present: s.scene.presentCharacterIds,
+      vars: p
+        ? world.variables
+            .filter((v) => v.visible && v.type === 'number')
+            .slice(0, 4)
+            .map((v) => {
+              const raw = p.vars[v.id] ?? v.initial;
+              return { id: v.id, label: v.label, value: typeof raw === 'number' ? raw : Number(raw) || 0, min: v.min ?? null, max: v.max ?? null };
+            })
+        : [],
+    };
   }
 
   private pt(ref: PlayRef): PlaythroughRow {

@@ -7,7 +7,7 @@ import type { AssetAction, AssetSlotView, AssetsControl, AssetsView, MoodPlaylis
 import { type AssetSettings, type AssetSettingsPatch, BGM_SOURCE_LABELS, BGM_SOURCES, type BgmSource } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { hueOf, PlaceholderBg, PlaceholderCg, PlaceholderSprite } from '../components/placeholder.tsx';
-import { Badge, Button, Card, ConfirmButton, cx, Empty, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, ConfirmButton, cx, Empty, Overlay, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { assetUrl, bgmUrl, useAssetsContext } from '../lib/assets.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
@@ -142,10 +142,9 @@ export function AssetsTab({ worldId }: { worldId: string }) {
       <WorldAssetSettings worldId={worldId} view={view} />
 
       {viewing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8" onClick={() => setViewing(null)} data-testid="asset-viewer">
+        <Overlay dark className="p-8" testId="asset-viewer" onClose={() => setViewing(null)}>
           <img src={assetUrl(worldId, viewing)} alt="" className="max-h-full max-w-full rounded-lg object-contain" style={CHECKER} />
-          <EscToClose onClose={() => setViewing(null)} />
-        </div>
+        </Overlay>
       )}
     </div>
   );
@@ -251,8 +250,8 @@ function CharacterExpressions({ worldId, characterId, current, view }: { worldId
               data-expr={e.id}
               data-on={on}
               className={cx(
-                'rounded-full border px-2.5 py-0.5 text-xs',
-                on ? 'border-accent bg-accent/15 text-accent-strong' : 'border-line text-muted hover:border-accent',
+                'pill rounded-full px-2.5 py-0.5 text-xs',
+                on ? 'text-fg' : 'text-muted hover:text-fg',
                 e.id === 'neutral' && 'opacity-70',
               )}
             >
@@ -273,15 +272,6 @@ function CharacterExpressions({ worldId, characterId, current, view }: { worldId
       </div>
     </div>
   );
-}
-
-function EscToClose({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, [onClose]);
-  return null;
 }
 
 function Notice({ tone, children, testId }: { tone: 'warn' | 'neutral'; children: ReactNode; testId?: string }) {
@@ -480,7 +470,7 @@ function SlotCard({
                 type="button"
                 title="换回这张（会锁定）"
                 className={cx(
-                  'relative shrink-0 overflow-hidden rounded border border-line hover:border-accent',
+                  'panel relative shrink-0 overflow-hidden rounded-md transition-shadow hover:shadow-[0_0_0_1px_var(--color-accent),0_0_16px_-4px_var(--color-accent)]',
                   sprite ? 'aspect-[2/3] w-10' : 'aspect-video w-14',
                 )}
                 style={sprite ? CHECKER : undefined}
@@ -610,11 +600,11 @@ function MoodRow({ worldId, playlist: p, slot, view }: { worldId: string; playli
         {slot && slot.status === 'failed' && <Badge tone="err">生成失败</Badge>}
         <label className="ml-auto flex items-center gap-1.5 text-xs text-muted">
           来源
-          <select
+          <Select
             value={pin}
             disabled={busy === 'pin'}
             onChange={(e) => void setPin(e.target.value as BgmSource | '')}
-            className="rounded border border-line bg-panel px-1.5 py-0.5 text-xs"
+            className="h-7 w-auto rounded-md pl-2 text-xs"
             data-testid="asset-mood-pin"
           >
             <option value="">按顺序</option>
@@ -623,17 +613,17 @@ function MoodRow({ worldId, playlist: p, slot, view }: { worldId: string; playli
                 只用{BGM_SOURCE_LABELS[x]}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       {slot?.subtitle && <p className="text-xs text-faint">{slot.subtitle}</p>}
       {p.tracks.length > 0 && track && (
         <div className="flex flex-wrap items-center gap-2">
           {p.tracks.length > 1 ? (
-            <select
+            <Select
               value={pick}
               onChange={(e) => setPick(Number(e.target.value))}
-              className="max-w-64 rounded border border-line bg-panel px-1.5 py-0.5 text-xs"
+              className="h-7 w-auto max-w-64 rounded-md pl-2 text-xs"
               data-testid="asset-mood-track"
             >
               {p.tracks.map((t, i) => (
@@ -641,7 +631,7 @@ function MoodRow({ worldId, playlist: p, slot, view }: { worldId: string; playli
                   {t.title}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : (
             <span className="text-xs" data-testid="asset-mood-track">
               {track.title}
@@ -768,11 +758,11 @@ function VoiceSection({ worldId, view }: { worldId: string; view: AssetsView }) 
   const nameOf = (id: string | null) => (id ? (voices.find((v) => v.id === id)?.name || id) : '—');
   const descOf = (id: string | null) => (id ? (voices.find((v) => v.id === id)?.description ?? '') : '');
   const voiceSelect = (value: string, onChange: (v: string) => void, testId: string, auto = '自动') => (
-    <select
+    <Select
       value={value}
       onChange={(e) => onChange(e.target.value)}
       disabled={!cast?.ready || !!busy}
-      className="h-8 w-48 rounded-md border border-line bg-panel-2 px-2 text-xs text-fg disabled:opacity-50"
+      className="h-8 w-48 rounded-md pl-2 text-xs"
       data-testid={testId}
     >
       <option value="">{auto}</option>
@@ -781,7 +771,7 @@ function VoiceSection({ worldId, view }: { worldId: string; view: AssetsView }) 
           {v.name || v.id}
         </option>
       ))}
-    </select>
+    </Select>
   );
   const previewButton = (id: string, line: VoiceLineParams, voiceId: string | null) => (
     <Button

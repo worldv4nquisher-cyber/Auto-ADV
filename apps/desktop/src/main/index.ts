@@ -24,7 +24,7 @@ import {
  * - adv-asset://builtin/<文件名>：内置曲库里的音频文件。
  */
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'adv-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'adv-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
 const AUDIO_FILE = /\.(mp3|ogg|opus|oga|wav|flac|m4a|aac)$/i;
@@ -54,7 +54,12 @@ async function serveFile(file: string, req: Request): Promise<Response> {
   const stat = await fs.stat(file).catch(() => null);
   if (!stat?.isFile()) return notFound();
   const size = stat.size;
-  const headers: Record<string, string> = { 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+  const headers: Record<string, string> = {
+    'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Accept-Ranges': 'bytes',
+    // 界面要从世界的图里取颜色（背景的光，22.4），画到 canvas 上读像素需要允许跨源
+    'Access-Control-Allow-Origin': '*',
+  };
   let start = 0;
   let end = size - 1;
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range')?.trim() ?? '');
@@ -306,6 +311,17 @@ ipcMain.on('engine:connect', (event) => {
   event.sender.postMessage('engine:port', null, [port2]);
 });
 
+/** 窗口按钮（22.4）：界面自己画标题栏，最小化、最大化、关闭走这里。 */
+ipcMain.handle('win:minimize', (event) => BrowserWindow.fromWebContents(event.sender)?.minimize());
+ipcMain.handle('win:toggleMaximize', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+});
+ipcMain.handle('win:close', (event) => BrowserWindow.fromWebContents(event.sender)?.close());
+ipcMain.handle('win:isMaximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false);
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -314,7 +330,9 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     title: 'Auto-ADV',
-    backgroundColor: '#0e1016',
+    // 无边框（22.4）：标题栏和窗口按钮是界面自己画的
+    frame: false,
+    backgroundColor: '#05060b',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -323,6 +341,9 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win.show());
+  const sendMaximized = () => win.webContents.send('win:maximized', win.isMaximized());
+  win.on('maximize', sendMaximized);
+  win.on('unmaximize', sendMaximized);
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };

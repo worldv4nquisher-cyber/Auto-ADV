@@ -12,7 +12,7 @@ import { foldPlot, type PlotState } from '@auto-adv/engine/progress';
 import type { ObserverSettings } from '@auto-adv/schema';
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EventBlock, Segments, useColorOf } from '../components/story.tsx';
-import { Badge, Button, Card, cx, Field, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, cx, Field, Input, Markdown, Segmented, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { perBeatText } from '../components/usage.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatCost, formatTokens } from '../lib/format.ts';
@@ -421,7 +421,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+        <div className="flex h-14 shrink-0 items-center gap-3 px-6">
           <Button size="sm" variant="ghost" className="min-w-0 shrink truncate whitespace-nowrap" onClick={onBack}>
             ‹ {world.manifest.title}
           </Button>
@@ -429,19 +429,17 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
           <Badge tone="accent">观察模式</Badge>
           <div className="ml-auto flex items-center gap-2">
             <StatusPill status={status} />
-            <div className="flex shrink-0 overflow-hidden rounded-md border border-line text-xs" title="舞台：像视觉小说一样播放；文本：能重抽、改写、切换分支">
-              {(['stage', 'text'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  data-testid={`observe-view-${m}`}
-                  onClick={() => switchView(m)}
-                  className={cx('px-2.5 py-1 transition-colors', viewMode === m ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg')}
-                >
-                  {m === 'stage' ? '舞台' : '文本'}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              size="sm"
+              className="shrink-0"
+              value={viewMode}
+              onChange={switchView}
+              testIdPrefix="observe-view"
+              items={[
+                { value: 'stage', label: '舞台', title: '像视觉小说一样播放' },
+                { value: 'text', label: '文本', title: '能重抽、改写、切换分支' },
+              ]}
+            />
             <div className="w-24 shrink-0">
               <Select
                 className="h-8 text-xs"
@@ -541,7 +539,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
                 <div data-testid="play-streaming" className="space-y-4">
                   <div className="flex flex-col items-end">
                     <div className="mb-1 text-xs text-faint">{controlled?.name}</div>
-                    <div className="max-w-[85%] rounded-2xl rounded-tr-md bg-accent-soft px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap">
+                    <div className="bubble-me max-w-[85%] rounded-2xl rounded-tr-md px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap">
                       {busy.text}
                     </div>
                   </div>
@@ -567,7 +565,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
           </div>
         )}
 
-        <div className="shrink-0 border-t border-line px-8 py-4">
+        <div className="shrink-0 px-8 pt-2 pb-5">
           <div className="mx-auto max-w-3xl">
             {controlled ? (
               <div className="mb-2 flex items-center gap-2 text-xs text-muted">
@@ -634,7 +632,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
         </div>
       </div>
 
-      <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-panel/50 p-4">
+      <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto py-4 pr-4">
         <PlotCard story={story} />
         <SceneCard world={world} scene={story.scene} time={story.time} />
         {lastBeat?.beat && <DirectorNotes world={world} e={lastBeat} story={story} />}

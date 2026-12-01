@@ -31,7 +31,7 @@ import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
 import { BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
-import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, cx, Empty, Field, Input, Markdown, Modal, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 
 // ───────────── 上下文 ─────────────
 
@@ -258,7 +258,7 @@ function RewriteButton({ path, label }: { path: string; label: string }) {
         AI 重写
       </button>
       {open && (
-        <div className="absolute top-5 left-0 z-30 w-72 rounded-lg border border-line bg-panel p-3 shadow-lg" data-testid="rewrite-popover">
+        <div className="glass glass-solid absolute top-5 left-0 z-30 w-72 rounded-xl p-3 shadow-2xl" data-testid="rewrite-popover">
           <div className="mb-2 text-xs text-muted">重写「{label}」</div>
           <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="要求（可以不写），比如：再阴暗一点" data-testid="rewrite-note" autoFocus />
           <div className="mt-2 flex items-center justify-end gap-2">
@@ -585,7 +585,7 @@ export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: Wor
         </div>
         <div className="min-w-0">
           {sel ? (
-            <pre className="max-h-[60vh] overflow-auto rounded-lg bg-bg p-3 text-xs leading-relaxed whitespace-pre-wrap text-muted">{sel.text}</pre>
+            <pre className="panel-sunken max-h-[60vh] overflow-auto rounded-lg p-3 text-xs leading-relaxed whitespace-pre-wrap text-muted">{sel.text}</pre>
           ) : (
             <p className="text-sm text-faint">点左边的一个版本看内容。</p>
           )}
@@ -604,15 +604,8 @@ export function HistoryDialog({ historyKey, onClose, onPick }: { historyKey: Wor
   );
 }
 
-export function Modal({ children, onClose, testId, wide }: { children: ReactNode; onClose: () => void; testId?: string; wide?: boolean }) {
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6" onClick={onClose}>
-      <Card className={cx('max-h-full w-full overflow-y-auto p-6', wide ? 'max-w-3xl' : 'max-w-lg')} onClick={(e) => e.stopPropagation()} data-testid={testId}>
-        {children}
-      </Card>
-    </div>
-  );
-}
+/** 对话框挪到了共用组件里（22.5），这里留一个出口，原来的引用不用改。 */
+export { Modal };
 
 /**
  * 重抽的对话框（20.4）：可以附一句说明。run 给了就在这里等它写完（显示字数、能停）；
@@ -1137,7 +1130,7 @@ export function WorldviewTab() {
         <LField label="正文（Markdown）" path="worldview" lock={lock}>
           <div className="grid grid-cols-2 gap-4">
             <Textarea rows={22} value={d} onChange={(e) => set(e.target.value)} className="font-mono text-xs" data-testid="field-worldview" />
-            <div className="max-h-[34rem] overflow-y-auto rounded-lg border border-line p-4">
+            <div className="panel max-h-[34rem] overflow-y-auto rounded-lg p-4">
               <Markdown text={d} />
             </div>
           </div>
@@ -1385,7 +1378,8 @@ function KnownByPicker({ value, onChange, owner }: { value: 'public' | string[];
       <button
         type="button"
         onClick={() => onChange(value === 'public' ? (owner ? [owner] : []) : 'public')}
-        className={cx('rounded-md px-2 py-0.5', value === 'public' ? 'bg-accent-soft text-accent-strong' : 'bg-panel-2 text-muted')}
+        data-on={value === 'public'}
+        className={cx('pill rounded-full px-2.5 py-0.5', value === 'public' ? 'text-fg' : 'text-muted')}
       >
         公开
       </button>
@@ -1397,7 +1391,8 @@ function KnownByPicker({ value, onChange, owner }: { value: 'public' | string[];
               key={c.id}
               type="button"
               onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}
-              className={cx('rounded-md px-2 py-0.5', on ? 'bg-accent-soft text-accent-strong' : 'bg-panel-2 text-faint')}
+              data-on={on}
+              className={cx('pill rounded-full px-2.5 py-0.5', on ? 'text-fg' : 'text-faint')}
             >
               {c.name || c.id}
             </button>
@@ -1420,7 +1415,8 @@ export function Chips({ options, value, onChange, testId }: { options: { id: str
             type="button"
             data-id={o.id}
             onClick={() => onChange(on ? value.filter((x) => x !== o.id) : [...value, o.id])}
-            className={cx('rounded-md px-2 py-0.5', on ? 'bg-accent-soft text-accent-strong' : 'bg-panel-2 text-faint hover:text-muted')}
+            data-on={on}
+            className={cx('pill rounded-full px-2.5 py-0.5', on ? 'text-fg' : 'text-faint hover:text-muted')}
           >
             {o.name}
           </button>

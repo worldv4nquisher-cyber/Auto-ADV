@@ -14,19 +14,19 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StopsPicker } from '../components/genesis.tsx';
 import { PresetChips, PresetEditor, styleOnly } from '../components/presets.tsx';
-import { Button, Card, cx, Field, Input, PageHeader, Textarea, useToast } from '../components/ui.tsx';
+import { Button, Card, Field, Input, PageHeader, Textarea, useToast } from '../components/ui.tsx';
 import { formatTokens } from '../lib/format.ts';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useGenesis } from '../lib/genesis.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
 
-export function CreateWorldPage() {
+export function CreateWorldPage({ initialSeed, initialGenre }: { initialSeed?: string; initialGenre?: string } = {}) {
   const { navigate } = useRouter();
   const { settings, refresh } = useSettings();
   const genesis = useGenesis();
   const toast = useToast();
-  const [seed, setSeed] = useState('');
+  const [seed, setSeed] = useState(initialSeed ?? '');
   const [title, setTitle] = useState('');
   // 题材和风格预设（20.7）：选了就把它们填的项合进"更多世界选项"
   const [genre, setGenre] = useState('random');
@@ -45,8 +45,11 @@ export function CreateWorldPage() {
     inited.current = true;
     setMode(settings.genesis.mode);
     setStops(settings.genesis.stops);
-    setOpts(defaultOptions(settings.genesis.defaults));
-  }, [settings]);
+    // 主页一句话创世栏选了题材：像在这里点了那个题材一样，把它填的项盖上去
+    const g = initialGenre && settings.presets.some((p) => p.id === initialGenre && p.kind === 'genre') ? initialGenre : null;
+    setOpts(g ? composeOptions(defaultOptions(settings.genesis.defaults), settings.presets.find((p) => p.id === g)?.options ?? {}) : defaultOptions(settings.genesis.defaults));
+    if (g) setGenre(g);
+  }, [settings, initialGenre]);
 
   const presets = settings?.presets ?? [];
   const genres = presets.filter((p) => p.kind === 'genre');
@@ -146,10 +149,8 @@ export function CreateWorldPage() {
                     type="button"
                     data-mode={m}
                     onClick={() => setMode(m)}
-                    className={cx(
-                      'rounded-lg border px-3 py-2 text-left transition-colors',
-                      mode === m ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong',
-                    )}
+                    data-on={mode === m}
+                    className="choice-card rounded-xl px-3 py-2.5 text-left"
                   >
                     <div className="text-sm font-medium">{GENESIS_MODE_NAMES[m].name}</div>
                     <div className="mt-0.5 text-xs leading-snug text-muted">{GENESIS_MODE_NAMES[m].hint}</div>

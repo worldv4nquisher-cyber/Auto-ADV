@@ -9,8 +9,10 @@ import { parseAdv } from '@auto-adv/engine/adv';
 import { checkPlot, type PlotIssue } from '@auto-adv/engine/plotcheck';
 import { autoLayout, NODE, nextSceneId, type PlotRef, type Positions, removeScene, sceneRefs } from '@auto-adv/engine/plotedit';
 import { PLOT_LIMITS, PlotGraph, PlotScene } from '@auto-adv/schema';
+import { Minus, Plus, Scan } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, cx, Input, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
+import { createPortal } from 'react-dom';
+import { Badge, Button, cx, Input, Segmented, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { useRouter } from '../lib/router.tsx';
 import { ENDING_KIND, ExitForm, GraphForm, sceneName, SceneForm, ScenePreview, ScriptEditor } from './PlotForms.tsx';
@@ -404,7 +406,7 @@ export function PlotEditor({ initialScene }: { initialScene?: string }) {
           </div>
 
           {/* 右边：表单 */}
-          <div className="min-w-0 rounded-xl border border-line bg-panel p-4" data-testid="plot-side">
+          <div className="glass glass-static min-w-0 rounded-2xl p-4" data-testid="plot-side">
             {sel.kind === 'graph' || !selScene ? (
               <>
                 <div className="mb-4 text-sm font-medium">剧情图</div>
@@ -536,7 +538,7 @@ function SceneList({
   ].filter((g) => g.scenes.length || g.id);
   const current = sel.kind === 'scene' ? sel.id : sel.kind === 'exit' ? sel.from : null;
   return (
-    <div className="max-h-[720px] space-y-3 overflow-y-auto rounded-xl border border-line bg-panel p-2" data-testid="scene-list">
+    <div className="glass glass-static max-h-[720px] space-y-3 overflow-y-auto rounded-2xl p-2" data-testid="scene-list">
       <button
         type="button"
         onClick={() => onSelect({ kind: 'graph' })}
@@ -766,7 +768,7 @@ function PlotCanvas({
     <div
       ref={box}
       tabIndex={0}
-      className="relative h-[560px] overflow-hidden rounded-xl border border-line bg-[#0b0d12] outline-none focus:border-line-strong"
+      className="plot-canvas relative h-[560px] overflow-hidden rounded-2xl outline-none"
       data-testid="plot-canvas"
       onKeyDown={(e) => {
         if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly) {
@@ -795,20 +797,36 @@ function PlotCanvas({
       >
         <defs>
           <pattern id="plot-grid" width={GRID * view.k} height={GRID * view.k} patternUnits="userSpaceOnUse" x={view.x} y={view.y}>
-            <circle cx={1} cy={1} r={0.7} fill="#ffffff10" />
+            <circle cx={1} cy={1} r={0.8} fill="rgb(255 255 255 / 0.07)" />
           </pattern>
           {(['line', 'sel', 'auto'] as const).map((k) => (
             <marker key={k} id={`plot-arrow-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M0,0 L10,5 L0,10 z" fill={k === 'sel' ? 'var(--color-accent-strong)' : k === 'auto' ? 'var(--color-warn)' : '#5d6374'} />
+              <path d="M0,0 L10,5 L0,10 z" fill={k === 'sel' ? 'var(--color-accent-strong)' : k === 'auto' ? 'var(--color-warn)' : EDGE} />
             </marker>
           ))}
+          {/* 幕：一块小玻璃。上亮下暗的底，顶边一层很淡的光；选中、出错时背后亮起一团光 */}
+          <linearGradient id="plot-node" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="rgb(34 38 54)" stopOpacity={0.92} />
+            <stop offset="1" stopColor="rgb(15 17 26)" stopOpacity={0.92} />
+          </linearGradient>
+          <linearGradient id="plot-node-end" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="rgb(40 40 62)" stopOpacity={0.94} />
+            <stop offset="1" stopColor="rgb(18 18 30)" stopOpacity={0.94} />
+          </linearGradient>
+          <linearGradient id="plot-sheen" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#fff" stopOpacity={0.1} />
+            <stop offset="0.45" stopColor="#fff" stopOpacity={0} />
+          </linearGradient>
+          <filter id="plot-glow" x="-40%" y="-60%" width="180%" height="220%">
+            <feGaussianBlur stdDeviation="9" />
+          </filter>
         </defs>
         <rect width="100%" height="100%" fill="url(#plot-grid)" />
         <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
           {/* 连线 */}
           {edges.map(({ s, e, i, d, mid }) => {
             const on = sel.kind === 'exit' && sel.from === s.id && sel.index === i;
-            const stroke = on ? 'var(--color-accent-strong)' : e.auto ? 'var(--color-warn)' : '#5d6374';
+            const stroke = on ? 'var(--color-accent-strong)' : e.auto ? 'var(--color-warn)' : EDGE;
             const label = [e.label && clipText(e.label, 9), e.check && '🎲', s.default === e.to && s.exits.length > 1 && '默认'].filter(Boolean).join(' ');
             return (
               <g key={`${s.id}>${i}`} data-edge={`${s.id}>${e.to}`} data-selected={on ? 'true' : undefined}>
@@ -895,14 +913,28 @@ function PlotCanvas({
                   onMenu(s.id, e.clientX, e.clientY);
                 }}
               >
+                {(on || err || target) && (
+                  <rect
+                    x={4}
+                    y={6}
+                    width={NODE.w - 8}
+                    height={NODE.h - 8}
+                    rx={12}
+                    fill={target ? 'var(--color-ok)' : err ? 'var(--color-err)' : 'var(--color-accent)'}
+                    opacity={0.5}
+                    filter="url(#plot-glow)"
+                    pointerEvents="none"
+                  />
+                )}
                 <rect
                   width={NODE.w}
                   height={NODE.h}
-                  rx={10}
-                  fill={s.ending ? '#1a1d2a' : '#161922'}
-                  stroke={target ? 'var(--color-ok)' : err ? 'var(--color-err)' : on ? 'var(--color-accent-strong)' : changed.has(s.id) ? '#a194ff88' : '#2a2f3d'}
-                  strokeWidth={on || err || target ? 2 : 1.2}
+                  rx={11}
+                  fill={s.ending ? 'url(#plot-node-end)' : 'url(#plot-node)'}
+                  stroke={target ? 'var(--color-ok)' : err ? 'var(--color-err)' : on ? 'var(--color-accent-strong)' : changed.has(s.id) ? '#a194ff88' : 'rgb(255 255 255 / 0.09)'}
+                  strokeWidth={on || err || target ? 1.6 : 1}
                 />
+                <rect x={0.5} y={0.5} width={NODE.w - 1} height={NODE.h / 2} rx={10.5} fill="url(#plot-sheen)" pointerEvents="none" />
                 {s.ending && <rect x={0} y={0} width={4} height={NODE.h} rx={2} fill={s.ending.kind === 'good' ? 'var(--color-ok)' : s.ending.kind === 'bad' ? 'var(--color-err)' : '#8b91a1'} />}
                 <text x={12} y={24} className="fill-fg text-[13px] font-medium" pointerEvents="none">
                   {clipText(s.title || s.id, 11)}
@@ -916,7 +948,7 @@ function PlotCanvas({
                     cx={NODE.w}
                     cy={NODE.h / 2}
                     r={6}
-                    fill="#252a3b"
+                    fill="rgb(22 25 38)"
                     stroke="var(--color-accent-strong)"
                     strokeWidth={1.5}
                     className="cursor-crosshair"
@@ -931,18 +963,18 @@ function PlotCanvas({
           })}
         </g>
       </svg>
-      <div className="absolute right-2 bottom-2 flex items-center gap-1 rounded-lg bg-panel/90 p-1 text-xs text-muted">
-        <button type="button" className="rounded px-1.5 hover:bg-panel-2" onClick={() => setView((v) => ({ ...v, k: Math.max(0.25, v.k / 1.2) }))} title="缩小">
-          −
+      <div className="glass glass-thin absolute right-2.5 bottom-2.5 flex items-center gap-0.5 rounded-full p-1 text-xs text-muted">
+        <button type="button" className={ZOOM_BTN} onClick={() => setView((v) => ({ ...v, k: Math.max(0.25, v.k / 1.2) }))} title="缩小">
+          <Minus className="size-3.5" />
         </button>
-        <span className="w-10 text-center" data-testid="plot-zoom">
+        <span className="w-10 text-center tabular-nums" data-testid="plot-zoom">
           {Math.round(view.k * 100)}%
         </span>
-        <button type="button" className="rounded px-1.5 hover:bg-panel-2" onClick={() => setView((v) => ({ ...v, k: Math.min(2.5, v.k * 1.2) }))} title="放大">
-          ＋
+        <button type="button" className={ZOOM_BTN} onClick={() => setView((v) => ({ ...v, k: Math.min(2.5, v.k * 1.2) }))} title="放大">
+          <Plus className="size-3.5" />
         </button>
-        <button type="button" className="rounded px-1.5 hover:bg-panel-2" onClick={fit} data-testid="plot-fit" title="整张图放进画面">
-          适应
+        <button type="button" className={ZOOM_BTN} onClick={fit} data-testid="plot-fit" title="整张图放进画面">
+          <Scan className="size-3.5" />
         </button>
       </div>
       <div className="pointer-events-none absolute top-2 left-3 text-[11px] text-faint">
@@ -952,12 +984,16 @@ function PlotCanvas({
   );
 }
 
+/** 连线的颜色：淡一点，不和幕抢眼 */
+const EDGE = 'rgb(170 180 210 / 0.38)';
+const ZOOM_BTN = 'grid size-7 place-items-center rounded-full transition-colors hover:bg-white/10 hover:text-fg';
+
 // ───────────── 检查结果 ─────────────
 
 function CheckList({ issues, graph, onJump }: { issues: Issue[]; graph: PlotGraph; onJump: (i: Issue) => void }) {
   if (!issues.length) return null;
   return (
-    <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-xl border border-line bg-panel p-3 text-xs" data-testid="plot-issues">
+    <div className="glass glass-static max-h-52 space-y-0.5 overflow-y-auto rounded-2xl p-3 text-xs" data-testid="plot-issues">
       {issues.map((i, n) => (
         <button key={n} type="button" onClick={() => onJump(i)} className={cx('block w-full text-left hover:underline', i.error ? 'text-err' : 'text-warn')} data-testid={i.error ? 'plot-error' : 'plot-warning'}>
           {i.error ? '✕' : '!'} {i.scene ? `「${sceneName(graph, i.scene)}」${i.line ? `第 ${i.line} 行` : ''}：` : ''}
@@ -1075,20 +1111,23 @@ function SceneSide({
           ))}
         </ul>
       )}
-      <div className="flex gap-1 border-b border-line">
-        {(['form', 'script'] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => setPage(p)}
-            data-testid={`scene-page-${p}`}
-            className={cx('-mb-px border-b-2 px-2.5 py-1.5 text-sm', page === p ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}
-          >
-            {p === 'form' ? '内容' : `剧本${script.trim() ? '' : '（没有）'}`}
-            {p === 'script' && scriptIssues.some((i) => i.error) && <span className="ml-1 text-err">•</span>}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        value={page}
+        onChange={setPage}
+        testIdPrefix="scene-page"
+        items={[
+          { value: 'form', label: '内容' },
+          {
+            value: 'script',
+            label: (
+              <>
+                剧本{script.trim() ? '' : '（没有）'}
+                {scriptIssues.some((i) => i.error) && <span className="ml-1 text-err">•</span>}
+              </>
+            ),
+          },
+        ]}
+      />
       {page === 'form' ? (
         <SceneForm world={world} graph={graph} scene={scene} lock={lock} readOnly={readOnly} onChange={onChange} onSelectExit={onSelectExit} onAddExit={onAddExit} onBranch={onBranch} />
       ) : (
@@ -1114,9 +1153,9 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: { 
       window.removeEventListener('keydown', key);
     };
   }, [onClose]);
-  return (
+  return createPortal(
     <div
-      className="fixed z-50 min-w-40 rounded-lg border border-line bg-panel py-1 shadow-xl"
+      className="glass glass-sheet fixed z-[70] min-w-40 rounded-xl p-1"
       style={{ left: x, top: y }}
       data-testid="plot-menu"
       onPointerDown={(e) => e.stopPropagation()}
@@ -1131,12 +1170,13 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: { 
             onClose();
             it.run();
           }}
-          className={cx('block w-full px-3 py-1.5 text-left text-sm disabled:opacity-40', it.danger ? 'text-err hover:bg-err/10' : 'text-fg hover:bg-panel-2')}
+          className={cx('block w-full rounded-lg px-3 py-1.5 text-left text-sm disabled:opacity-40', it.danger ? 'text-err hover:bg-err/10' : 'text-fg hover:bg-white/[.07]')}
         >
           {it.label}
         </button>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

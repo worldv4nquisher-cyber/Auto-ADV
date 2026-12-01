@@ -7,6 +7,9 @@ ipcRenderer.on('engine:port', (event) => {
 ipcRenderer.on('engine:restarted', () => {
   window.postMessage({ type: 'auto-adv:engine-restarted' }, '*');
 });
+ipcRenderer.on('win:maximized', (_event, maximized: boolean) => {
+  window.postMessage({ type: 'auto-adv:maximized', maximized }, '*');
+});
 // 双击了 .advworld：告诉页面去取（文件路径由页面调 takeOpenedFile 取）
 ipcRenderer.on('app:open-file', () => {
   window.postMessage({ type: 'auto-adv:open-file' }, '*');
@@ -32,6 +35,13 @@ const bridge = {
   takeOpenedFile: (): Promise<string | null> => ipcRenderer.invoke('app:takeOpenedFile'),
   /** 拖进窗口的文件在磁盘上的路径（不是磁盘上的文件为空字符串）。 */
   pathOfFile: (file: File): string => webUtils.getPathForFile(file),
+  /** 窗口按钮（22.4）：标题栏是界面自己画的。最大化状态变化会以 auto-adv:maximized 消息发给页面。 */
+  win: {
+    minimize: (): Promise<void> => ipcRenderer.invoke('win:minimize'),
+    toggleMaximize: (): Promise<void> => ipcRenderer.invoke('win:toggleMaximize'),
+    close: (): Promise<void> => ipcRenderer.invoke('win:close'),
+    isMaximized: (): Promise<boolean> => ipcRenderer.invoke('win:isMaximized'),
+  },
   platform: process.platform,
   versions: {
     electron: process.versions.electron,

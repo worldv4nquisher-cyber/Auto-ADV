@@ -295,15 +295,24 @@ export function voiceCps(cps: number, len: number, voice: StageVoice): number {
 
 /** 文本框底下的配音状态：生成中、在放、出错。 */
 export function VoiceTag({ p, voice }: { p: string; voice: StageVoice }) {
-  const label = { off: '', loading: '🎙…', playing: '🎙', ended: '', error: '🎙✕' }[voice.status];
+  const { status } = voice;
+  // 念的时候是一排跳动的小竖条（22.5），生成中是暗的，没念成显示原因
   return (
     <span
       data-testid={`${p}-voice`}
-      data-status={voice.status}
-      title={voice.status === 'loading' ? '语音生成中' : voice.status === 'error' ? `这句没念成：${voice.error ?? ''}` : undefined}
-      className={voice.status === 'error' ? 'text-err/80' : 'text-white/60'}
+      data-status={status}
+      title={status === 'loading' ? '语音生成中' : status === 'error' ? `这句没念成：${voice.error ?? ''}` : undefined}
+      className={status === 'error' ? 'text-err/80' : 'text-white/60'}
     >
-      {label}
+      {(status === 'playing' || status === 'loading') && (
+        <span className={`st-voice${status === 'playing' ? ' on' : ' wait'}`} aria-hidden>
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
+      {status === 'error' && '配音没念成'}
     </span>
   );
 }

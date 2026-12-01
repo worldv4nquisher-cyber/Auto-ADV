@@ -130,7 +130,7 @@ export function EventBlock({
     const who = world.characters.find((c) => c.id === e.characterId)?.name ?? '？';
     return (
       <div
-        className="group flex items-start gap-2 rounded-lg border border-dashed border-line px-3 py-2 text-xs"
+        className="panel-dashed group flex items-start gap-2 rounded-lg px-3 py-2 text-xs"
         data-testid="play-event"
         data-kind={e.kind}
       >
@@ -165,7 +165,7 @@ export function EventBlock({
             saveLabel="重新发送"
           />
         ) : (
-          <div className="max-w-[85%] rounded-2xl rounded-tr-md bg-accent-soft px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap">
+          <div className="bubble-me max-w-[85%] rounded-2xl rounded-tr-md px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap">
             {e.text}
           </div>
         )}

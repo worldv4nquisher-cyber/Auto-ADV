@@ -12,6 +12,7 @@ import {
 } from '@auto-adv/providers';
 import {
   type AppSettings,
+  type AssetIndex,
   AssetSettings,
   type Capabilities,
   checkComfy,
@@ -22,6 +23,7 @@ import {
   type Endpoint,
   ExportParts,
   ShareSettings,
+  AppearanceSettings,
   GENESIS_STEPS,
   GenesisOptions,
   type GenesisOptionsInput,
@@ -62,6 +64,7 @@ import type {
   WorldPackageInfo,
   PlaygroundChatParams,
   PlaygroundResult,
+  PlaythroughInfo,
   ProbeChunk,
   SaveEndpointParams,
   SaveWorldPartParams,
@@ -116,6 +119,17 @@ import { SettingsStore } from './settings-store.ts';
 import { fromCallback, SerialQueue, shortId } from './util.ts';
 
 export const ENGINE_VERSION = '0.1.0';
+
+/** 世界的封面（22.4）：开场地点的背景 → 地点顺序里第一张画好的背景 → 任意背景 → CG。 */
+export function coverOf(d: Pick<WorldData, 'manifest'> & Partial<WorldData>, index: AssetIndex | null): string | null {
+  if (!index) return null;
+  const fileOf = (slot: string) => index.slots[slot]?.file ?? null;
+  const opening = d.opening?.locationId;
+  const first = (opening && fileOf(`bg/${opening}`)) || (d.locations ?? []).map((l) => fileOf(`bg/${l.id}`)).find(Boolean);
+  if (first) return first;
+  const any = (prefix: string) => Object.entries(index.slots).find(([id, s]) => id.startsWith(prefix) && s.file)?.[1].file ?? null;
+  return any('bg/') ?? any('cg/');
+}
 
 export interface EngineOptions {
   /** 数据目录：settings.json、secrets.json、logs.db 都在这里。 */
@@ -224,6 +238,7 @@ export class Engine {
       genesis: s.genesis,
       presets: listPresets(s.presets),
       share: s.share,
+      appearance: s.appearance,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -374,6 +389,11 @@ export class Engine {
     }));
   }
 
+  /** 外观（22.6）：只给要改的项也行。 */
+  async saveAppearance(settings: Partial<AppearanceSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, appearance: AppearanceSettings.parse({ ...s.appearance, ...settings }) }));
+  }
+
   /** 画一张小图试试图像职责。 */
   async testImage(route: MediaRoute | undefined, ctx: CallContext) {
     const h = await this.gateway.forImage('assets.test', route && (await this.checkMediaRoute('image', route, false)));
@@ -509,8 +529,18 @@ export class Engine {
 
   // ───────────── 世界 ─────────────
 
-  private summarize(d: WorldData | (Pick<WorldData, 'manifest'> & Partial<WorldData>)): WorldSummary {
+  private async summarize(d: WorldData | (Pick<WorldData, 'manifest'> & Partial<WorldData>)): Promise<WorldSummary> {
     const m = d.manifest;
+    const index = await this.worlds.readAssetIndex(m.id).catch(() => null);
+    const fileOf = (slot: string) => index?.slots[slot]?.file ?? null;
+    let last: PlaythroughInfo | null = null;
+    try {
+      last = this.play.latest(m.id);
+    } catch {
+      last = null;
+    }
+    const chars = d.characters ?? [];
+    const lead = chars.filter((c) => c.role === 'protagonist');
     return {
       id: m.id,
       title: m.title,
@@ -523,12 +553,15 @@ export class Engine {
       steps: m.genesis.steps,
       running: this.genesis.isRunning(m.id),
       mode: m.genesis.mode ?? 'oneClick',
+      cover: coverOf(d, index),
+      cast: [...lead, ...chars.filter((c) => c.role !== 'protagonist')].slice(0, 6).map((c) => ({ id: c.id, name: c.name, sprite: fileOf(`sprite/${c.id}/neutral`) })),
+      lastPlay: last && { id: last.id, title: last.title, mode: last.mode, updatedAt: last.updatedAt, preview: last.preview },
     };
   }
 
   async listWorlds(): Promise<WorldSummary[]> {
     const manifests = await this.worlds.list();
-    return Promise.all(manifests.map(async (m) => this.summarize(await this.worlds.load(m.id))));
+    return Promise.all(manifests.map(async (m) => await this.summarize(await this.worlds.load(m.id))));
   }
 
   async getWorld(id: string): Promise<WorldDetail> {
@@ -539,7 +572,7 @@ export class Engine {
       scripts,
       layout: world.graph ? (await this.worlds.readLayout(id)).scenes : {},
       plotCheck: checkWorldPlot(world),
-      summary: this.summarize(d),
+      summary: await this.summarize(d),
       revs: allRevs(world),
       issues: checkWorld(world),
       editable: !this.genesis.isRunning(id),
@@ -1148,7 +1181,7 @@ export class Engine {
           }
         }
         const world = await this.worlds.load(id);
-        return { world: this.summarize(world), problems, skipped: pkg.info.skipped, issues: checkWorld(world).length, replaced: overwrite };
+        return { world: await this.summarize(world), problems, skipped: pkg.info.skipped, issues: checkWorld(world).length, replaced: overwrite };
       } catch (err) {
         throw new Error(`导入失败：${err instanceof Error ? err.message.replace(/^导入失败：/, '') : String(err)}`);
       } finally {
@@ -1278,6 +1311,7 @@ export class Engine {
       saveEditorSettings: (p) => this.saveEditorSettings(p.settings),
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
       saveShareSettings: (p) => this.saveShareSettings(p.settings),
+      saveAppearance: (p) => this.saveAppearance(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
@@ -1346,6 +1380,7 @@ export class Engine {
       saveWorldAssetSettings: (p) => this.assets.saveWorldSettings(p.worldId, p.patch),
 
       listPlaythroughs: (p) => this.play.list(p.worldId),
+      playBrief: (p) => this.play.brief(p),
       worldProgress: (p) => this.play.progress(p.worldId),
       startPlaythrough: (p) => this.play.start(p),
       getPlaythrough: (p) => this.play.view(p),

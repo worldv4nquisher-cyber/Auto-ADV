@@ -1,7 +1,8 @@
 /**
  * M3 第 2 步：VN 舞台的时间线（plot/stage.ts）和应用里的剧情 ADV 周目（PlayService + RPC）。
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -289,6 +290,55 @@ describe('应用里的剧情 ADV', () => {
     expect(prog).toMatchObject({ reached: 1, total: 3, scenes: { total: 8 } });
     expect(prog?.endings.find((e) => e.id === 'sc_05')).toMatchObject({ title: '潮汐归来', reached: true, firstAt: expect.any(Number) });
     expect(prog?.endings.find((e) => e.id === 'sc_08')).toMatchObject({ title: '？？？', reached: false, firstAt: null });
+  });
+
+  it('主页用的世界摘要和周目简报（22.5）：封面、出场人物、最近玩的周目', async () => {
+    await setup();
+    await client.call('importWorld', { path: path.join(EXAMPLES, 'old_library') });
+    const worldId = 'old_library';
+    let [w] = await client.call('listWorlds');
+    expect(w).toMatchObject({ cover: null, lastPlay: null });
+    expect(w?.cast.map((c) => c.name)).toEqual(['沈默', '林夕', '老周']);
+    expect(w?.cast.every((c) => c.sprite === null)).toBe(true);
+    // 没玩过的世界不为了列表去建周目数据库
+    expect(existsSync(path.join(dir, 'worlds', worldId, 'playthroughs', 'play.db'))).toBe(false);
+
+    // 封面：地点的背景优先，其次任意背景，再其次 CG
+    const idx = path.join(dir, 'worlds', worldId, 'assets', 'index.json');
+    await mkdir(path.dirname(idx), { recursive: true });
+    await writeFile(idx, JSON.stringify({ slots: { 'cg/cg_book': { id: 'cg/cg_book', file: 'assets/cg/book.png' } } }));
+    expect((await client.call('listWorlds'))[0]?.cover).toBe('assets/cg/book.png');
+    await writeFile(
+      idx,
+      JSON.stringify({
+        slots: {
+          'cg/cg_book': { id: 'cg/cg_book', file: 'assets/cg/book.png' },
+          'bg/loc_seaside': { id: 'bg/loc_seaside', file: 'assets/bg/sea.png' },
+          'sprite/char_lin/neutral': { id: 'sprite/char_lin/neutral', file: 'assets/sprite/lin.png' },
+        },
+      }),
+    );
+    [w] = await client.call('listWorlds');
+    expect(w?.cover).toBe('assets/bg/sea.png');
+    expect(w?.cast.find((c) => c.name === '林夕')?.sprite).toBe('assets/sprite/lin.png');
+
+    let v = await client.call('startPlaythrough', { worldId, mode: 'adv', title: '第一周目' });
+    const ref = { worldId, playthroughId: v.playthrough.id };
+    v = await playTo(ref, v, [0, 0]);
+    // 试玩不算"最近玩的"
+    await client.call('startPlaythrough', { worldId, trial: { scene: 'sc_02' } });
+    [w] = await client.call('listWorlds');
+    expect(w?.lastPlay).toMatchObject({ id: ref.playthroughId, title: '第一周目', mode: 'adv' });
+
+    const brief = await client.call('playBrief', ref);
+    const detail = await client.call('getWorld', { id: worldId });
+    expect(brief.scene?.title).toBe(v.adv?.scene?.title);
+    expect(brief.visited).toBeGreaterThan(1);
+    expect(brief.total).toBe(detail.graph?.scenes.filter((x) => !x.ending).length);
+    expect(brief.ending).toBeNull();
+    expect(brief.vars.map((x) => x.label)).toEqual(['林夕的好感', '机智']);
+    expect(brief.vars[0]).toMatchObject({ min: 0, max: 100 });
+    expect(brief.vars[0]?.value).toBeGreaterThan(30);
   });
 
   it('存档记住舞台播到哪一句；回到岔路换一条路；跨周目进度累计', async () => {
