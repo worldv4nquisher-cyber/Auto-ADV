@@ -10,11 +10,13 @@ import { parseArgs } from 'node:util';
 import {
   analyzeRun,
   Engine,
+  type LearnedStyle,
   MemorySecretStore,
   type PathEvent,
   type PlayRef,
   runTranscript,
   type SourceDetail,
+  type SourceStyleView,
   totalCost,
 } from '@auto-adv/engine';
 import {
@@ -96,6 +98,10 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
       --reread             用别的模型读过的块也重读
   source people <原作 id>  读完以后的人物表
   source timeline <原作 id> 读完以后的时间线（重要和关键的事）
+  source style <原作 id>   文风画像（不调模型）和学到的文风、说话方式
+      --learn              学文风：挑例段、写文风说明（要 --mock 或者 --base-url / --model）
+      --speech             学各人的说话方式（读过才能学）
+  style <文件>             从一段文字（txt、epub、Markdown、HTML）学文风，打印画像、说明和例段（要 --mock 或者 --base-url / --model）
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
@@ -143,6 +149,8 @@ const { positionals, values } = parseArgs({
     source: { type: 'string' },
     until: { type: 'string' },
     reread: { type: 'boolean' },
+    learn: { type: 'boolean' },
+    speech: { type: 'boolean' },
     note: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -250,6 +258,10 @@ async function main() {
     }
     case 'lorebook': {
       await lorebookCommand();
+      return;
+    }
+    case 'style': {
+      await styleFromFile(rest[0] ?? fail('缺少文件'));
       return;
     }
     case 'source': {
@@ -424,6 +436,10 @@ async function sourceCommand() {
     await sourceRead(args[0] ?? fail('缺少原作 id'));
     return;
   }
+  if (sub === 'style' && (values.learn || values.speech)) {
+    await styleLearn(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
   const engine = plainEngine();
   const show = (d: SourceDetail) => {
     const s = d.summary;
@@ -497,9 +513,64 @@ async function sourceCommand() {
       }
       return;
     }
-    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline <原作 id>');
+    if (sub === 'style') {
+      printSourceStyle(await engine.style.view(args[0] ?? fail('缺少原作 id')));
+      return;
+    }
+    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline / style <原作 id>');
   } finally {
     engine.close();
+  }
+}
+
+function printProfile(p: LearnedStyle['profile']) {
+  const QUOTES = { corner: '「」', curly: '“”', straight: '""', mixed: '混着用', none: '几乎没有对话' } as const;
+  const POV = { first: '第一人称', second: '第二人称', third: '第三人称' } as const;
+  console.log(`文风画像（数了 ${p.chars} 字）：平均句长 ${p.sentence} 字，平均段长 ${p.paragraph} 字，对话占 ${Math.round(p.dialogue * 100)}%，看起来是${POV[p.pov]}，引号 ${QUOTES[p.quotes]}`);
+  console.log(`  每千字：省略号 ${p.marks.ellipsis}、破折号 ${p.marks.dash}、感叹号 ${p.marks.exclaim}、问号 ${p.marks.question}${p.verbs.length ? `；说话动词：${p.verbs.join('、')}` : ''}`);
+}
+
+function printSourceStyle(v: SourceStyleView) {
+  if (v.profile) printProfile(v.profile);
+  else console.log('没有正文，没有文风画像');
+  if (v.style) {
+    console.log(`学到的文风${v.style.stale ? '（原文变了，学的是改之前的）' : ''}：${v.style.description}`);
+    for (const [i, s] of v.style.samples.entries()) console.log(`  〔例 ${i + 1}〕${s.text.replace(/\s+/g, ' ').slice(0, 80)}……`);
+  } else console.log('还没学文风（source style <id> --learn）');
+  const learned = v.people.filter((p) => p.learned);
+  for (const p of learned) console.log(`${p.name}${p.stale ? '（台词变了）' : ''}：${p.style}\n  ${p.examples.map((e) => `「${e.text}」`).join(' ')}`);
+  if (v.people.length > learned.length) console.log(`还有 ${v.people.length - learned.length} 个人没学说话方式（source style <id> --speech）`);
+}
+
+/** 学原作的文风或者说话方式（23.6）。 */
+async function styleLearn(id: string) {
+  const env = await makeEngine();
+  try {
+    const signal = new AbortController().signal;
+    const progress = (p: { done?: number; total?: number }) => {
+      if (p.total) process.stdout.write(`\r  第 ${p.done ?? 0}/${p.total} 批`);
+    };
+    if (values.learn) await env.engine.style.learnSource({ sourceId: id, what: 'style' }, progress, signal);
+    if (values.speech) {
+      await env.engine.style.learnSource({ sourceId: id, what: 'speech' }, progress, signal);
+      process.stdout.write('\n');
+    }
+    printSourceStyle(await env.engine.style.view(id));
+  } finally {
+    await env.close();
+  }
+}
+
+/** 从一个文件学文风，只打印，不存。 */
+async function styleFromFile(file: string) {
+  const env = await makeEngine();
+  try {
+    const r = await env.engine.style.learnStyle({ kind: 'file', path: path.resolve(file) }, () => {}, new AbortController().signal);
+    printProfile(r.profile);
+    console.log(`文风（${r.pov}）：${r.description}`);
+    for (const [i, s] of r.samples.entries()) console.log(`〔例 ${i + 1}〕\n${s}`);
+  } finally {
+    await env.close();
   }
 }
 

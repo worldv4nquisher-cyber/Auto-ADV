@@ -59,6 +59,10 @@ import type {
   GenesisChunk,
   ObserverChunk,
   SourceReadView,
+  SourceStyleView,
+  LearnedSpeech,
+  LearnedStyle,
+  LearnProgress,
   WorldDetail,
   WorldSummary,
   EngineContract,
@@ -130,6 +134,7 @@ import {
 import type { CallContext, Handlers } from './rpc/index.ts';
 import { endpointKeyId, type SecretStore } from './secrets.ts';
 import { SettingsStore } from './settings-store.ts';
+import { StyleService } from './style/service.ts';
 import { fromCallback, SerialQueue, shortId } from './util.ts';
 
 export const ENGINE_VERSION = '0.1.0';
@@ -180,6 +185,7 @@ export class Engine {
   readonly cards: CardService;
   readonly sources: SourceService;
   readonly reader: SourceReader;
+  readonly style: StyleService;
   /** 导入世界包一个一个来。 */
   private readonly importQueue = new SerialQueue();
 
@@ -231,6 +237,7 @@ export class Engine {
       settings: async () => (await this.settings.get()).sources,
       reader: this.reader,
     });
+    this.style = new StyleService({ store: sourceStore, reader: this.reader, gateway: this.gateway, settings: this.settings });
     this.assets.onRefresh = (worldId) => this.voice.invalidate(worldId);
     this.play.onView = (worldId, v) => {
       void this.assets
@@ -1456,7 +1463,11 @@ export class Engine {
       getSourceChapter: (p) => this.sources.chapter(p.id, p.chapterId),
       editSourceChapters: (p) => this.sources.edit(p.id, p.op),
       updateSource: (p) => this.sources.update(p.id, p),
-      deleteSource: (p) => this.sources.delete(p.id),
+      deleteSource: async (p) => {
+        const r = await this.sources.delete(p.id);
+        this.style.forget(p.id);
+        return r;
+      },
       getSourceRead: (p) => this.reader.view(p.sourceId),
       estimateSourceRead: (p) => this.reader.estimate(p),
       startSourceRead: (p) => this.reader.start(p),
@@ -1467,6 +1478,10 @@ export class Engine {
       getSourcePerson: (p) => this.reader.person(p.sourceId, p.personId),
       editSourcePeople: (p) => this.reader.editPeople(p.sourceId, p.edit),
       reviewSourcePeople: (p) => this.reader.review(p.sourceId),
+      getSourceStyle: (p) => this.style.view(p.sourceId),
+      learnSourceStyle: (p, ctx) => fromCallback<LearnProgress, SourceStyleView>((emit) => this.style.learnSource(p, emit, ctx.signal)),
+      learnStyle: (p, ctx) => fromCallback<LearnProgress, LearnedStyle>((emit) => this.style.learnStyle(p.from, emit, ctx.signal)),
+      learnSpeech: (p, ctx) => fromCallback<LearnProgress, LearnedSpeech>((emit) => this.style.learnSpeech(p, emit, ctx.signal)),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),

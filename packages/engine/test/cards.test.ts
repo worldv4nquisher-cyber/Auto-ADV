@@ -375,19 +375,22 @@ describe('剧情设置（23.8）', () => {
   it('全局一份，每个世界可以另设，null 清掉', async () => {
     const { client } = await boot();
     await client.call('saveStorySettings', { settings: { loreScanDepth: 8 } });
-    expect((await client.call('getSettings')).story).toEqual({ loreScanDepth: 8, loreRecursion: false });
+    expect((await client.call('getSettings')).story).toEqual({ loreScanDepth: 8, loreRecursion: false, proseSamples: 2, speechExamples: 5 });
     await client.call('saveCompatSettings', { settings: { exportFormat: 'json', creator: '我' } });
     expect((await client.call('getSettings')).compat).toMatchObject({ exportFormat: 'json', creator: '我', structure: 'ai' });
 
     const file = await writeJson('lily.json', cardJson());
     const { r } = await importOne(client, { files: [file], structure: 'raw' });
     let w = await client.call('saveWorldSettings', { worldId: r.worldId, story: { loreRecursion: true } });
-    expect(w.story).toEqual({ loreScanDepth: 8, loreRecursion: true });
+    expect(w.story).toEqual({ loreScanDepth: 8, loreRecursion: true, proseSamples: 2, speechExamples: 5 });
     expect(w.storyOverride).toEqual({ loreRecursion: true });
     w = await client.call('saveWorldSettings', { worldId: r.worldId, story: { loreScanDepth: 2 } });
     expect(w.storyOverride).toEqual({ loreRecursion: true, loreScanDepth: 2 });
     w = await client.call('saveWorldSettings', { worldId: r.worldId, story: null });
     expect(w.storyOverride).toEqual({});
-    expect(w.story).toEqual({ loreScanDepth: 8, loreRecursion: false });
+    expect(w.story).toEqual({ loreScanDepth: 8, loreRecursion: false, proseSamples: 2, speechExamples: 5 });
+    // 文风例段、台词例句也能另设
+    w = await client.call('saveWorldSettings', { worldId: r.worldId, story: { proseSamples: 0, speechExamples: 9 } });
+    expect(w.story).toMatchObject({ proseSamples: 0, speechExamples: 9 });
   });
 });

@@ -368,13 +368,14 @@ export function Modal({ children, onClose, testId, wide }: { children: ReactNode
   const lens = useLens<HTMLDivElement>({ bezel: 26, dim: 0.6 });
   return (
     <Overlay onClose={onClose}>
+      {/* 玻璃在外层、滚动在里层：玻璃的光边和高光是绝对定位的，放在滚动的那层里会跟着内容滚走 */}
       <div
         ref={lens}
-        className={cx('glass glass-sheet sheet-in max-h-full w-full overflow-y-auto rounded-[22px] p-6', wide ? 'max-w-3xl' : 'max-w-lg')}
+        className={cx('glass glass-sheet sheet-in flex max-h-full w-full flex-col overflow-hidden rounded-[22px]', wide ? 'max-w-3xl' : 'max-w-lg')}
         onClick={(e) => e.stopPropagation()}
         data-testid={testId}
       >
-        {children}
+        <div className="min-h-0 overflow-y-auto p-6">{children}</div>
       </div>
     </Overlay>
   );

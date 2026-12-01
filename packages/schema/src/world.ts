@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EntityMeta, Id, KnownBy } from './common.ts';
+import { ProseProfile } from './style.ts';
 import { FORMAT_VERSION } from './version.ts';
 
 /** 创世管线中某一步的状态。 */
@@ -176,6 +177,8 @@ export const StyleGuide = z.object({
       pov: z.enum(['first', 'second', 'third']).default('third'),
       description: z.string().default(''),
       samples: z.array(z.string()).default([]),
+      /** 从文字学文风（23.6）时引擎数出来的文风画像；只给人看，演出时不用。 */
+      profile: ProseProfile.optional(),
     })
     .default({ pov: 'third', description: '', samples: [] }),
   art: z

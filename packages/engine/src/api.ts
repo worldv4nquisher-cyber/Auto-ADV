@@ -22,6 +22,8 @@ import type {
   IndexEvent,
   IndexPerson,
   IndexThing,
+  Pov,
+  ProseProfile,
   SourceChapter,
   SourceFormat,
   SourceKind,
@@ -892,6 +894,73 @@ export interface SourceIndexView {
 /** 人物页的详情。 */
 export type SourcePersonDetail = IndexPerson;
 
+// ───────────── 文风学习（23.6） ─────────────
+
+/** 一段原文（例段、例句），带章节，能跳过去。 */
+export interface StyleSpanView {
+  text: string;
+  at: number;
+  chapter: string;
+}
+
+/** 原作的一个人的说话方式。 */
+export interface SourceSpeechRow {
+  id: string;
+  name: string;
+  /** 核对过的台词有几句。 */
+  quotes: number;
+  style: string;
+  examples: StyleSpanView[];
+  learned: boolean;
+  /** 学过以后台词变了（又读了几块、合并拆分过）。 */
+  stale: boolean;
+}
+
+/** 原作的「文风」标签。 */
+export interface SourceStyleView {
+  /** 文风画像（引擎数的，不调模型）；没有正文的是 null。 */
+  profile: ProseProfile | null;
+  /** 学到的文风；stale 原文或者候选段数变了，学的是改之前的。 */
+  style: { description: string; pov: Pov; samples: StyleSpanView[]; model: string; createdAt: string; stale: boolean } | null;
+  /** 台词够多、能学说话方式的人（读过才有）。 */
+  people: SourceSpeechRow[];
+  /** 学的时候用哪个模型（「读原作」职责）。 */
+  model: string | null;
+  /** 读过（有人物）。 */
+  read: boolean;
+  /** 设置里的候选段数。 */
+  candidates: number;
+  /** 正在学。 */
+  learning: boolean;
+}
+
+/** 编辑器的「从文字学习」从哪里学。 */
+export type LearnStyleFrom =
+  | { kind: 'text'; text: string; label?: string }
+  | { kind: 'file'; path: string }
+  | { kind: 'source'; sourceId: string; relearn?: boolean };
+
+/** 学到的文风（交给表单，看过再存）。 */
+export interface LearnedStyle {
+  profile: ProseProfile;
+  description: string;
+  pov: Pov;
+  samples: string[];
+  /** 从哪里学的（显示用）。 */
+  from: string;
+}
+
+export interface LearnedSpeech {
+  style: string;
+  examples: string[];
+}
+
+export interface LearnProgress {
+  chars: number;
+  done?: number;
+  total?: number;
+}
+
 /** 人物的修改：合并、拆开、改名、不是人物，或者撤销上一步、清空手动修改。 */
 export type SourcePeopleEdit = SourcePeopleOp | { type: 'undo' } | { type: 'reset' };
 
@@ -1436,6 +1505,14 @@ export type EngineContract = {
   editSourcePeople: Unary<{ sourceId: string; edit: SourcePeopleEdit }, SourceIndexView>;
   /** 让 AI 复核人物名单（调一次模型）。 */
   reviewSourcePeople: Unary<{ sourceId: string }, SourceIndexView>;
+  /** 原作的「文风」：文风画像、学到的文风、各人的说话方式。 */
+  getSourceStyle: Unary<{ sourceId: string }, SourceStyleView>;
+  /** 学原作的文风（一次调用），或者各人的说话方式（每 8 个人一次）。names 不给就学还没学过、台词变了的人。 */
+  learnSourceStyle: Streaming<{ sourceId: string; what: 'style' | 'speech'; names?: string[] }, LearnProgress, SourceStyleView>;
+  /** 编辑器的「从文字学习」：从贴的文字、一个文件或者原作库里的一部原作学文风。 */
+  learnStyle: Streaming<{ from: LearnStyleFrom }, LearnProgress, LearnedStyle>;
+  /** 从几句台词学一个角色的说话方式。 */
+  learnSpeech: Streaming<{ name: string; text: string; note?: string }, LearnProgress, LearnedSpeech>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */

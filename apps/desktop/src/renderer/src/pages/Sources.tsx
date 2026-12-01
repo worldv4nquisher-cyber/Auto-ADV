@@ -6,6 +6,7 @@ import { SOURCE_KIND_LABELS, type SourceChapter } from '@auto-adv/schema';
 import { BookPlus, ClipboardPaste, Eye, EyeOff, FilePlus2, Merge, Pencil, RotateCcw, Scissors, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PeopleTab, ReadTab, readLine, ThingsTab, TimelineTab, useSourceRead } from '../components/source-read.tsx';
+import { StyleTab } from '../components/source-style.tsx';
 import { formatChars, KIND_TONE, SourceImportDialog, type SourceImportMode, SourceMetaDialog, SourceSpine } from '../components/sources.tsx';
 import { Badge, Button, Card, ConfirmButton, Empty, Input, PageHeader, Segmented, Spinner, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, onConnectionChange } from '../lib/engine.ts';
@@ -122,7 +123,7 @@ export function SourcesPage() {
 
 const shortChars = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}万` : n.toLocaleString('zh-CN'));
 
-type SourceTab = 'chapters' | 'people' | 'things' | 'timeline' | 'read';
+type SourceTab = 'chapters' | 'people' | 'things' | 'timeline' | 'style' | 'read';
 
 export function SourcePage({ sourceId }: { sourceId: string }) {
   const { navigate } = useRouter();
@@ -308,6 +309,7 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
             { value: 'people' as const, label: `人物${counts?.people ? ` ${counts.people}` : ''}` },
             { value: 'things' as const, label: `地点和术语${counts?.things ? ` ${counts.things}` : ''}` },
             { value: 'timeline' as const, label: `时间线${counts?.timeline ? ` ${counts.timeline}` : ''}` },
+            ...(name ? [] : [{ value: 'style' as const, label: '文风' }]),
             {
               value: 'read' as const,
               label: (
@@ -324,7 +326,7 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
             },
           ]}
         />
-        {tab !== 'read' && progress.done < progress.total && !reading && (
+        {tab !== 'read' && tab !== 'style' && progress.done < progress.total && !reading && (
           <button type="button" className="text-xs text-faint hover:text-accent-strong" onClick={() => setTab('read')}>
             {progress.done ? `还有 ${progress.total - progress.done} 块没读` : '还没读：人物、时间线要读过才有'}
           </button>
@@ -357,6 +359,7 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
         </div>
       )}
       {tab === 'read' && <ReadTab sourceId={sourceId} detail={detail} view={read} onOpenChapter={openChapter} />}
+      {tab === 'style' && !name && <StyleTab sourceId={sourceId} detail={detail} readKey={readKey} onOpenChapter={openChapter} onRead={() => setTab('read')} />}
       {indexTab &&
         (!idx ? (
           <div className="px-8">

@@ -1809,7 +1809,7 @@ try {
   await page.waitForSelector('text=已保存剧情设置');
   const savedSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { compat: { creator: string }; story: { loreScanDepth: number; loreRecursion: boolean } };
   assert.equal(savedSettings.compat.creator, '测试者');
-  assert.deepEqual(savedSettings.story, { loreScanDepth: 6, loreRecursion: true });
+  assert.deepEqual(savedSettings.story, { loreScanDepth: 6, loreRecursion: true, proseSamples: 2, speechExamples: 5 });
   step('设置里的「角色卡」（作者名）和「剧情」（往回看 6 条、递归触发）');
 
   // 一张 PNG 角色卡（带图、内嵌世界书、两句开场白）和一本单独的世界书
@@ -2332,6 +2332,113 @@ try {
   await page.click('[data-nav="sources"]');
   await page.waitForSelector('[data-testid="source-card"][data-title="雾港旧事"] [data-testid="source-card-read"] >> text=读完了');
   step('重读一块；原作卡片上显示读完了');
+
+
+  // ───────────── M6 第 4 步：文风学习 ─────────────
+
+  // 设置：演出时带 1 段例段、每个角色 3 句例句；学文风挑 12 段候选
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-story"]');
+  await page.fill('[data-testid="story-prose-samples"]', '1');
+  await page.fill('[data-testid="story-speech-examples"]', '3');
+  await page.click('[data-testid="story-settings-save"]');
+  await page.waitForSelector('text=已保存剧情设置');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-style-candidates"]', '12');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  const styleSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { story: { proseSamples: number; speechExamples: number }; sources: { styleCandidates: number } };
+  assert.equal(styleSettings.story.proseSamples, 1);
+  assert.equal(styleSettings.story.speechExamples, 3);
+  assert.equal(styleSettings.sources.styleCandidates, 12);
+  step('设置：演出时带 1 段文风例段、每个角色 3 句台词例句；学文风挑 12 段候选');
+
+  // 原作的「文风」：画像不调模型；学文风挑出原文的例段；学说话方式
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="雾港旧事"]');
+  await page.click('[data-testid="source-tab-style"]');
+  await page.waitForSelector('[data-testid="style-profile"] [data-testid="style-pov"] >> text=第三人称');
+  assert.match(await page.innerText('[data-testid="style-dialogue"]'), /^\d+%$/);
+  const styleReqs = (schema: string) => server.requests.filter((b) => JSON.stringify(b).includes(`schema 名：${schema}`)).length;
+  assert.equal(styleReqs('style_learn'), 0);
+  await page.click('[data-testid="style-learn"]');
+  await page.waitForSelector('[data-testid="style-description"] >> text=模拟文风');
+  assert.equal(styleReqs('style_learn'), 1);
+  assert.equal(await page.locator('[data-testid="style-sample"]').count(), 3);
+  const tideText = await readFile(tideFile, 'utf8');
+  for (const t of await page.locator('[data-testid="style-sample"] blockquote').allInnerTexts()) {
+    assert.ok(tideText.replace(/\s+/g, '').includes(t.replace(/\s+/g, '')), `例段要是原文：${t.slice(0, 20)}`);
+  }
+  await page.waitForSelector('[data-testid="speech-learn"] >> text=学 1 个人');
+  await page.click('[data-testid="speech-learn"]');
+  await page.waitForSelector('[data-testid="speech-person"][data-name="老周"] [data-testid="speech-style"] >> text=老周说话简短直接');
+  assert.equal(await page.locator('[data-testid="speech-person"][data-name="老周"] [data-testid="speech-example"]').count(), 2);
+  await page.waitForSelector('[data-testid="speech-learn"] >> text=都学过了');
+  await shot(page, '96-source-style');
+  // 例段的出处：打开原文那一行
+  await page.locator('[data-testid="style-sample"] [data-testid="source-ref"]').first().click();
+  await page.waitForSelector('.ch-line.ch-flash');
+  // 人物页里也有学到的说话方式
+  await page.click('[data-testid="source-tab-people"]');
+  await page.click('[data-testid="person-row"][data-name="老周"]');
+  await page.waitForSelector('[data-testid="person-speech"] >> text=老周说话简短直接');
+  step('原作的「文风」：画像、学文风（例段都是原文，点了跳到原文）、学说话方式，人物页里也看得到');
+
+  // 编辑器的「从文字学习」：贴一段，勾掉一段例段，放进表单再保存
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=旧书库的约定');
+  await page.click('[data-testid="tab-overview"]');
+  await page.hover('[data-panel="style"]');
+  await page.click('[data-testid="edit-style"]');
+  await page.click('[data-testid="editing-style"] [data-testid="learn-style"]');
+  await page.waitForSelector('[data-testid="learn-style-dialog"]');
+  const passage = Array.from({ length: 8 }, (_, i) =>
+    i % 2
+      ? `　　「书库的门今晚不会开了。」老人说。他把灯放在桌上，灯芯短得只剩一截，火苗在玻璃罩里轻轻地抖。${'窗外的雨一直没有停，檐下的水声一阵紧一阵慢。'.repeat(5)}`
+      : `　　走廊很长，两边的书架高得看不到顶，灰尘在灯光里慢慢地落下来。${'她数着脚步往前走，每走一步，地板就响一声，像有人在后面跟着。'.repeat(5)}`,
+  ).join('\n\n');
+  await page.fill('[data-testid="learn-text"]', passage);
+  await page.click('[data-testid="learn-style-go"]');
+  await page.waitForSelector('[data-testid="learn-style-result"]');
+  assert.equal(await page.locator('[data-testid="learn-sample"]').count(), 3);
+  await page.locator('[data-testid="learn-sample"] input').nth(1).uncheck();
+  await shot(page, '97-learn-style');
+  await page.click('[data-testid="learn-style-apply"]');
+  await page.waitForSelector('[data-testid="learn-style-dialog"]', { state: 'detached' });
+  assert.equal(await page.locator('[data-testid="editing-style"] [data-testid="field-prose-samples"] textarea').count(), 2);
+  await page.click('[data-testid="editing-style"] [data-testid="save-edit"]');
+  await page.waitForSelector('[data-testid="editing-style"]', { state: 'detached' });
+  await page.waitForSelector('[data-panel="style"] >> text=2 段');
+  const libStyle = (await libJson('style/style.json')) as { prose: { description: string; samples: string[]; profile?: { quotes: string } } };
+  assert.match(libStyle.prose.description, /模拟文风/);
+  assert.equal(libStyle.prose.samples.length, 2);
+  for (const x of libStyle.prose.samples) assert.ok(passage.includes(x), '例段要是贴的原文');
+  assert.equal(libStyle.prose.profile?.quotes, 'corner');
+  step('编辑器的「从文字学习」：贴一段文字，学到文风说明和例段（勾掉一段），放进表单保存');
+
+  // 角色的「从台词学」
+  await page.click('[data-testid="tab-characters"]');
+  await page.hover('[data-panel="character:char_lin"]');
+  await page.click('[data-testid="edit-character:char_lin"]');
+  await page.click('[data-testid="editing-character:char_lin"] [data-testid="learn-speech"]');
+  await page.fill('[data-testid="learn-speech-text"]', '林夕说：「这本书不在目录里。」\n「你也听见了吗？」\n她笑了笑：「那就明天再来。」');
+  await page.click('[data-testid="learn-speech-go"]');
+  await page.waitForSelector('[data-testid="learn-speech-popover"]', { state: 'detached' });
+  await page.click('[data-testid="editing-character:char_lin"] [data-testid="save-edit"]');
+  await page.waitForSelector('[data-testid="editing-character:char_lin"]', { state: 'detached' });
+  const linChar = (await libJson('characters/char_lin/character.json')) as { speech: { style: string; examples: string[] } };
+  assert.match(linChar.speech.style, /说话简短直接/);
+  assert.deepEqual(linChar.speech.examples, ['这本书不在目录里。', '你也听见了吗？']);
+  step('角色的「从台词学」：说话方式和台词例句放进表单保存');
+
+  // 世界自己另设：演出时不带例段
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  await page.fill('[data-testid="world-story-prose"]', '0');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  assert.equal(((await libJson('world.json')) as { story?: { proseSamples?: number } }).story?.proseSamples, 0);
+  step('世界另设：演出时不带文风例段');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

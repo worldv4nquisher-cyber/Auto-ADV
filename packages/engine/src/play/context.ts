@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@auto-adv/providers';
 import type { Character, LoreEntry } from '@auto-adv/schema';
 import type { PlayEvent, SceneState, Segment } from '../api.ts';
-import { clip, povText, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
+import { clip, povText, renderBrief, renderCharacter, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
 import { segmentsToText } from './script.ts';
 
@@ -181,11 +181,14 @@ export function systemPrompt(p: BuildContextParams): string {
 - 在场角色按各自的性格、目标和说话方式行动，不必每人都开口；不在场的角色可以登场，但要先用旁白交代。
 - 只输出故事内容，不要写任何说明、标题或括号外的旁注。`,
   ];
-  if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, world.style)}`);
+  const prose = renderProse(world);
+  const ex = speechExamplesOf(world);
+  if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}`);
+  if (prose) parts.push(prose);
   if (world.worldview.trim()) parts.push(`# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}`);
-  if (protagonist) parts.push(`# 玩家扮演的角色\n${renderCharacter(protagonist)}`);
+  if (protagonist) parts.push(`# 玩家扮演的角色\n${renderCharacter(protagonist, 'full', ex)}`);
   parts.push(
-    `# 在场角色\n${present.length ? present.map((c) => renderCharacter(c)).join('\n\n') : '（暂时没有其他角色在场）'}`,
+    `# 在场角色\n${present.length ? present.map((c) => renderCharacter(c, 'full', ex)).join('\n\n') : '（暂时没有其他角色在场）'}`,
   );
   if (absent.length) parts.push(`# 其他角色（不在场）\n${absent.map((c) => renderCharacter(c, 'short')).join('\n')}`);
   const rel = renderRelationships(world.characters);

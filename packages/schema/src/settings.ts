@@ -123,6 +123,10 @@ export const StorySettings = z.object({
   loreScanDepth: z.number().int().min(1).max(50).default(4),
   /** 递归触发：带上的条目正文里出现别的条目的关键词，把那条也带上（最多三层）。 */
   loreRecursion: z.boolean().default(false),
+  /** 演出时提示词里带几段文风例段（23.6），0 就是只给文风说明。 */
+  proseSamples: z.number().int().min(0).max(6).default(2),
+  /** 每个角色带几句台词例句。 */
+  speechExamples: z.number().int().min(0).max(20).default(5),
 });
 export type StorySettings = z.infer<typeof StorySettings>;
 export const StorySettingsPatch = StorySettings.partial();
@@ -176,7 +180,7 @@ export const AppSettings = z.object({
   genesis: GenesisSettings.prefault({}),
   /** 分享世界（20.9）：导出 .advworld 默认带什么、导入的上限。 */
   share: ShareSettings.prefault({}),
-  /** 演出（23.8）：设定集扫描几条、递归触发。 */
+  /** 演出（23.8）：设定集扫描几条、递归触发、文风例段和台词例句带几条。 */
   story: StorySettings.prefault({}),
   /** SillyTavern 角色卡（23.7）。 */
   compat: CompatSettings.prefault({}),

@@ -151,5 +151,9 @@ export const SourceSettings = z.object({
   review: z.boolean().default(true),
   /** 合并人物时不参与的泛称。 */
   genericNames: z.array(z.string().max(40)).max(2000).default([...DEFAULT_GENERIC_NAMES]),
+  /** 学文风（23.6）时从全文里均匀挑多少段候选给模型挑例段。 */
+  styleCandidates: z.number().int().min(6).max(80).default(30),
+  /** 学说话方式时每个人挑几句台词例句。 */
+  speechPicks: z.number().int().min(1).max(12).default(6),
 });
 export type SourceSettings = z.infer<typeof SourceSettings>;

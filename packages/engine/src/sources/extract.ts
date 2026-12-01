@@ -58,13 +58,13 @@ export function markedBody(body: string, parts: ChunkPart[]): string {
 
 // ───────────── 提示词 ─────────────
 
-interface BookInfo {
+export interface BookInfo {
   title: string;
   author: string;
   note: string;
 }
 
-function bookLine(b: BookInfo): string {
+export function bookLine(b: BookInfo): string {
   return [`《${b.title}》`, b.author ? `作者：${b.author}` : '', b.note ? `（${b.note}）` : ''].filter(Boolean).join(' ');
 }
 

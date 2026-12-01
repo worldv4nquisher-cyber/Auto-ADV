@@ -14,6 +14,8 @@ import {
   SourceReadState,
   SourceReview,
   type SourceRole,
+  SourceSpeech,
+  SourceStyle,
   SourceSummaries,
 } from '@auto-adv/schema';
 import type { z } from 'zod';
@@ -276,6 +278,20 @@ export class SourceStore {
   }
   writeIndex(id: string, idx: SourceIndex): Promise<void> {
     return this.writeAux(id, 'index.json', idx);
+  }
+  /** 学到的文风（23.6）。 */
+  style(id: string): Promise<SourceStyle | null> {
+    return this.readAux<SourceStyle | null>(id, 'style.json', SourceStyle, null);
+  }
+  writeStyle(id: string, s: SourceStyle): Promise<void> {
+    return this.writeAux(id, 'style.json', s);
+  }
+  /** 各人的说话方式。 */
+  speech(id: string): Promise<SourceSpeech> {
+    return this.readAux(id, 'speech.json', SourceSpeech, { people: {} });
+  }
+  writeSpeech(id: string, s: SourceSpeech): Promise<void> {
+    return this.writeAux(id, 'speech.json', s);
   }
 }
 

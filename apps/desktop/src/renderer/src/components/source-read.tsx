@@ -9,6 +9,7 @@ import type {
   SourcePersonDetail,
   SourceReadEstimate,
   SourceReadView,
+  SourceSpeechRow,
 } from '@auto-adv/engine/api';
 import type { IndexThing } from '@auto-adv/schema';
 import { BookOpen, CircleAlert, GitFork, Merge, Pause, Pencil, Play, RotateCcw, RotateCw, Scissors, Search, Sparkles, Trash2, Undo2 } from 'lucide-react';
@@ -78,13 +79,13 @@ export function readLine(read: { done: number; total: number }, kind: string): s
 }
 
 /** 章节 id → 标题。 */
-function useTitles(detail: SourceDetail): (id: string) => string {
+export function useTitles(detail: SourceDetail): (id: string) => string {
   const map = useMemo(() => new Map(detail.chapters.map((c) => [c.id, c.title])), [detail.chapters]);
   return useCallback((id: string) => map.get(id) ?? '', [map]);
 }
 
 /** 一个"出自哪一章"的小链接：点了打开原文的那个位置。 */
-function ChapterLink({ chapter, at, title, onOpen }: { chapter: string; at?: number; title: string; onOpen: (chapter: string, at?: number) => void }) {
+export function ChapterLink({ chapter, at, title, onOpen }: { chapter: string; at?: number; title: string; onOpen: (chapter: string, at?: number) => void }) {
   if (!chapter || !title) return null;
   return (
     <button type="button" className="src-ref" title="打开原文" onClick={() => onOpen(chapter, at)} data-testid="source-ref">
@@ -419,6 +420,18 @@ export function PeopleTab({
   const [query, setQuery] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  // 学过的说话方式（文风标签里学的）：人物详情里显示
+  const [speech, setSpeech] = useState<Map<string, SourceSpeechRow>>(new Map());
+  useEffect(() => {
+    let live = true;
+    engine
+      .call('getSourceStyle', { sourceId })
+      .then((v) => live && setSpeech(new Map(v.people.filter((p) => p.learned).map((p) => [p.name, p]))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [sourceId, idx]);
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => idx.people.filter((p) => !q || [p.name, ...p.aliases].some((n) => n.toLowerCase().includes(q))), [idx.people, q]);
   const current = idx.people.find((p) => p.id === selected) ?? null;
@@ -536,7 +549,19 @@ export function PeopleTab({
           </p>
         )}
       </Card>
-      {current && <PersonDetail key={current.id} sourceId={sourceId} detail={detail} idx={idx} personId={current.id} onSelect={onSelect} onEdit={edit} onOpenChapter={onOpenChapter} />}
+      {current && (
+        <PersonDetail
+          key={current.id}
+          sourceId={sourceId}
+          detail={detail}
+          idx={idx}
+          personId={current.id}
+          speech={speech.get(current.name) ?? null}
+          onSelect={onSelect}
+          onEdit={edit}
+          onOpenChapter={onOpenChapter}
+        />
+      )}
     </div>
   );
 }
@@ -546,6 +571,7 @@ function PersonDetail({
   detail,
   idx,
   personId,
+  speech,
   onSelect,
   onEdit,
   onOpenChapter,
@@ -554,6 +580,7 @@ function PersonDetail({
   detail: SourceDetail;
   idx: SourceIndexView;
   personId: string;
+  speech: SourceSpeechRow | null;
   onSelect: (id: string) => void;
   onEdit: (e: SourcePeopleEdit, follow?: string, done?: string) => Promise<boolean>;
   onOpenChapter: (chapter: string, at?: number) => void;
@@ -759,6 +786,17 @@ function PersonDetail({
               </button>
             ))}
           </div>,
+        )}
+        {speech && (
+          <section data-testid="person-speech">
+            <h3 className="mb-2 text-xs font-medium text-muted">
+              说话方式 {speech.stale && <span className="text-warn">· 台词变了，可以在「文风」里重学</span>}
+            </h3>
+            <p className="text-[13.5px] leading-relaxed">{speech.style}</p>
+            {speech.examples.length > 0 && (
+              <p className="mt-1.5 font-serif text-[14px] leading-relaxed text-muted">{speech.examples.map((x) => `「${x.text}」`).join(' ')}</p>
+            )}
+          </section>
         )}
         {section(
           '原文台词',

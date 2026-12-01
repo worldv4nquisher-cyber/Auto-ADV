@@ -1433,6 +1433,45 @@ function StorySettingsTab() {
             打开
           </label>
         </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">文风和台词</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">带几段文风例段</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              世界的风格里有例段时（「从文字学习」学来的，或者自己贴的），演出时给模型看几段，让它照着写法写。0 就是只给文风说明。段数多更像，但每次都要多带几百字。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={0}
+              max={6}
+              className="w-20"
+              value={draft.proseSamples}
+              onChange={(e) => setDraft({ ...draft, proseSamples: Math.max(0, Math.min(6, Math.round(Number(e.target.value) || 0))) })}
+              data-testid="story-prose-samples"
+            />
+            段
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">每个角色带几句台词例句</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">角色的台词例句演出时带前几句，让模型学说话的口气。SillyTavern 角色卡导进来的例句可能很多，这里管着上限。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={0}
+              max={20}
+              className="w-20"
+              value={draft.speechExamples}
+              onChange={(e) => setDraft({ ...draft, speechExamples: Math.max(0, Math.min(20, Math.round(Number(e.target.value) || 0))) })}
+              data-testid="story-speech-examples"
+            />
+            句
+          </div>
+        </div>
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(STORY_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(STORY_DEFAULTS)}>
             恢复默认
@@ -1612,6 +1651,39 @@ function SourceSettingsTab() {
           </div>
           <GenericNames value={draft.genericNames} onChange={(genericNames) => setDraft({ ...draft, genericNames })} />
         </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">文风</div>
+        {row(
+          '学文风时挑多少段候选',
+          '从全文里均匀地挑这么多段（每段 150～500 字），交给模型挑出最有代表性的几段当例段，再写文风说明。挑得多，模型看得全，但这一次调用的输入也多。',
+          <>
+            <Input
+              type="number"
+              min={6}
+              max={80}
+              className="w-24"
+              value={draft.styleCandidates}
+              onChange={(e) => setDraft({ ...draft, styleCandidates: clamp(e.target.value, 6, 80) })}
+              data-testid="source-style-candidates"
+            />
+            段
+          </>,
+        )}
+        {row(
+          '学说话方式时每人挑几句',
+          '从这个人核对过的原文台词里挑最有特点的几句当台词例句。演出时带几句在「剧情」里另设。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={12}
+              className="w-24"
+              value={draft.speechPicks}
+              onChange={(e) => setDraft({ ...draft, speechPicks: clamp(e.target.value, 1, 12) })}
+              data-testid="source-speech-picks"
+            />
+            句
+          </>,
+        )}
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(SOURCE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SOURCE_DEFAULTS)}>
             恢复默认

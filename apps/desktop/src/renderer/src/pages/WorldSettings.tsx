@@ -104,7 +104,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         </div>
       </div>
 
-      <div className="mt-5 text-xs font-medium text-muted">剧情：设定集</div>
+      <div className="mt-5 text-xs font-medium text-muted">剧情：设定集、文风和台词</div>
       <div className="mt-2 space-y-2">
         <div className="grid grid-cols-[1fr_200px] items-center gap-3">
           <div>
@@ -144,6 +144,33 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
             <option value="false">关</option>
           </Select>
         </div>
+        {(
+          [
+            ['proseSamples', '带几段文风例段', '风格里的例段演出时给模型看几段，0 就是只给文风说明', 0, 6, '段', 'world-story-prose'],
+            ['speechExamples', '每个角色带几句台词例句', '演出时角色的台词例句带前几句', 0, 20, '句', 'world-story-speech'],
+          ] as const
+        ).map(([key, label, hint, min, max, unit, testId]) => (
+          <div key={key} className="grid grid-cols-[1fr_200px] items-center gap-3">
+            <div>
+              <div className="text-sm">{label}</div>
+              <div className="text-xs text-faint">{hint}</div>
+            </div>
+            <div className="flex items-center gap-1.5 text-sm text-muted">
+              <Input
+                className="w-20"
+                value={story[key] ?? ''}
+                placeholder={String(globalStory?.[key] ?? '')}
+                onChange={(e) => {
+                  const { [key]: _x, ...rest } = story;
+                  const raw = e.target.value.trim();
+                  setStory(raw ? { ...rest, [key]: Math.max(min, Math.min(max, Math.round(Number(raw) || 0))) } : rest);
+                }}
+                data-testid={testId}
+              />
+              {unit}
+            </div>
+          </div>
+        ))}
       </div>
 
       <div className="mt-5 text-xs font-medium text-muted">创世：每一步用的模型和附加要求</div>

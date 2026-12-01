@@ -443,6 +443,26 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       const merges = names.includes('老周') && names.includes('周叔') ? [{ names: ['老周', '周叔'], reason: '周叔就是老周（模拟）' }] : [];
       return JSON.stringify({ merges, splits: [] });
     }
+    case 'style_learn': {
+      // 候选段落按〔n〕编号：挑第 1、3、5 段（有几段挑几段）
+      const n = [...firstUser.matchAll(/^〔(\d+)〕$/gm)].length;
+      const picks = [1, 3, 5].filter((i) => i <= n);
+      return JSON.stringify({
+        picks,
+        description: `（模拟文风 #${info.count}）短句多，节奏平稳；叙述贴着人物的动作和眼前的景物写，少写心理；对话用引号，说话动词多用"说"；常用比喻写雾和海，不用网络用语。`,
+        pov: 'third',
+      });
+    }
+    case 'speech_learn': {
+      // 每个人：挑第 1、2 句，写一句说话方式
+      const people: { name: string; style: string; picks: number[] }[] = [];
+      for (const block of firstUser.split(/^## /m).slice(1)) {
+        const name = /^([^（：\n]+)/.exec(block)?.[1]?.trim() ?? '';
+        const n = [...block.matchAll(/^〔(\d+)〕/gm)].length;
+        if (name) people.push({ name, style: `${name}说话简短直接，爱用反问（模拟 #${info.count}）`, picks: [1, 2].filter((i) => i <= n) });
+      }
+      return JSON.stringify({ people });
+    }
     case 'story_opening': {
       const loc = /# 地点\n- ([^：\n]+)：/.exec(firstUser)?.[1] ?? LOCATIONS[0]?.name;
       const first = /# 其他角色\n## ([^\s（\n]+)/.exec(firstUser)?.[1] ?? '林夕';

@@ -29,6 +29,8 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
 import { CardImportDialog, CardInfo, CardPromptsHint, ExportCardDialog, LorebookButtons } from '../components/cards.tsx';
+import { LearnSpeechPopover, LearnStyleDialog } from '../components/learn-style.tsx';
+import { ProfileGrid } from '../components/source-style.tsx';
 import { assetUrl, BgImage } from '../lib/assets.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import { formatTime } from '../lib/format.ts';
@@ -170,6 +172,7 @@ export function LField({
   hint,
   className,
   ai,
+  extra,
   children,
 }: {
   label: string;
@@ -179,6 +182,8 @@ export function LField({
   className?: string;
   /** 旁边放一个「AI 重写」：只重写这一个字段，写进表单，看过再存。 */
   ai?: boolean;
+  /** 标签行上再放的按钮（「从文字学习」）。 */
+  extra?: ReactNode;
   children: ReactNode;
 }) {
   const st = path && lock ? lock.state(path) : null;
@@ -187,6 +192,7 @@ export function LField({
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-muted">{label}</span>
         {ai && path && <RewriteButton path={path} label={label} />}
+        {extra}
         {st && path && lock && (
           <button
             type="button"
@@ -274,6 +280,89 @@ function RewriteButton({ path, label }: { path: string; label: string }) {
         </div>
       )}
     </span>
+  );
+}
+
+/** 风格表单里的「从文字学习」（23.6）：学到的文风说明、例段、叙述人称放进表单，看过再存。 */
+function LearnStyleButton() {
+  const panel = useContext(PanelContext);
+  const [open, setOpen] = useState(false);
+  if (!panel) return null;
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="learn-style"
+        onClick={() => setOpen(true)}
+        title="贴一段、选一个文件、或者原作库里的一部：学文风说明、例段和叙述人称"
+        className="rounded px-1 text-[11px] text-faint transition-colors hover:bg-panel-2 hover:text-accent-strong"
+      >
+        从文字学习
+      </button>
+      {open && (
+        <LearnStyleDialog
+          onClose={() => setOpen(false)}
+          onApply={(r) => {
+            const d = panel.draft as StyleGuide;
+            panel.setDraft({ ...d, prose: { ...d.prose, description: r.description, pov: r.pov, samples: r.samples, profile: r.profile } });
+            for (const path of ['prose.description', 'prose.pov', 'prose.samples']) panel.markAi(path);
+            setOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** 角色表单里的「从台词学」：学到的说话方式和台词例句放进表单。 */
+function LearnSpeechButton({ name }: { name: string }) {
+  const panel = useContext(PanelContext);
+  const [open, setOpen] = useState(false);
+  if (!panel) return null;
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        data-testid="learn-speech"
+        onClick={() => setOpen(!open)}
+        title="贴几句这个角色说的话，学说话方式和台词例句"
+        className="rounded px-1 text-[11px] text-faint transition-colors hover:bg-panel-2 hover:text-accent-strong"
+      >
+        从台词学
+      </button>
+      {open && (
+        <LearnSpeechPopover
+          name={name}
+          onClose={() => setOpen(false)}
+          onApply={(r) => {
+            const d = panel.draft as Character;
+            panel.setDraft({ ...d, speech: { style: r.style || d.speech.style, examples: r.examples.length ? r.examples : d.speech.examples } });
+            for (const path of ['speech.style', 'speech.examples']) panel.markAi(path);
+            setOpen(false);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** 文风例段：一段一个框（例段里有换行，不能一行一条）。 */
+function SamplesInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <div className="space-y-2" data-testid="field-prose-samples">
+      {value.map((x, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: 例段没有 id，按位置编辑
+        <div key={i} className="flex items-start gap-2">
+          <Textarea rows={3} className="font-serif" value={x} onChange={(e) => onChange(value.map((y, j) => (j === i ? e.target.value : y)))} />
+          <Button size="sm" variant="ghost" onClick={() => onChange(value.filter((_, j) => j !== i))} title="去掉这一段">
+            去掉
+          </Button>
+        </div>
+      ))}
+      <Button size="sm" variant="ghost" onClick={() => onChange([...value, ''])}>
+        加一段
+      </Button>
+    </div>
   );
 }
 
@@ -1071,6 +1160,23 @@ export function OverviewTab() {
           <Card className="grid grid-cols-2 gap-x-6 gap-y-3 p-5 text-sm">
             {!world.style && <p className="col-span-2 text-faint">还没有风格指南。</p>}
             <Info label="文风" value={st.prose.description} className="col-span-2" />
+            {world.style && <Info label="叙述人称" value={POV[st.prose.pov]} />}
+            {st.prose.samples.length > 0 && <Info label="文风例段" value={`${st.prose.samples.length} 段（演出时带几段在设置的「剧情」里改）`} />}
+            {st.prose.samples.length > 0 && (
+              <div className="col-span-2 space-y-2" data-testid="style-view-samples">
+                {st.prose.samples.map((x) => (
+                  <figure key={x} className="src-quote">
+                    <blockquote className="line-clamp-4 text-[14px] whitespace-pre-wrap">{x}</blockquote>
+                  </figure>
+                ))}
+              </div>
+            )}
+            {st.prose.profile && (
+              <div className="col-span-2">
+                <div className="mb-1.5 text-xs text-faint">文风画像（学的时候数的）</div>
+                <ProfileGrid profile={st.prose.profile} compact />
+              </div>
+            )}
             <Info label="画风" value={st.art.prompt} className="col-span-2" />
             <Info label="音乐" value={st.music.description} className="col-span-2" />
           </Card>
@@ -1087,11 +1193,11 @@ export function OverviewTab() {
               </Select>
             </LField>
             <div />
-            <LField label="文风" path="prose.description" lock={lock} className="col-span-2" ai>
+            <LField label="文风" path="prose.description" lock={lock} className="col-span-2" ai extra={<LearnStyleButton />}>
               <Textarea rows={2} value={d.prose.description} onChange={(e) => set({ ...d, prose: { ...d.prose, description: e.target.value } })} />
             </LField>
-            <LField label="文风例句" path="prose.samples" lock={lock} className="col-span-2">
-              <LinesInput value={d.prose.samples} onChange={(v) => set({ ...d, prose: { ...d.prose, samples: v } })} />
+            <LField label="文风例段" path="prose.samples" lock={lock} className="col-span-2" hint="演出时给模型看前几段（几段在设置的「剧情」里改），学写法，不照抄内容">
+              <SamplesInput value={d.prose.samples} onChange={(v) => set({ ...d, prose: { ...d.prose, samples: v } })} />
             </LField>
             <LField label="画风提示词" path="art.prompt" lock={lock} className="col-span-2" ai hint="所有图片的提示词都带上它；改了以后素材页里的图会标成过期，点了才重画">
               <Textarea rows={2} value={d.art.prompt} onChange={(e) => set({ ...d, art: { ...d.art, prompt: e.target.value } })} data-testid="field-art-prompt" />
@@ -1303,7 +1409,7 @@ function CharacterPanel({ c, isNew, onDiscard }: { c: Character; isNew?: boolean
           <LField label="害怕的" path="personality.fears" lock={lock}>
             <ListInput value={d.personality.fears} onChange={(v) => set({ ...d, personality: { ...d.personality, fears: v } })} />
           </LField>
-          <LField label="说话方式" path="speech.style" lock={lock} ai>
+          <LField label="说话方式" path="speech.style" lock={lock} ai extra={<LearnSpeechButton name={d.name} />}>
             <Input value={d.speech.style} onChange={(e) => set({ ...d, speech: { ...d.speech, style: e.target.value } })} />
           </LField>
           <LField label="台词例句" path="speech.examples" lock={lock} className="col-span-2">
