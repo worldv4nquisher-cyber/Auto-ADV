@@ -2,9 +2,12 @@ import {
   type AppSettings,
   Character,
   FORMAT_VERSION,
+  type FanficInfo,
+  type IndexEvent,
   GENESIS_DEPS,
   GENESIS_STEPS,
   type GenesisOptions,
+  genesisSteps,
   type GenesisStepId,
   type GenesisStepState,
   Location,
@@ -21,10 +24,14 @@ import {
   WIZARD_STOPS,
 } from '@auto-adv/schema';
 import type { CreateWorldParams, GenesisChunk } from '../api.ts';
+import type { FanficMaterial } from '../fanfic/prompts.ts';
+import { fanficSection } from '../fanfic/prompts.ts';
+import type { FanficService } from '../fanfic/service.ts';
 import type { ModelGateway, ModelHandle } from '../llm/gateway.ts';
 import { inWorld } from '../llm/scope.ts';
 import { generateJson, stripThinking } from '../llm/structured.ts';
 import type { EntityKind } from '../world/edit.ts';
+import { carryCanon } from '../world/canon.ts';
 import { allLocked, applyLocks, type FixedItem, fixedItems, getAt, isLockedPath } from '../world/locks.ts';
 import { matchByName, renderCharacter, renderLocation } from '../world/render.ts';
 import type { WorldData, WorldStore } from '../world/store.ts';
@@ -55,7 +62,7 @@ import {
   otherCount,
   worldviewPrompt,
 } from './prompts.ts';
-import { checkGraphOut, graphSpec } from './graph.ts';
+import { checkGraphOut, type GraphOut, graphSpec } from './graph.ts';
 import { prefillWorld } from './prefill.ts';
 import { applyAssist, assistPrompt, checkAssistOp, type PlotAssistOp, type PlotAssistResult, specOf } from './plotassist.ts';
 import {
@@ -101,6 +108,43 @@ interface StepContext {
   progress: (chars: number) => void;
   /** 这次重抽附的一句说明（只给点了重抽的那几步）。 */
   note?: string;
+  /** 同人世界：这一步提示词里多的"原作"一段（23.5）。 */
+  fanfic?: string;
+  /** 沿原作走：交给剧情图那一步的原作事件（按编号）。 */
+  followEvents?: IndexEvent[];
+}
+
+/**
+ * 同人世界：主角的选法换成"更多世界选项"里的写法，后面的步骤照常认。
+ * 原作角色当主角时不填主角的名字：这个角色由「原作」这一步写（定位锁住），不先占一个空的主角。
+ */
+function fanficOptions(o: GenesisOptions, f: FanficInfo): GenesisOptions {
+  const p = f.protagonist;
+  const { protagonistName: _n, protagonistGender: _g, protagonistDescription: _d, ...rest } = o.cast;
+  const cast =
+    p.kind === 'none'
+      ? { ...rest, protagonist: 'none' as const }
+      : p.kind === 'canon'
+        ? { ...rest, protagonist: 'fixed' as const }
+        : {
+            ...o.cast,
+            protagonist: 'fixed' as const,
+            ...(p.name.trim() ? { protagonistName: p.name.trim() } : {}),
+            ...(p.description.trim() ? { protagonistDescription: p.description.trim() } : {}),
+          };
+  return { ...o, cast };
+}
+
+/** 同人世界的提示词后面接上"原作"一段。 */
+const withFanfic = (prompt: string, c: Pick<StepContext, 'fanfic'>) => (c.fanfic ? `${prompt}\n\n${c.fanfic}` : prompt);
+
+/**
+ * 同人世界里原作来的实体（如果……、沿原作走）：角色、地点、设定集这几步把它们当作整个定了的原样留下，
+ * 它们归「原作」那一步管（锁没锁都一样）。平行世界里按实际的锁来：没锁的字段按新设定重写。
+ */
+function pinCanon<T extends { _meta: { locked: string[]; origin?: string; canon?: { source: string } } }>(list: readonly T[], f: FanficInfo | undefined): T[] {
+  if (!f || f.entry === 'parallel') return [...list];
+  return list.map((x) => (x._meta.origin && x._meta.canon?.source === f.source.id ? { ...x, _meta: { ...x._meta, locked: ['*'] } } : x));
 }
 
 /** 跑哪些步骤（20.4）：不给就是续跑没完成的。 */
@@ -163,10 +207,20 @@ export class GenesisRunner {
   private readonly settings: () => Promise<AppSettings>;
   private readonly running = new Map<string, { controller: AbortController; done: Promise<unknown> }>();
 
-  constructor(store: WorldStore, gateway: ModelGateway, settings: () => Promise<AppSettings>) {
+  /** 同人世界（23.5）：引擎建好原作库以后才有，所以按需取。 */
+  private readonly fanfic: () => FanficService | undefined;
+
+  constructor(store: WorldStore, gateway: ModelGateway, settings: () => Promise<AppSettings>, fanfic: () => FanficService | undefined = () => undefined) {
     this.store = store;
     this.gateway = gateway;
     this.settings = settings;
+    this.fanfic = fanfic;
+  }
+
+  private fanficService(): FanficService {
+    const f = this.fanfic();
+    if (!f) throw new Error('同人世界要用原作库，这里没有');
+    return f;
   }
 
   /** 这一步用的模型（20.2）：世界里选的，再是设置里这一步的默认，都没有用「创世」职责。 */
@@ -181,6 +235,14 @@ export class GenesisRunner {
     const own = o.notes[step];
     if (own !== undefined && own.trim()) return own.trim();
     return (await this.settings()).genesis.notes[step]?.trim() || undefined;
+  }
+
+  /** 只重写、加一个实体时的"原作"一段（同人世界）：这是哪部原作的同人、原作前情。 */
+  private async fanficContext(data: WorldData): Promise<{ fanfic?: string }> {
+    const f = data.manifest.fanfic;
+    if (!f) return {};
+    const m = await this.fanficService().material(data);
+    return { fanfic: fanficSection(f, 'canon', { ...m, story: data.canon ?? '' }) };
   }
 
   isRunning(worldId: string): boolean {
@@ -208,8 +270,16 @@ export class GenesisRunner {
     const now = new Date().toISOString();
     const title = p.title?.trim();
     const mode = p.mode ?? s.genesis.mode;
-    const options = migrateGenesisOptions({ ...(p.options ?? {}), ...(title ? { title } : {}) });
-    const stops = mode === 'wizard' ? (p.stops ?? s.genesis.stops).filter((x) => WIZARD_STOPS.some((w) => w.id === x)) : undefined;
+    // 同人世界（23.5）：先把选的整理好（原作没读、主角不在人物表里在这里就报错）
+    const fanfic = p.fanfic ? await this.fanficService().prepare(p.fanfic) : undefined;
+    if (fanfic && mode === 'manual') throw Object.assign(new Error('同人世界要用模型读原作、写人物，不能手动建：选一键或者向导'), { code: 'invalid' });
+    let options = migrateGenesisOptions({ ...(p.options ?? {}), ...(title ? { title } : {}) });
+    if (fanfic) options = fanficOptions(options, fanfic);
+    // 「原作」这个停靠点只有同人世界有
+    const stops =
+      mode === 'wizard'
+        ? (p.stops ?? s.genesis.stops).filter((x) => WIZARD_STOPS.some((w) => w.id === x) && (fanfic || x !== 'canon'))
+        : undefined;
     const manifest = WorldManifest.parse({
       formatVersion: FORMAT_VERSION,
       id: shortId('w'),
@@ -223,10 +293,11 @@ export class GenesisRunner {
         // 题材方向存下来：预设之后改了、删了，重抽简报还是按建世界时的
         ...(presetPrompt(p.preset, s.presets) ? { presetPrompt: presetPrompt(p.preset, s.presets) } : {}),
         options,
-        steps: Object.fromEntries(STEP_IDS.map((id) => [id, { status: 'pending' }])),
+        steps: Object.fromEntries(genesisSteps(!!fanfic).map(({ id }) => [id, { status: 'pending' }])),
         mode,
         ...(stops ? { stops } : {}),
       },
+      ...(fanfic ? { fanfic } : {}),
       // 手动建的世界：填了世界名就锁住
       ...(mode === 'manual' && title ? { locked: ['title'] } : {}),
     });
@@ -267,6 +338,10 @@ export class GenesisRunner {
     const only = opts.steps && !opts.from ? new Set<GenesisStepId>(opts.steps) : null;
     const before = await this.store.load(worldId);
     const manual = before.manifest.genesis.mode === 'manual';
+    const fanfic = before.manifest.fanfic;
+    // 这个世界有的步骤：普通世界没有「原作」（当作已经做完）
+    const stepIds = genesisSteps(!!fanfic).map((x) => x.id);
+    let material: FanficMaterial | null = null;
     // 向导只在世界还没建好时停：建好以后再重抽某一步，直接写完
     const wizard =
       before.manifest.genesis.mode === 'wizard' && before.manifest.status !== 'ready' && !opts.finish
@@ -278,7 +353,7 @@ export class GenesisRunner {
       [...wizard].some((o) => stopOf(o) < stopOf(id) && status(o) !== 'done');
     let manifest = await this.store.updateManifest(worldId, (m) => {
       const steps = { ...m.genesis.steps };
-      for (const id of STEP_IDS) {
+      for (const id of stepIds) {
         const st = steps[id];
         // 「继续」「剩下的一口气生成完」：看过了
         if (st?.status === 'review' && (opts.confirm || opts.finish) && !reset.has(id)) {
@@ -291,7 +366,7 @@ export class GenesisRunner {
       const genesis = { ...m.genesis, steps, ...(opts.finish ? { stops: [] } : {}) };
       return { ...m, status: manual ? m.status : 'generating', genesis };
     });
-    for (const id of STEP_IDS) emit({ type: 'step', step: id, state: manifest.genesis.steps[id] as GenesisStepState });
+    for (const id of stepIds) emit({ type: 'step', step: id, state: manifest.genesis.steps[id] as GenesisStepState });
 
     const failed = new Set<GenesisStepId>();
     const setState = async (step: GenesisStepId, state: GenesisStepState) => {
@@ -305,8 +380,8 @@ export class GenesisRunner {
 
     const ran = new Set<GenesisStepId>();
     while (!signal.aborted) {
-      const status = (id: GenesisStepId) => manifest.genesis.steps[id]?.status;
-      const runnable = STEP_IDS.filter((id) => {
+      const status = (id: GenesisStepId) => (!stepIds.includes(id) ? 'done' : manifest.genesis.steps[id]?.status);
+      const runnable = stepIds.filter((id) => {
         if (failed.has(id)) return false;
         if (only) {
           // 只跑给的这几步：它们之间按依赖的顺序，依赖的别的步骤有内容就行（提示词里缺了会说）
@@ -336,6 +411,7 @@ export class GenesisRunner {
               presetPrompt: data.manifest.genesis.presetPrompt,
               options: { ...options, ...(stepNote ? { stepNote } : {}) },
             };
+            if (fanfic && step !== 'canon' && !material) material = await this.fanficService().material(data);
             const used = await this.runStep(step, {
               worldId,
               data,
@@ -344,6 +420,8 @@ export class GenesisRunner {
               signal,
               progress: (chars) => emit({ type: 'progress', step, chars }),
               ...(opts.note?.trim() && noted.has(step) ? { note: opts.note.trim() } : {}),
+              ...(fanfic && material && step !== 'canon' ? { fanfic: fanficSection(fanfic, step, { ...material, story: data.canon ?? '' }) } : {}),
+              ...(fanfic?.entry === 'follow' && material?.events.length ? { followEvents: material.events } : {}),
             });
             if (used !== false) {
               const label = `${handle.endpoint.name} / ${handle.model}`;
@@ -367,7 +445,7 @@ export class GenesisRunner {
       );
     }
 
-    const allDone = STEP_IDS.every((id) => manifest.genesis.steps[id]?.status === 'done');
+    const allDone = stepIds.every((id) => manifest.genesis.steps[id]?.status === 'done');
     return this.store.updateManifest(worldId, (m) => ({
       ...m,
       // 手动建的世界一直是能编辑、能玩的（能开哪种周目由检查决定）
@@ -381,6 +459,16 @@ export class GenesisRunner {
 
   private runStep(step: GenesisStepId, c: StepContext): Promise<boolean | void> {
     switch (step) {
+      case 'canon':
+        return this.fanficService().canonStep({
+          worldId: c.worldId,
+          data: c.data,
+          options: c.seed.options,
+          handle: c.handle,
+          signal: c.signal,
+          progress: c.progress,
+          ...(c.note ? { note: c.note } : {}),
+        });
       case 'brief':
         return this.brief(c);
       case 'worldview':
@@ -426,7 +514,7 @@ export class GenesisRunner {
     if (all) return false;
     const { value } = await generateJson(this.gateway, c.handle, {
       system: GENESIS_SYSTEM,
-      user: briefPrompt(c.seed, fixed, c.note),
+      user: withFanfic(briefPrompt(c.seed, fixed, c.note), c),
       spec: briefSpec,
       signal: c.signal,
       onProgress: c.progress,
@@ -448,10 +536,16 @@ export class GenesisRunner {
     await this.store.writeBrief(c.worldId, applyLocks(brief, old, old?._meta.locked ?? []));
     const style: StyleGuide = {
       formatVersion: FORMAT_VERSION,
-      prose: { pov: oldStyle?.prose.pov ?? 'second', description: value.proseStyle, samples: oldStyle?.prose.samples ?? [] },
+      prose: {
+        pov: oldStyle?.prose.pov ?? 'second',
+        description: value.proseStyle,
+        samples: oldStyle?.prose.samples ?? [],
+        ...(oldStyle?.prose.profile ? { profile: oldStyle.prose.profile } : {}),
+      },
       art: { prompt: value.artStyle.trim(), negative: value.artNegative.trim() },
       music: { description: value.musicStyle.trim() },
-      _meta: { locked: oldStyle?._meta.locked ?? [] },
+      // 从原作学来的文风（同人世界）：锁住的还算原作的
+      _meta: { locked: oldStyle?._meta.locked ?? [], ...carryCanon(oldStyle?._meta, oldStyle?._meta.locked ?? []) },
     };
     await this.store.writeStyle(c.worldId, applyLocks(style, oldStyle, oldStyle?._meta.locked ?? []));
     await this.store.updateManifest(c.worldId, (x) => ({
@@ -471,7 +565,7 @@ export class GenesisRunner {
       {
         messages: [
           { role: 'system', content: GENESIS_SYSTEM },
-          { role: 'user', content: worldviewPrompt(c.data, c.seed.options, c.note) },
+          { role: 'user', content: withFanfic(worldviewPrompt(c.data, c.seed.options, c.note), c) },
         ],
       },
       {
@@ -485,15 +579,27 @@ export class GenesisRunner {
     const text = stripThinking(result.text).trim();
     if (text.length < 50) throw new Error('模型返回的世界观太短，请重试');
     await this.store.writeWorldview(c.worldId, text);
+    // 同人世界（不是平行世界）：世界观按原作写的，标成原作，出处和原作前情一样
+    const fan = c.data.manifest.fanfic;
+    if (fan && fan.entry !== 'parallel') {
+      await this.store.updateManifest(c.worldId, (m) =>
+        m.fanfic ? { ...m, fanfic: { ...m.fanfic, parts: { ...m.fanfic.parts, worldview: { origin: 'canon', refs: m.fanfic.parts.canon?.refs ?? [] } } } } : m,
+      );
+    }
     return true;
   }
 
   private async cast(c: StepContext): Promise<boolean> {
     const old = c.data.characters;
     const none = c.seed.options.cast.protagonist === 'none';
-    const n = otherCount(c.seed.options);
-    const total = Math.max(n + (none ? 0 : 1), old.filter((x) => x._meta.locked.length).length);
-    const plan = keepPlan(old, CHARACTER_FIELDS(old), CHARACTER_MODEL_FIELDS, [total, total]);
+    const fan = c.data.manifest.fanfic;
+    const pinned = pinCanon(old, fan);
+    // 同人世界：原作角色都算上，「角色数量」是另加的原创角色；主角是原作角色时不另算
+    const canonCount = fan ? old.filter((x) => x._meta.origin && x._meta.canon?.source === fan.source.id).length : 0;
+    const n = fan ? canonCount + Math.max(0, Math.min(12, c.seed.options.cast.count ?? 0)) : otherCount(c.seed.options);
+    const lead = none || fan?.protagonist.kind === 'canon' ? 0 : 1;
+    const total = Math.max(n + lead, pinned.filter((x) => x._meta.locked.length).length);
+    const plan = keepPlan(pinned, CHARACTER_FIELDS(old), CHARACTER_MODEL_FIELDS, [total, total]);
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('char', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'character'))]);
     const outs = new Map<string, CharacterOut>();
@@ -502,7 +608,7 @@ export class GenesisRunner {
     if (called) {
       const { value } = await generateJson(this.gateway, c.handle, {
         system: GENESIS_SYSTEM,
-        user: castPrompt(c.data, c.seed.options, keptCount ? { ...plan, total } : undefined, c.note),
+        user: withFanfic(castPrompt(c.data, c.seed.options, keptCount ? { ...plan, total } : undefined, c.note), c),
         spec: keptCount ? castRerollSpec : castSpec,
         signal: c.signal,
         onProgress: c.progress,
@@ -549,7 +655,7 @@ export class GenesisRunner {
 
   private async locations(c: StepContext): Promise<boolean> {
     const old = c.data.locations;
-    const plan = keepPlan(old, LOCATION_FIELDS(old), LOCATION_MODEL_FIELDS, locationRange(c.seed.options));
+    const plan = keepPlan(pinCanon(old, c.data.manifest.fanfic), LOCATION_FIELDS(old), LOCATION_MODEL_FIELDS, locationRange(c.seed.options));
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('loc', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'location'))]);
     const outs = new Map<string, LocationOut>();
@@ -558,7 +664,7 @@ export class GenesisRunner {
     if (called) {
       const { value } = await generateJson(this.gateway, c.handle, {
         system: GENESIS_SYSTEM,
-        user: locationsPrompt(c.data, c.seed.options, keptCount ? plan : undefined, c.note),
+        user: withFanfic(locationsPrompt(c.data, c.seed.options, keptCount ? plan : undefined, c.note), c),
         spec: keptCount ? locationsRerollSpec : locationsSpec,
         signal: c.signal,
         onProgress: c.progress,
@@ -587,11 +693,13 @@ export class GenesisRunner {
     const old = c.data.lore;
     const range = loreRange(c.seed.options);
     // 选了 0 条：不要设定集（锁住的留下）
+    const pinned = pinCanon(old, c.data.manifest.fanfic);
     if (range[1] === 0) {
-      await this.store.writeLore(c.worldId, old.filter((x) => x._meta.locked.length));
+      const keep = new Set(pinned.filter((x) => x._meta.locked.length).map((x) => x.id));
+      await this.store.writeLore(c.worldId, old.filter((x) => keep.has(x.id)));
       return false;
     }
-    const plan = keepPlan(old, LORE_FIELDS, LORE_MODEL_FIELDS, range);
+    const plan = keepPlan(pinned, LORE_FIELDS, LORE_MODEL_FIELDS, range);
     const keptCount = plan.full.length + plan.partial.length;
     const allocate = idAllocator('lore', [...old.map((x) => x.id), ...(await this.store.historyIds(c.worldId, 'lore'))]);
     const outs = new Map<string, LoreEntryOut>();
@@ -600,7 +708,7 @@ export class GenesisRunner {
     if (called) {
       const { value } = await generateJson(this.gateway, c.handle, {
         system: GENESIS_SYSTEM,
-        user: lorePrompt(c.data, c.seed.options, keptCount ? plan : undefined, c.note),
+        user: withFanfic(lorePrompt(c.data, c.seed.options, keptCount ? plan : undefined, c.note), c),
         spec: keptCount ? loreRerollSpec : loreSpec,
         signal: c.signal,
         onProgress: c.progress,
@@ -656,7 +764,7 @@ export class GenesisRunner {
     };
     const { value } = await generateJson(this.gateway, c.handle, {
       system: GENESIS_SYSTEM,
-      user: plotPrompt(data, c.seed.options, fixedVariables, c.note, fixedScenesText(c.data, fixed, need)),
+      user: withFanfic(plotPrompt(data, c.seed.options, fixedVariables, c.note, fixedScenesText(c.data, fixed, need)), c),
       spec: graphSpec,
       signal: c.signal,
       onProgress: c.progress,
@@ -664,6 +772,8 @@ export class GenesisRunner {
     });
     const { graph, variables } = checkGraphOut(value, ctx);
     graph._meta = { locked: old?._meta.locked ?? [], generatedBy: c.handle.model };
+    const fan = c.data.manifest.fanfic;
+    if (fan && c.followEvents?.length) markCanonScenes(graph, value.scenes, c.followEvents, fan.source.id, c.handle.model);
     // 选项里定了推进方式就用它（剧情图里锁住了的除外）
     const control = c.seed.options.plot.control;
     if (old && isLockedPath(old._meta.locked, 'control')) graph.control = old.control;
@@ -686,7 +796,7 @@ export class GenesisRunner {
     const fields = old ? openingFixed(c.data, old, locked) : [];
     const { value } = await generateJson(this.gateway, c.handle, {
       system: GENESIS_SYSTEM,
-      user: openingPrompt(c.data, c.seed.options, fields, c.note),
+      user: withFanfic(openingPrompt(c.data, c.seed.options, fields, c.note), c),
       spec: openingSpec,
       signal: c.signal,
       onProgress: c.progress,
@@ -735,6 +845,7 @@ export class GenesisRunner {
       const data = await this.store.load(worldId);
       const step = ({ character: 'cast', location: 'locations', lore: 'lore' } as const)[p.kind];
       const handle = await this.handleFor(step, `rewrite.${p.kind}`, migrateGenesisOptions(data.manifest.genesis.options));
+      const fan = await this.fanficContext(data);
       const common = { system: GENESIS_SYSTEM, signal, onProgress: (chars: number) => emit({ type: 'progress', chars }) };
       const model = handle.model;
       if (p.kind === 'character') {
@@ -742,7 +853,7 @@ export class GenesisRunner {
         if (!base) throw new Error('要重写的角色不存在');
         if (allLocked(base._meta.locked, CHARACTER_MODEL_FIELDS)) throw Object.assign(new Error('这个角色整个锁住了，先解锁再重抽'), { code: 'invalid' });
         const fixed = fixedItems(base, base._meta.locked, CHARACTER_FIELDS(data.characters));
-        const { value } = await generateJson(this.gateway, handle, { ...common, user: characterPrompt(data, base, fixed, p.note), spec: characterSpec });
+        const { value } = await generateJson(this.gateway, handle, { ...common, user: withFanfic(characterPrompt(data, base, fixed, p.note), fan), spec: characterSpec });
         const next = applyLocks(toCharacter(value, base.id, data.characters, model, base), base, base._meta.locked);
         // 主角还是主角；别人不能变成主角
         if (!isLockedPath(base._meta.locked, 'role')) next.role = base.role === 'protagonist' ? 'protagonist' : next.role === 'protagonist' ? 'npc' : next.role;
@@ -752,14 +863,14 @@ export class GenesisRunner {
         if (!base) throw new Error('要重写的地点不存在');
         if (allLocked(base._meta.locked, LOCATION_MODEL_FIELDS)) throw Object.assign(new Error('这个地点整个锁住了，先解锁再重抽'), { code: 'invalid' });
         const fixed = fixedItems(base, base._meta.locked, LOCATION_FIELDS(data.locations));
-        const { value } = await generateJson(this.gateway, handle, { ...common, user: locationPrompt(data, base, fixed, p.note), spec: locationSpec });
+        const { value } = await generateJson(this.gateway, handle, { ...common, user: withFanfic(locationPrompt(data, base, fixed, p.note), fan), spec: locationSpec });
         await this.store.writeLocation(worldId, applyLocks(toLocation(value, base.id, data.locations, model, base), base, base._meta.locked));
       } else {
         const base = data.lore.find((x) => x.id === p.id);
         if (!base) throw new Error('要重写的设定条目不存在');
         if (allLocked(base._meta.locked, LORE_MODEL_FIELDS)) throw Object.assign(new Error('这条设定整个锁住了，先解锁再重抽'), { code: 'invalid' });
         const fixed = fixedItems(base, base._meta.locked, LORE_FIELDS);
-        const { value } = await generateJson(this.gateway, handle, { ...common, user: loreEntryPrompt(data, base, fixed, p.note), spec: loreEntrySpec });
+        const { value } = await generateJson(this.gateway, handle, { ...common, user: withFanfic(loreEntryPrompt(data, base, fixed, p.note), fan), spec: loreEntrySpec });
         await this.store.writeLoreEntry(worldId, applyLocks(toLore(value, base.id, model, base), base, base._meta.locked));
       }
       const label = `${handle.endpoint.name} / ${handle.model}`;
@@ -779,7 +890,8 @@ export class GenesisRunner {
       const handle = await this.handleFor(step, `add.${p.kind}`, options);
       const stepNote = await this.stepNote(step, options);
       const note = [p.note?.trim(), stepNote].filter(Boolean).join('；');
-      const common = { system: GENESIS_SYSTEM, signal, onProgress: (chars: number) => emit({ type: 'progress', chars }), user: addPrompt(data, p.kind, note) };
+      const fan = await this.fanficContext(data);
+      const common = { system: GENESIS_SYSTEM, signal, onProgress: (chars: number) => emit({ type: 'progress', chars }), user: withFanfic(addPrompt(data, p.kind, note), fan) };
       const model = handle.model;
       let id: string;
       if (p.kind === 'character') {
@@ -955,6 +1067,27 @@ function openingFixed(d: WorldData, o: StoryOpening, locked: readonly string[]):
 }
 
 /** 留下的实体（整个锁住的和部分锁住的），按原来的顺序。 */
+/**
+ * 沿原作走（23.5）：模型在幕的 canon 里写了对应的原作事件编号，这一幕就标成原作的，出处是那几件事所在的章。
+ * 锁住的幕（原样留下的）不动。
+ */
+function markCanonScenes(graph: PlotGraph, outs: readonly GraphOut['scenes'][number][], events: readonly IndexEvent[], source: string, model: string): void {
+  outs.forEach((o, i) => {
+    const nums = [...new Set(o.canon.map((x) => Number(/\d+/.exec(x)?.[0] ?? Number.NaN)).filter((n) => n >= 1 && n <= events.length))];
+    if (!nums.length) return;
+    const same = graph.scenes[i];
+    const sc = same && same.title === o.title.trim() ? same : graph.scenes.find((x) => x.title === o.title.trim());
+    if (!sc || sc._meta?.locked.length) return;
+    const evs = nums.map((n) => events[n - 1] as IndexEvent);
+    sc._meta = {
+      locked: [],
+      generatedBy: model,
+      origin: 'canon',
+      canon: { source, id: evs.map((e) => e.id).join(','), refs: [...new Set(evs.map((e) => e.chapter).filter(Boolean))], fields: ['title', 'what'] },
+    };
+  });
+}
+
 function keptOf<T extends { id: string }>(plan: KeepPlan<T>, old: readonly T[]): T[] {
   const ids = new Set([...plan.full.map((x) => x.id), ...plan.partial.map((p) => p.item.id)]);
   return old.filter((x) => ids.has(x.id));

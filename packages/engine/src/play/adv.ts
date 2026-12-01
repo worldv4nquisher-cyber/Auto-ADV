@@ -18,7 +18,7 @@ import { cloneState, maxIdNumber, type PlotState, reducePlot, sceneById } from '
 import type { AiRequest, EventDraft } from '../plot/runner.ts';
 import { buildTimeline, stageFromSegments } from '../plot/stage.ts';
 import type { UnlockKind } from './db.ts';
-import { clip, matchByName, renderBrief, renderCharacter, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
+import { clip, matchByName, renderBrief, renderCharacter, renderFanfic, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
 import { BUDGET, loreFor, transcriptOf } from './context.ts';
 import type { SummaryRow } from './db.ts';
@@ -97,6 +97,7 @@ function advDirectorPrompt(p: AdvPromptInput): string {
   const parts = [
     `# 世界\n${world.brief ? renderBrief(world.manifest, world.brief, world.style) : world.manifest.title}`,
     world.worldview.trim() ? `# 世界观（节选）\n${clip(world.worldview.trim(), 1500)}` : '',
+    renderFanfic(world, true),
     `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n')}`,
     `# 角色关系\n${renderRelationships(world.characters) || '（无）'}`,
     `# 地点\n${world.locations.map((l) => renderLocation(l)).join('\n')}`,
@@ -143,6 +144,7 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
     world.brief ? `# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}` : '',
     prose,
     world.worldview.trim() ? `# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}` : '',
+    renderFanfic(world),
     protagonist ? `# 主角（玩家扮演）\n${renderCharacter(protagonist, 'short')}` : '',
     `# 在场角色\n${present.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n') || '（无）'}`,
     `# 当前场景\n${location ? renderLocation(location) : '- （未指定地点）'}${state.time ? `\n时间：${state.time}` : ''}`,

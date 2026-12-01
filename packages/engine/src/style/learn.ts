@@ -15,7 +15,7 @@ export const STYLE_SYSTEM = [
 ].join('\n');
 
 /** 编号列表：模型可能写成字符串、"1、3、5"、带〔〕的。 */
-const nums = z
+export const nums = z
   .preprocess((v) => {
     if (typeof v === 'number') return [v];
     if (typeof v === 'string') return (v.match(/\d+/g) ?? []).map(Number);

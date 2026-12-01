@@ -3,9 +3,15 @@
  */
 import type { ChatMessage, ProbeStep, StreamEvent, ToolCall, Usage } from '@auto-adv/providers';
 import type { AssetEstimate, Range } from './assets/estimate.ts';
+import type { SourceMomentView } from './fanfic/service.ts';
 import type { TextEstimate } from './genesis/estimate.ts';
 import type {
   AppSettings,
+  FanficEntry,
+  FanficInput,
+  FanficLater,
+  FanficPoint,
+  FanficSettings,
   AssetKind,
   AssetSettings,
   AssetSettingsPatch,
@@ -82,6 +88,8 @@ import type { HistoryEntry, WorldPartKey } from './world/store.ts';
 export type { CheckResult } from './plot/dice.ts';
 export type { EntityKind, RevKey, WorldIssue, WorldPart, WorldRef } from './world/edit.ts';
 export type { HistoryEntry, HistoryReason, WorldPartKey } from './world/store.ts';
+export type { MomentPerson } from './fanfic/moment.ts';
+export type { SourceMomentView } from './fanfic/service.ts';
 export type { StaleStep, StepInput } from './genesis/inputs.ts';
 export type { RewriteChunk } from './genesis/pipeline.ts';
 export type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
@@ -519,6 +527,10 @@ export interface WorldDetail {
   style: StyleGuide | null;
   /** 世界观正文（Markdown）。 */
   worldview: string;
+  /** 同人世界（23.5）：原作前情（story/canon.md）。 */
+  canon?: string;
+  /** 同人世界：原作后来的发展（story/canon-later.md），只在选了给导演看时交给导演。 */
+  canonLater?: string;
   characters: Character[];
   locations: Location[];
   lore: LoreEntry[];
@@ -600,6 +612,8 @@ export interface CreateWorldParams {
   mode?: GenesisMode;
   /** 向导在哪几步停；不给按设置。 */
   stops?: WizardStopId[];
+  /** 同人世界（23.5）：从原作库里的哪部、哪一刻、按什么方式分出来。给了就多一步「原作」，不能手动建。 */
+  fanfic?: FanficInput;
 }
 
 /** 导出 .advworld（20.9）。 */
@@ -941,6 +955,11 @@ export type LearnStyleFrom =
   | { kind: 'source'; sourceId: string; relearn?: boolean };
 
 /** 学到的文风（交给表单，看过再存）。 */
+/** 「让 AI 想几个如果」的结果。 */
+export interface WhatIfIdeas {
+  ideas: { text: string; why: string }[];
+}
+
 export interface LearnedStyle {
   profile: ProseProfile;
   description: string;
@@ -1513,10 +1532,15 @@ export type EngineContract = {
   learnStyle: Streaming<{ from: LearnStyleFrom }, LearnProgress, LearnedStyle>;
   /** 从几句台词学一个角色的说话方式。 */
   learnSpeech: Streaming<{ name: string; text: string; note?: string }, LearnProgress, LearnedSpeech>;
+  /** 同人（23.5）：原作时间线上一刻的局面（谁在场、谁不在了、主要的关系）和默认带进世界的人物。 */
+  getSourceMoment: Unary<{ sourceId: string; entry: FanficEntry; point?: FanficPoint }, SourceMomentView>;
+  /** 让 AI 想几个"如果……"。 */
+  suggestWhatIfs: Streaming<{ sourceId: string; point?: FanficPoint; n?: number }, LearnProgress, WhatIfIdeas>;
+  saveFanficSettings: Unary<{ settings: Partial<FanficSettings> }, void>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */
-  estimateAssets: Unary<{ options: GenesisOptionsInput }, GenesisEstimate>;
+  estimateAssets: Unary<{ options: GenesisOptionsInput; /** 同人世界：带几个原作角色、哪种切入方式（「原作」这一步）。 */ fanfic?: { people: number; entry: FanficEntry } }, GenesisEstimate>;
   /**
    * 续跑没完成的步骤；给了 from 则从这一步起（含下游）全部重新生成；给了 steps 只重新生成这几步（20.4，锁住的保留）。
    * note 是附给这几步的一句说明。
@@ -1550,6 +1574,8 @@ export type EngineContract = {
       stops?: WizardStopId[];
       /** 剧情设置里和全局不一样的项（null 清掉，全用全局的）。 */
       story?: StorySettingsPatch | null;
+      /** 同人世界：原作后面的剧情给不给导演看。 */
+      later?: FanficLater;
     },
     WorldDetail
   >;

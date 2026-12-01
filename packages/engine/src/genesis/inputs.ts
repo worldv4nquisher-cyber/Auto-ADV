@@ -12,20 +12,26 @@ import { GENESIS_STEPS, type GenesisStepId, type GenesisStepState } from '@auto-
 import type { WorldData } from '../world/store.ts';
 
 /** 一步读到的一块上游内容。`seed` 是新建时的灵感、预设和选项。 */
-export type StepInput = 'seed' | 'brief' | 'worldview' | 'characters' | 'locations' | 'plot';
+export type StepInput = 'seed' | 'fanfic' | 'brief' | 'worldview' | 'characters' | 'locations' | 'plot';
 
+/**
+ * `fanfic` 是同人世界的切入方式、分歧点、改变了什么和原作前情（「原作」这一步写的）；普通世界没有，哈希不变。
+ * 「原作」自己只看选项：前情是它写的。
+ */
 export const STEP_INPUTS: Record<GenesisStepId, readonly StepInput[]> = {
-  brief: ['seed'],
-  worldview: ['brief'],
-  cast: ['brief', 'worldview'],
-  locations: ['brief', 'worldview'],
-  plot: ['brief', 'worldview', 'characters', 'locations'],
-  lore: ['brief', 'worldview', 'characters', 'locations'],
-  opening: ['brief', 'worldview', 'characters', 'locations', 'plot'],
+  canon: ['seed'],
+  brief: ['seed', 'fanfic'],
+  worldview: ['brief', 'fanfic'],
+  cast: ['brief', 'worldview', 'fanfic'],
+  locations: ['brief', 'worldview', 'fanfic'],
+  plot: ['brief', 'worldview', 'characters', 'locations', 'fanfic'],
+  lore: ['brief', 'worldview', 'characters', 'locations', 'fanfic'],
+  opening: ['brief', 'worldview', 'characters', 'locations', 'plot', 'fanfic'],
 };
 
 export const INPUT_NAMES: Record<StepInput, string> = {
   seed: '世界选项',
+  fanfic: '原作',
   brief: '简报',
   worldview: '世界观',
   characters: '角色',
@@ -88,7 +94,20 @@ function projection(world: WorldData, input: StepInput): unknown {
     case 'seed': {
       const g = world.manifest.genesis;
       // 题材方向是 M5 第 5 步才存的：没有的时候不放进去，旧世界的哈希不变
-      return { seed: g.seed, preset: g.preset ?? '', options: g.options, ...(g.presetPrompt ? { presetPrompt: g.presetPrompt } : {}) };
+      const f = world.manifest.fanfic;
+      // 同人的选项是第 5 步才有的：普通世界不放进去，哈希不变
+      const fanfic = f ? { entry: f.entry, point: f.point ?? null, change: f.change, setting: f.setting, protagonist: f.protagonist, people: f.people } : null;
+      return {
+        seed: g.seed,
+        preset: g.preset ?? '',
+        options: g.options,
+        ...(g.presetPrompt ? { presetPrompt: g.presetPrompt } : {}),
+        ...(fanfic ? { fanfic } : {}),
+      };
+    }
+    case 'fanfic': {
+      const f = world.manifest.fanfic;
+      return f ? { entry: f.entry, point: f.point ?? null, change: f.change, setting: f.setting, canon: (world.canon ?? '').trim() } : null;
     }
     case 'brief':
       return {

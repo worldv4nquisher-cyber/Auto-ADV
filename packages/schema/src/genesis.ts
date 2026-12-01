@@ -1,5 +1,9 @@
-/** 创世管线的步骤（M1 只有文本部分）。顺序即界面上的显示顺序。 */
+/**
+ * 创世管线的步骤（M1 只有文本部分）。顺序即界面上的显示顺序。
+ * 「原作」（23.5）只有同人世界有：普通世界里这一步不显示、不跑，当作已经做完（用 genesisSteps 取这个世界有的步骤）。
+ */
 export const GENESIS_STEPS = [
+  { id: 'canon', name: '原作', hint: '从原作取人物、地点、设定、前情和文风' },
   { id: 'brief', name: '世界简报', hint: '题材、基调、时代、文风' },
   { id: 'worldview', name: '世界观', hint: '历史、势力、规则、当前局势' },
   { id: 'cast', name: '角色', hint: '主角与其他角色、关系网' },
@@ -13,7 +17,8 @@ export type GenesisStepId = (typeof GENESIS_STEPS)[number]['id'];
 
 /** 每一步依赖哪些步骤。 */
 export const GENESIS_DEPS: Record<GenesisStepId, GenesisStepId[]> = {
-  brief: [],
+  canon: [],
+  brief: ['canon'],
   worldview: ['brief'],
   cast: ['worldview'],
   locations: ['worldview'],
@@ -21,6 +26,14 @@ export const GENESIS_DEPS: Record<GenesisStepId, GenesisStepId[]> = {
   lore: ['cast', 'locations'],
   opening: ['plot'],
 };
+
+/** 只有同人世界才有的步骤。 */
+export const FANFIC_STEPS: readonly GenesisStepId[] = ['canon'];
+
+/** 这个世界有的步骤：普通世界没有「原作」。 */
+export function genesisSteps(fanfic: boolean): (typeof GENESIS_STEPS)[number][] {
+  return GENESIS_STEPS.filter((s) => fanfic || !FANFIC_STEPS.includes(s.id));
+}
 
 /** 题材预设。prompt 是交给模型的提示，不会出现在界面上。 */
 export const GENESIS_PRESETS = [

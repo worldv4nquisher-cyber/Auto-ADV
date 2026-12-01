@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@auto-adv/providers';
 import type { Character, LoreEntry } from '@auto-adv/schema';
 import type { PlayEvent, SceneState, Segment } from '../api.ts';
-import { clip, povText, renderBrief, renderCharacter, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
+import { clip, povText, renderBrief, renderCharacter, renderFanfic, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
 import { segmentsToText } from './script.ts';
 
@@ -186,6 +186,8 @@ export function systemPrompt(p: BuildContextParams): string {
   if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}`);
   if (prose) parts.push(prose);
   if (world.worldview.trim()) parts.push(`# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}`);
+  const fanfic = renderFanfic(world);
+  if (fanfic) parts.push(fanfic);
   if (protagonist) parts.push(`# 玩家扮演的角色\n${renderCharacter(protagonist, 'full', ex)}`);
   parts.push(
     `# 在场角色\n${present.length ? present.map((c) => renderCharacter(c, 'full', ex)).join('\n\n') : '（暂时没有其他角色在场）'}`,

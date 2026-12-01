@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EntityMeta, Id, KnownBy } from './common.ts';
+import { FanficInfo } from './fanfic.ts';
 import { ProseProfile } from './style.ts';
 import { FORMAT_VERSION } from './version.ts';
 
@@ -57,6 +58,8 @@ export const WorldManifest = z.object({
   editor: z.record(z.string(), z.unknown()).optional(),
   /** 这个世界自己的演出设置（设定集扫描几条、递归触发……，只写和全局不一样的项，23.8）。 */
   story: z.record(z.string(), z.unknown()).optional(),
+  /** 同人世界（23.5）：从哪部原作、哪一刻、按什么方式分出来的。普通世界没有。 */
+  fanfic: FanficInfo.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifest>;
 

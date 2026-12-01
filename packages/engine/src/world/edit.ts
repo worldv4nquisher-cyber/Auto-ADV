@@ -24,6 +24,8 @@ export type WorldPart =
   | { part: 'brief'; data: WorldBrief }
   | { part: 'style'; data: StyleGuide }
   | { part: 'worldview'; data: string }
+  /** 同人世界的原作前情、原作后来的发展（23.5）。 */
+  | { part: 'canon' | 'canonLater'; data: string }
   | { part: 'variables'; data: VariableDef[] }
   | { part: 'opening'; data: StoryOpening }
   | { part: 'character'; data: Omit<Character, 'id'> & { id?: string } }
@@ -71,6 +73,10 @@ export function contentOf(world: WorldData, key: RevKey): unknown {
       return world.style;
     case 'worldview':
       return world.worldview;
+    case 'canon':
+      return world.canon ?? '';
+    case 'canonLater':
+      return world.canonLater ?? '';
     case 'variables':
       return world.variables;
     case 'opening':
@@ -94,6 +100,7 @@ export function allRevs(world: WorldData): Record<string, string> {
     'brief',
     'style',
     'worldview',
+    ...(world.manifest.fanfic ? (['canon', 'canonLater'] as const) : []),
     'variables',
     'opening',
     'plot',

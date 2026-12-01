@@ -6,7 +6,7 @@ import { GRAPH_RULES, renderScenes } from '../../genesis/graph.ts';
 import { castIds } from '../../genesis/prompts.ts';
 import { bool, list, required, text } from '../../genesis/specs.ts';
 import type { JsonSpec } from '../../llm/structured.ts';
-import { clip, renderBrief, renderCharacter, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../../world/render.ts';
+import { clip, renderBrief, renderCharacter, renderFanfic, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../../world/render.ts';
 import type { WorldData } from '../../world/store.ts';
 import { BUDGET, loreFor, transcriptOf } from '../context.ts';
 import { CgProposal, cgSection } from '../cg.ts';
@@ -135,6 +135,7 @@ export function directorPrompt(p: DirectorInput): string {
   const parts = [
     `# 世界\n${world.brief ? renderBrief(world.manifest, world.brief, world.style) : world.manifest.title}`,
     `# 世界观（节选）\n${clip(world.worldview.trim(), 1500)}`,
+    renderFanfic(world, true),
     `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n')}`,
     `# 角色关系\n${renderRelationships(world.characters) || '（无）'}`,
     `# 地点\n${world.locations.map((l) => renderLocation(l)).join('\n')}`,
@@ -195,6 +196,8 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
   if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}`);
   if (prose) parts.push(prose);
   if (world.worldview.trim()) parts.push(`# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}`);
+  const fanfic = renderFanfic(world);
+  if (fanfic) parts.push(fanfic);
   parts.push(`# 在场角色\n${present.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n') || '（无）'}`);
   if (absent.length) parts.push(`# 其他角色（不在场）\n${absent.map((c) => renderCharacter(c, 'short')).join('\n')}`);
   const rel = renderRelationships(world.characters);

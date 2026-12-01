@@ -1,4 +1,5 @@
-import type { Character, Location, StorySettings, StyleGuide, WorldBrief, WorldManifest } from '@auto-adv/schema';
+import { type Character, FANFIC_ENTRY_LABELS, type Location, type StorySettings, type StyleGuide, type WorldBrief, type WorldManifest } from '@auto-adv/schema';
+import { pointLabel } from '../fanfic/moment.ts';
 
 /** 把世界内容渲染成给模型看的文本。创世和游玩共用。 */
 
@@ -69,6 +70,37 @@ export function renderProse(world: { style: StyleGuide | null; story?: StorySett
     .join('\n');
 }
 
+/**
+ * 同人世界（23.5）演出时的「原作」一节：哪部原作、怎么切进去的、原作前情。
+ * director 是给导演的：选了「给导演看」时多一段原作后来的发展（演员永远看不到）。普通世界返回空字符串。
+ */
+export function renderFanfic(world: { manifest: WorldManifest; canon?: string; canonLater?: string }, director = false): string {
+  const f = world.manifest.fanfic;
+  if (!f) return '';
+  const lines = [
+    '# 原作',
+    `这个世界是《${f.source.title}》${f.source.author ? `（${f.source.author}）` : ''}的同人：${FANFIC_ENTRY_LABELS[f.entry].name}。`,
+    `${f.entry === 'follow' ? '起点' : f.entry === 'parallel' ? '人物取自' : '分歧点'}：${pointLabel(f.point, f.entry)}`,
+    f.entry === 'whatif' && f.change.trim() ? `这次改变了：${f.change.trim()}` : '',
+    f.entry === 'parallel' && f.setting.trim() ? `平行世界的新设定：${f.setting.trim()}` : '',
+    f.entry === 'parallel'
+      ? '标了「原作」的角色，性格、说话方式和彼此的关系照原作演。'
+      : '标了「原作」的角色和设定照原作演，不要和原作矛盾；角色只知道到这一刻为止的事。',
+  ];
+  const story = (world.canon ?? '').trim();
+  if (story && f.entry !== 'parallel') lines.push(`## 原作前情\n${clip(story, 1500)}`);
+  const later = (world.canonLater ?? '').trim();
+  if (director && later && f.later === 'director' && f.entry !== 'follow') {
+    lines.push(`## 原作后来的发展（只给导演参考：可以借后面的伏笔和人物，但走向由这次的改变决定；角色们不知道这些）\n${clip(later, 2000)}`);
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
+/** 原作来的角色在名字后面标一下（同人世界）。 */
+function originMark(c: Character): string {
+  return c._meta.origin === 'canon' ? '（原作）' : c._meta.origin === 'adapted' ? '（原作，有改编）' : '';
+}
+
 /** examples：带几句台词例句（不给就全带）。 */
 export function renderCharacter(c: Character, detail: 'full' | 'short' = 'full', examples?: number): string {
   const head = [c.name, c.aliases.length ? `（又名${c.aliases.join('、')}）` : '', c.gender && ` ${c.gender}`, c.age && ` ${c.age}`]
@@ -77,7 +109,7 @@ export function renderCharacter(c: Character, detail: 'full' | 'short' = 'full',
   if (detail === 'short') return `- ${head}：${c.summary}`;
   const p = c.personality;
   const lines = [
-    `## ${head}`,
+    `## ${head}${originMark(c)}`,
     c.summary,
     c.appearance.text && `外貌：${c.appearance.text}`,
     p.traits.length ? `性格：${p.traits.join('、')}` : '',

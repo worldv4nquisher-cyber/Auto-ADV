@@ -169,8 +169,9 @@ export function migrateGenesisOptions(raw: unknown): GenesisOptions {
   return GenesisOptions.parse(out);
 }
 
-/** 向导的停靠点（20.3）：在哪几步生成完停下来给你看。角色和地点一起看，设定集和开场一起看。 */
+/** 向导的停靠点（20.3）：在哪几步生成完停下来给你看。角色和地点一起看，设定集和开场一起看；「原作」只有同人世界有。 */
 export const WIZARD_STOPS = [
+  { id: 'canon', name: '原作', steps: ['canon'] },
   { id: 'brief', name: '简报', steps: ['brief'] },
   { id: 'worldview', name: '世界观', steps: ['worldview'] },
   { id: 'castLocations', name: '角色和地点', steps: ['cast', 'locations'] },

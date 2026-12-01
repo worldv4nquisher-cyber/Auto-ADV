@@ -188,6 +188,16 @@ function plotReport(user: string) {
 }
 
 /** 剧情图：创世时 6 幕（一个岔路、一个看好感的结局分歧），续写时 3 幕。 */
+/** 沿原作走（23.5）：给了原作事件，前两幕标上对应的事件编号。 */
+function followCanon(user: string, graph: string): string {
+  if (!user.includes('## 原作接下来的关键事件')) return graph;
+  const g = JSON.parse(graph) as { scenes: { canon?: string[] }[] };
+  g.scenes.forEach((sc, i) => {
+    if (i < 2 && user.includes(`\nE${i + 1} `)) sc.canon = [`E${i + 1}`];
+  });
+  return JSON.stringify(g);
+}
+
 function plotGraph(user: string, sequel: boolean, count: number): string {
   const cast = [...user.matchAll(/^- (char_\d+)：([^\s（\n]+)(（主角)?/gm)].map((m) => ({ id: m[1] as string, name: m[2] as string, hero: !!m[3] }));
   const heroine = cast.find((c) => !c.hero) ?? cast[0] ?? { id: 'char_02', name: '林夕' };
@@ -359,7 +369,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       });
     case 'plot_graph':
       // 观察模式续写新篇章时，系统提示是导演
-      return plotGraph(firstUser, system.includes('导演'), info.count);
+      return followCanon(firstUser, plotGraph(firstUser, system.includes('导演'), info.count));
     case 'plot_scene':
       return plotScene(firstUser, info.count);
     case 'plot_branch': {
@@ -463,6 +473,53 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       }
       return JSON.stringify({ people });
     }
+    case 'fanfic_character': {
+      // 同人的「原作」这一步（23.5）：照原作写一个人物，台词例句挑第 1、2 句
+      const name = /# 要写的原作人物：([^（\n]+)/.exec(firstUser)?.[1]?.trim() ?? '无名';
+      const n = [...firstUser.matchAll(/^〔(\d+)〕/gm)].length;
+      const others = [...firstUser.slice(firstUser.indexOf('# 世界里还有这些原作人物')).matchAll(/^- ([^：\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      return JSON.stringify({
+        aliases: [],
+        role: firstUser.includes('role 写 protagonist') ? 'protagonist' : 'npc',
+        gender: '女',
+        age: '二十出头',
+        summary: `${name}，原作里的人（模拟同人 #${info.count}）`,
+        appearance: `${name}穿着旧外套，头发被海风吹乱。`,
+        imagePrompt: '旧外套，被风吹乱的黑发',
+        traits: ['沉默', '固执'],
+        values: ['承诺'],
+        fears: ['被遗忘'],
+        speechStyle: `${name}说话不多，句子短（照原文台词，模拟）`,
+        picks: [1, 2].filter((i) => i <= n),
+        background: `${name}到这一刻为止的经历（照原作，模拟 #${info.count}）`,
+        goals: ['弄清灯塔的事'],
+        secret: '',
+        relationships: others[0] ? [{ to: others[0], type: '旧识', affinity: 20 }] : [],
+      });
+    }
+    case 'fanfic_world': {
+      const heads = (title: string) => {
+        const at = firstUser.indexOf(title);
+        if (at < 0) return [];
+        const rest = firstUser.slice(at + title.length);
+        const end = rest.search(/^# /m);
+        return [...(end < 0 ? rest : rest.slice(0, end)).matchAll(/^## ([^（\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      };
+      const places = heads('# 原作的地点');
+      const terms = heads('# 原作的术语');
+      return JSON.stringify({
+        locations: places.slice(0, 3).map((name, i) => ({ name, description: `${name}：照原作写的地点（模拟 #${info.count}）`, connections: places[(i + 1) % places.length] ? [places[(i + 1) % places.length]] : [] })),
+        lore: terms.slice(0, 3).map((title) => ({ title, category: '物品', content: `${title}：照原作写的设定（模拟 #${info.count}）`, keys: [title] })),
+      });
+    }
+    case 'fanfic_whatif':
+      return JSON.stringify({
+        ideas: [
+          { text: `如果林夕那天没有离开雾港（模拟 #${info.count}）`, why: '她留下来，旧信的事就会提前揭开' },
+          { text: '如果灯塔那一夜没有亮', why: '没人会注意到雾里的汽笛' },
+          { text: '如果老周把信交给了别人', why: '秘密落到了不该知道的人手里' },
+        ],
+      });
     case 'story_opening': {
       const loc = /# 地点\n- ([^：\n]+)：/.exec(firstUser)?.[1] ?? LOCATIONS[0]?.name;
       const first = /# 其他角色\n## ([^\s（\n]+)/.exec(firstUser)?.[1] ?? '林夕';
@@ -478,6 +535,10 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   // 只重写一个字段（M5，20.4）：直接给新的文字
   const field = /请只重写「(.+?)」这一项/.exec(lastUser);
   if (field) return `重写过的${(field[1] ?? '').replace(/（.*$/, '')}（模拟 #${info.count}）`;
+
+  if (lastUser.includes('写一篇「原作前情」')) {
+    return `原作前情：雾港的雨一直没停。林夕在码头收到一封没有署名的旧信，信里提到十年前熄灭的灯塔；老周劝她别再追问，可她还是去了灯塔下面。那一夜，灯塔第一次重新亮了起来，所有人都在装作没有看见。（模拟前情 #${info.count}）`;
+  }
 
   if (lastUser.includes('世界观正文')) {
     return [

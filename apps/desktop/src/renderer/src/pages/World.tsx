@@ -690,6 +690,7 @@ function PlotCheckSummary({ check, className }: { check: PlotCheckResult | null;
 
 const INPUT_NAMES: Record<StepInput, string> = {
   seed: '世界选项',
+  fanfic: '原作',
   brief: '简报',
   worldview: '世界观',
   characters: '角色',

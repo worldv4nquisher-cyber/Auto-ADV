@@ -18,6 +18,18 @@ export const EntityMeta = z.object({
    * 和导入时各组字段的哈希。导出时没改过的那组用原文，改过的按现在的内容重写。
    */
   st: z.record(z.string(), z.unknown()).optional(),
+  /** 是不是原作来的（23.4）：canon 原作；adapted 从原作来、改过；不写就是原创（AI 或者你写的）。 */
+  origin: z.enum(['canon', 'adapted']).optional(),
+  /** 原作来的：哪部原作、出处（章节 id）、还和原作一致的字段路径。手改了的字段从 fields 里去掉。 */
+  canon: z
+    .object({
+      source: z.string(),
+      /** 原作索引里对应的人物、地点或术语的 id（重抽「原作」这一步时按它认出是同一个）。 */
+      id: z.string().optional(),
+      refs: z.array(z.string()).default([]),
+      fields: z.array(z.string()).default([]),
+    })
+    .optional(),
 });
 
 /** 谁知道这条信息："public" 或角色 id 列表。信息不对称的基础。 */

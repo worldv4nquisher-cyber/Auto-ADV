@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { parseAppearance } from './appearance.ts';
 import { AssetSettings, MediaRoute } from './assets.ts';
+import { FanficSettings } from './fanfic.ts';
 import { GenesisSettings } from './genesis-options.ts';
 import { UserPreset } from './presets.ts';
 import { ShareSettings } from './share.ts';
@@ -186,6 +187,8 @@ export const AppSettings = z.object({
   compat: CompatSettings.prefault({}),
   /** 原作库（23.8）：字数和文件的上限、分块大小。 */
   sources: SourceSettings.prefault({}),
+  /** 同人（23.8）：默认的切入方式、带几个原作角色、原作内容锁不锁、原作后面的剧情给不给看。 */
+  fanfic: FanficSettings.prefault({}),
   /** 外观（22.6）：界面的材质和光晕。读不懂的项用默认值。 */
   appearance: z.unknown().optional().transform(parseAppearance),
   /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */
