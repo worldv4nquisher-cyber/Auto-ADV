@@ -13,25 +13,38 @@ import {
   type ImageExchangeRecord,
   type ImageRequest,
   type ImageResult,
+  createTextClient,
   MiniMaxMusicClient,
   MiniMaxSpeechClient,
   type MusicExchangeRecord,
   type MusicRequest,
   type MusicResult,
-  OpenAICompatibleClient,
   OpenAIImageClient,
   OpenAISpeechClient,
   OPENAI_VOICES,
   type ParamFix,
+  ProviderError,
   RembgCutoutClient,
   type RequestOptions,
   requestOptionsFor,
   type SpeechRequest,
   type SpeechResult,
+  type TextClient,
   type Usage,
   type VoiceExchangeRecord,
 } from '@auto-adv/providers';
-import { type Capabilities, ComfySettings, comfyUsesModel, type Endpoint, type MediaRoute, ROLE_LABELS, type RoleId, type RoleRoute } from '@auto-adv/schema';
+import {
+  type Capabilities,
+  ComfySettings,
+  comfyUsesModel,
+  DEFAULT_EFFORT,
+  type Endpoint,
+  type MediaRoute,
+  ROLE_DEFAULT_EFFORT,
+  ROLE_LABELS,
+  type RoleId,
+  type RoleRoute,
+} from '@auto-adv/schema';
 import type { ChatTarget } from '../api.ts';
 import type { CallLog } from '../call-log.ts';
 import { endpointKeyId, type SecretStore } from '../secrets.ts';
@@ -46,10 +59,24 @@ export interface ModelHandle {
   tag: string | null;
   caps: Capabilities | undefined;
   route: RoleRoute | undefined;
-  client: OpenAICompatibleClient;
-  /** 本次句柄最近写入的调用日志 id。 */
+  client: TextClient;
+  /** 这是主模型失败后换上的备用模型（25.2）。 */
+  fallback?: boolean;
+  /** 本次句柄最近写入的调用日志 id（用了备用模型时是备用模型那次）。 */
   lastCallId(): string | null;
 }
+
+/** 句柄背后的东西：计量回调、记下最近的调用 id、懒建的备用模型句柄。 */
+interface HandleState {
+  meter: Meter | undefined;
+  setLast(id: string): void;
+  fallback?: Promise<ModelHandle | null>;
+  /** 最近一次 run 实际是哪个句柄给出的结果（主模型或备用模型）。 */
+  served?: ModelHandle;
+}
+
+/** 主模型出了拒答、审查以外的错（服务挂了、额度用完、配置错）之后，这段时间里直接用备用模型。 */
+export const FALLBACK_HOLD_MS = 5 * 60_000;
 
 /** 图像接口：内置的 OpenAI 风格（OpenAIImageClient）、本地的 ComfyUI（ComfyImageClient）或自定义接口（CustomImageClient）。 */
 export interface ImageClient {
@@ -124,6 +151,8 @@ export interface RunOptions {
   onReasoning?: (delta: string) => void;
   /** 默认 true；模型不支持流式时自动退回非流式。 */
   stream?: boolean;
+  /** 主模型流到一半失败、换备用模型从头再写之前调用：调用方丢掉已经收到的内容。 */
+  onRestart?: () => void;
 }
 
 export interface GatewayOptions {
@@ -138,6 +167,11 @@ export interface GatewayOptions {
 export class ModelGateway {
   private readonly o: GatewayOptions;
   private readonly runtimeFixes = new Map<string, Set<ParamFix>>();
+  private readonly states = new WeakMap<ModelHandle, HandleState>();
+  /** 备用句柄 → 它的主句柄。 */
+  private readonly primaryOf = new WeakMap<ModelHandle, ModelHandle>();
+  /** 主模型 → 到什么时候之前直接用备用模型。 */
+  private readonly hold = new Map<string, number>();
 
   constructor(opts: GatewayOptions) {
     this.o = opts;
@@ -386,19 +420,30 @@ export class ModelGateway {
     tag: string | null,
     route: RoleRoute | undefined,
     meter?: Meter,
+    parent?: HandleState,
   ): Promise<ModelHandle> {
     if (!model) throw new Error('没有指定模型');
     const apiKey = await this.o.secrets.get(endpointKeyId(endpoint.id));
     let lastCallId: string | null = null;
-    const client = new OpenAICompatibleClient({
+    const fallback = !!parent;
+    const state: HandleState = {
+      meter,
+      setLast: (id) => {
+        lastCallId = id;
+        parent?.setLast(id);
+      },
+    };
+    const client = createTextClient(endpoint.kind, {
       baseURL: endpoint.baseURL,
       apiKey,
       headers: endpoint.headers,
       fetch: this.o.fetch,
       timeoutMs: this.o.timeoutMs,
+      promptCache: endpoint.promptCache,
+      safety: endpoint.safety,
       onExchange: (rec) => {
-        const id = this.log(rec, endpoint, model, role, tag);
-        if (id) lastCallId = id;
+        const id = this.log(rec, endpoint, model, role, tag, fallback);
+        if (id) state.setLast(id);
         const usage = rec.result?.usage;
         if (meter && usage) {
           try {
@@ -409,7 +454,7 @@ export class ModelGateway {
         }
       },
     });
-    return {
+    const handle: ModelHandle = {
       endpoint,
       model,
       role,
@@ -417,11 +462,39 @@ export class ModelGateway {
       caps: endpoint.capabilities[model],
       route,
       client,
+      ...(fallback ? { fallback: true } : {}),
       lastCallId: () => lastCallId,
     };
+    this.states.set(handle, state);
+    return handle;
   }
 
-  private log(rec: ExchangeRecord, endpoint: Endpoint, model: string, role: string, tag: string | null): string | null {
+  /** 备用模型的句柄（第一次用到时才建）。备用的接入点被删了就是 null。温度、长度、思考强度沿用主模型的设置。 */
+  private fallbackOf(h: ModelHandle): Promise<ModelHandle | null> {
+    const state = this.states.get(h);
+    const fb = h.route?.fallback;
+    if (!state || !fb) return Promise.resolve(null);
+    state.fallback ??= (async () => {
+      const s = await this.o.settings.get();
+      const endpoint = s.endpoints.find((e) => e.id === fb.endpointId);
+      if (!endpoint || !fb.model) return null;
+      const { fallback: _drop, ...rest } = h.route ?? { endpointId: fb.endpointId, model: fb.model };
+      const route: RoleRoute = { ...rest, endpointId: fb.endpointId, model: fb.model };
+      const fh = await this.make(endpoint, fb.model, h.role, h.tag, route, state.meter, state);
+      this.primaryOf.set(fh, h);
+      return fh;
+    })().catch(() => null);
+    return state.fallback;
+  }
+
+  private log(
+    rec: ExchangeRecord,
+    endpoint: Endpoint,
+    model: string,
+    role: string,
+    tag: string | null,
+    fallback = false,
+  ): string | null {
     const result = rec.result;
     const usage = result?.usage ?? null;
     try {
@@ -449,6 +522,7 @@ export class ModelGateway {
         toolCalls: result?.toolCalls ?? [],
         worldId: currentWorld(),
         category: categoryOf(tag),
+        fallback,
       });
     } catch (err) {
       console.error('[engine] 写调用日志失败：', err);
@@ -471,17 +545,93 @@ export class ModelGateway {
       if (fix === 'useMaxCompletionTokens') opts.useMaxCompletionTokens = true;
       if (fix === 'noTemperature') opts.noTemperature = true;
       if (fix === 'noStreamUsage') opts.streamUsage = false;
+      if (fix === 'noCache') opts.noCache = true;
+      if (fix === 'noEffort') opts.noEffort = true;
+      if (fix === 'noJsonSchema') opts.noJsonSchema = true;
     }
     return opts;
   }
 
-  /** 发起一次对话调用：默认流式，增量通过回调给出；返回完整结果。 */
+  /**
+   * 这次调用的思考强度（25.2）：职责里设了就用设的（"模型默认"就不发）；
+   * 没设时 Anthropic、Gemini 格式按职责给默认值，OpenAI 兼容格式不发（很多服务不认）。
+   */
+  effortFor(h: ModelHandle): 'low' | 'medium' | 'high' | undefined {
+    const e = h.route?.effort;
+    if (e === 'auto') return undefined;
+    if (e) return e;
+    if (h.endpoint.kind === 'openai-compatible') return undefined;
+    return ROLE_DEFAULT_EFFORT[h.role] ?? DEFAULT_EFFORT;
+  }
+
+  /**
+   * 发起一次对话调用：默认流式，增量通过回调给出；返回完整结果。
+   * 职责配了备用模型时（25.2）：主模型拒答、被内容审查拦下、或者重试用完还失败，这一次换备用模型再试；
+   * 不是拒答和审查的失败（服务挂了、额度用完）之后 FALLBACK_HOLD_MS 内直接用备用模型，备用也失败再回头试主模型。
+   */
   async run(h: ModelHandle, req: Omit<ChatRequest, 'model'>, ro: RunOptions = {}): Promise<ChatResult> {
+    if (!h.route?.fallback || h.fallback) return this.runOnce(h, req, ro);
+    const key = this.fixKey(h);
+    const holding = (this.hold.get(key) ?? 0) > Date.now();
+    // 平时先用主模型，备用的句柄用到时才建；主模型最近出过错就先用备用
+    const held = holding ? await this.fallbackOf(h) : null;
+    if (holding && !held) this.hold.delete(key);
+    const first = held ?? h;
+    let emitted = false;
+    const tracked: RunOptions = {
+      ...ro,
+      onText: (d) => {
+        emitted = true;
+        ro.onText?.(d);
+      },
+      onReasoning: (d) => {
+        emitted = true;
+        ro.onReasoning?.(d);
+      },
+    };
+    try {
+      return await this.runOnce(first, req, tracked);
+    } catch (err) {
+      if (!(err instanceof ProviderError) || err.aborted || ro.signal?.aborted) throw err;
+      let second: ModelHandle | null;
+      if (held) {
+        this.hold.delete(key);
+        second = h;
+      } else {
+        second = await this.fallbackOf(h);
+        if (!second) throw err;
+        if (!err.reason) this.hold.set(key, Date.now() + FALLBACK_HOLD_MS);
+      }
+      if (emitted) ro.onRestart?.();
+      try {
+        return await this.runOnce(second, req, ro);
+      } catch (err2) {
+        if (!(err2 instanceof ProviderError) || err2.aborted) throw err2;
+        const [p, f] = held ? [err2, err] : [err, err2];
+        const fbModel = held ? held.model : second.model;
+        throw new ProviderError(`${p.message}；备用模型（${fbModel}）也失败了：${f.message}`, {
+          status: err2.status,
+          body: err2.body,
+          retryable: err2.retryable,
+          reason: err2.reason,
+          cause: err2,
+        });
+      }
+    }
+  }
+
+  /** 最近一次 run 实际是哪个模型给出的结果（用了备用模型时是备用的句柄），算花费、显示模型名用。 */
+  servedBy(h: ModelHandle): ModelHandle {
+    return this.states.get(h)?.served ?? h;
+  }
+
+  private async runOnce(h: ModelHandle, req: Omit<ChatRequest, 'model'>, ro: RunOptions): Promise<ChatResult> {
     const full: ChatRequest = {
       ...req,
       model: h.model,
       temperature: req.temperature ?? h.route?.temperature,
       maxTokens: req.maxTokens ?? h.route?.maxTokens,
+      effort: req.effort ?? this.effortFor(h),
     };
     const opts = this.options(h, ro.signal);
     let result: ChatResult;
@@ -501,6 +651,10 @@ export class ModelGateway {
       result = next.value;
     }
     await this.remember(h, result);
+    // 记到主模型的句柄上（备用句柄的 parent 状态里没有 served 字段的意义，按 h 找主句柄）
+    const primary = this.primaryOf.get(h) ?? h;
+    const st = this.states.get(primary);
+    if (st) st.served = h;
     return result;
   }
 
@@ -522,6 +676,8 @@ export class ModelGateway {
           useMaxCompletionTokens: caps.useMaxCompletionTokens || set.has('useMaxCompletionTokens'),
           noTemperature: caps.noTemperature || set.has('noTemperature'),
           streamUsage: caps.streamUsage && !set.has('noStreamUsage'),
+          noCache: caps.noCache || set.has('noCache'),
+          noEffort: caps.noEffort || set.has('noEffort'),
         };
         return { ...e, capabilities: { ...e.capabilities, [h.model]: updated } };
       }),

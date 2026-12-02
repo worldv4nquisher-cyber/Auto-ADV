@@ -5,15 +5,16 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   ComfyImageClient,
   encodeRgbaPng,
+  createTextClient,
   type FetchLike,
-  normalizeBaseURL,
-  OpenAICompatibleClient,
+  normalizeEndpointURL,
   probeCapabilities,
   type StreamEvent,
 } from '@auto-adv/providers';
 import {
   type AppSettings,
   type AssetIndex,
+  GeminiSafety,
   AssetSettings,
   type Capabilities,
   checkComfy,
@@ -325,22 +326,26 @@ export class Engine {
 
   async saveEndpoint(p: SaveEndpointParams): Promise<EndpointView> {
     const id = p.id ?? shortId('ep');
-    const baseURL = normalizeBaseURL(p.baseURL);
+    const current = (await this.settings.get()).endpoints.find((e) => e.id === id);
+    const kind = p.kind ?? current?.kind ?? 'openai-compatible';
+    const baseURL = normalizeEndpointURL(kind, p.baseURL);
     const models = [...new Set(p.models.map((m) => m.trim()).filter(Boolean))];
     const next = await this.settings.update((s) => {
       const existing = s.endpoints.find((e) => e.id === id);
       const endpoint: Endpoint = {
         id,
         name: p.name.trim(),
-        kind: 'openai-compatible',
+        kind,
         baseURL,
         models,
         defaultModel: p.defaultModel && models.includes(p.defaultModel) ? p.defaultModel : models[0],
         headers: p.headers ?? existing?.headers ?? {},
         currency: p.currency,
         pricing: p.pricing,
-        // 换了地址，之前的探测结果就不可信了
-        capabilities: existing && existing.baseURL === baseURL ? existing.capabilities : {},
+        // 换了地址或格式，之前的探测结果就不可信了
+        capabilities: existing && existing.baseURL === baseURL && existing.kind === kind ? existing.capabilities : {},
+        promptCache: p.promptCache ?? existing?.promptCache ?? true,
+        safety: GeminiSafety.parse(p.safety ?? existing?.safety ?? {}),
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
       const endpoints = existing ? s.endpoints.map((e) => (e.id === id ? endpoint : e)) : [...s.endpoints, endpoint];
@@ -357,7 +362,12 @@ export class Engine {
     await this.settings.update((s) => {
       const roles: AppSettings['roles'] = {};
       for (const [role, route] of Object.entries(s.roles)) {
-        if (route && route.endpointId !== id) roles[role as RoleId] = route;
+        if (!route || route.endpointId === id) continue;
+        // 备用模型指向这个接入点：只去掉备用
+        if (route.fallback?.endpointId === id) {
+          const { fallback: _drop, ...rest } = route;
+          roles[role as RoleId] = rest;
+        } else roles[role as RoleId] = route;
       }
       const media = { ...s.media };
       for (const k of MEDIA_ROLE_IDS) if (media[k]?.endpointId === id) delete media[k];
@@ -372,6 +382,18 @@ export class Engine {
       await this.getEndpoint(route.endpointId);
       if (!route.model.trim()) throw new Error('请选择模型');
       route = { ...route, model: route.model.trim() };
+      // 备用模型（25.2）：没选模型就是不要；和主模型一样也没意义
+      const fb = route.fallback;
+      if (fb) {
+        const model = fb.model.trim();
+        if (!model || (fb.endpointId === route.endpointId && model === route.model)) {
+          const { fallback: _drop, ...rest } = route;
+          route = rest;
+        } else {
+          await this.getEndpoint(fb.endpointId);
+          route = { ...route, fallback: { endpointId: fb.endpointId, model } };
+        }
+      }
     }
     await this.settings.update((s) => {
       const roles = { ...s.roles };
@@ -547,17 +569,19 @@ export class Engine {
           onReasoning: (delta) => emit({ type: 'reasoning', delta }),
         },
       );
+      // 用了备用模型时，花费和模型名按备用的算
+      const used = this.gateway.servedBy(h);
       return {
         callId: h.lastCallId(),
         text: result.text,
         reasoning: result.reasoning,
         usage: result.usage,
-        cost: this.gateway.cost(h, result.usage),
-        currency: h.endpoint.currency,
+        cost: this.gateway.cost(used, result.usage),
+        currency: used.endpoint.currency,
         latencyMs: result.latencyMs,
         ttftMs: result.ttftMs,
-        model: result.model ?? h.model,
-        endpointName: h.endpoint.name,
+        model: result.model ?? used.model,
+        endpointName: used.endpoint.name,
       };
     });
   }
@@ -593,7 +617,7 @@ export class Engine {
     const baseURL = p.baseURL ?? endpoint?.baseURL;
     if (!baseURL) throw new Error('请先填写 Base URL');
     const apiKey = p.apiKey || (endpoint ? await this.secrets.get(endpointKeyId(endpoint.id)) : undefined);
-    const client = new OpenAICompatibleClient({
+    const client = createTextClient(p.kind ?? endpoint?.kind ?? 'openai-compatible', {
       baseURL,
       apiKey,
       headers: p.headers ?? endpoint?.headers,

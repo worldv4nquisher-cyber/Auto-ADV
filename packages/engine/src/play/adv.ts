@@ -281,7 +281,7 @@ export async function runAdvBeat(p: AdvBeatInput): Promise<{ draft: EventDraft; 
     .filter(Boolean)
     .join('\n');
   const writer = await gateway.forRole('narrator', 'adv.writer', p.meter);
-  const stream = new ScriptStream({ cast: world.characters });
+  let stream = new ScriptStream({ cast: world.characters });
   const result = await gateway.run(
     writer,
     { messages: advWriterMessages(world, playState, protagonist, p.summary?.text ?? null, recent, instruction, p.expressions) },
@@ -289,6 +289,10 @@ export async function runAdvBeat(p: AdvBeatInput): Promise<{ draft: EventDraft; 
       signal: p.signal,
       onText: (d) => {
         for (const c of stream.push(d)) p.emit({ type: 'seg', ...c });
+      },
+      onRestart: () => {
+        stream = new ScriptStream({ cast: world.characters });
+        p.emit({ type: 'restart' });
       },
     },
   );

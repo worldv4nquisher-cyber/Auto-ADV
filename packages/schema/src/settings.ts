@@ -13,6 +13,8 @@ export const ModelPricing = z.object({
   output: z.number().min(0).default(0),
   /** 命中缓存的输入价格；不填按 input 计。 */
   cachedInput: z.number().min(0).optional(),
+  /** 写入缓存的输入价格（Anthropic 的缓存断点，25.2）；不填按 input 的 1.25 倍计。 */
+  cacheWrite: z.number().min(0).optional(),
 });
 export type ModelPricing = z.infer<typeof ModelPricing>;
 
@@ -34,15 +36,71 @@ export const Capabilities = z.object({
   useMaxCompletionTokens: z.boolean().default(false),
   /** 该模型不接受自定义 temperature。 */
   noTemperature: z.boolean().default(false),
+  /** 接口不认提示词缓存的断点（Anthropic 格式，25.2）。 */
+  noCache: z.boolean().default(false),
+  /** 接口不认思考强度（Anthropic 的 effort、Gemini 的 thinkingConfig、OpenAI 的 reasoning_effort）。 */
+  noEffort: z.boolean().default(false),
   notes: z.array(z.string()).default([]),
 });
 export type Capabilities = z.infer<typeof Capabilities>;
 
-/** 一个 OpenAI 兼容的接入点（OpenAI、DeepSeek、通义千问、Ollama……）。 */
+/** 接入点的类型（25.2）：OpenAI 兼容、Anthropic、Gemini，以及兼容后两种格式的服务。 */
+export const ENDPOINT_KINDS = ['openai-compatible', 'anthropic', 'gemini'] as const;
+export const EndpointKind = z.enum(ENDPOINT_KINDS);
+export type EndpointKind = z.infer<typeof EndpointKind>;
+
+export const ENDPOINT_KIND_LABELS: Record<EndpointKind, { name: string; hint: string; baseURL: string }> = {
+  'openai-compatible': {
+    name: 'OpenAI 兼容',
+    hint: '通常以 /v1 结尾，例如 https://api.deepseek.com/v1',
+    baseURL: 'https://…/v1',
+  },
+  anthropic: {
+    name: 'Anthropic',
+    hint: 'Anthropic 官方是 https://api.anthropic.com；兼容 Anthropic 格式的服务填它给的地址（不带 /v1/messages）',
+    baseURL: 'https://api.anthropic.com',
+  },
+  gemini: {
+    name: 'Gemini',
+    hint: 'Google 官方是 https://generativelanguage.googleapis.com（不带 /v1beta）',
+    baseURL: 'https://generativelanguage.googleapis.com',
+  },
+};
+
+/** Gemini 的四类安全过滤（25.2）。default 是不发，用服务的默认。 */
+export const GEMINI_SAFETY_CATEGORIES = ['harassment', 'hate', 'sexual', 'dangerous'] as const;
+export type GeminiSafetyCategory = (typeof GEMINI_SAFETY_CATEGORIES)[number];
+export const GeminiSafetyThreshold = z.enum(['default', 'off', 'none', 'high', 'medium', 'low']);
+export type GeminiSafetyThreshold = z.infer<typeof GeminiSafetyThreshold>;
+export const GEMINI_SAFETY_LABELS: Record<GeminiSafetyCategory, string> = {
+  harassment: '骚扰',
+  hate: '仇恨言论',
+  sexual: '色情',
+  dangerous: '危险内容',
+};
+export const GEMINI_THRESHOLD_LABELS: Record<GeminiSafetyThreshold, string> = {
+  default: '服务默认',
+  off: '关闭过滤',
+  none: '不拦（只标出）',
+  high: '只拦高风险',
+  medium: '拦中等以上',
+  low: '拦低风险以上',
+};
+export const GeminiSafety = z
+  .object({
+    harassment: GeminiSafetyThreshold.catch('none').default('none'),
+    hate: GeminiSafetyThreshold.catch('none').default('none'),
+    sexual: GeminiSafetyThreshold.catch('none').default('none'),
+    dangerous: GeminiSafetyThreshold.catch('none').default('none'),
+  })
+  .prefault({});
+export type GeminiSafety = z.infer<typeof GeminiSafety>;
+
+/** 一个模型接入点：OpenAI 兼容（OpenAI、DeepSeek、通义千问、Ollama……）、Anthropic 或 Gemini（25.2）。 */
 export const Endpoint = z.object({
   id: z.string(),
   name: z.string().min(1),
-  kind: z.literal('openai-compatible').default('openai-compatible'),
+  kind: EndpointKind.catch('openai-compatible').default('openai-compatible'),
   baseURL: z.url(),
   /** 模型列表：手填或从 /models 拉取。 */
   models: z.array(z.string()).default([]),
@@ -52,6 +110,10 @@ export const Endpoint = z.object({
   currency: z.enum(['USD', 'CNY']).default('USD'),
   pricing: z.record(z.string(), ModelPricing).default({}),
   capabilities: z.record(z.string(), Capabilities).default({}),
+  /** Anthropic 格式：在提示词的稳定部分打缓存断点（25.2）。 */
+  promptCache: z.boolean().default(true),
+  /** Gemini 格式：四类安全过滤（25.2）。故事里有冲突、打斗、悲剧，默认都调到"不拦"。 */
+  safety: GeminiSafety,
   createdAt: z.string(),
 });
 export type Endpoint = z.infer<typeof Endpoint>;
@@ -72,11 +134,30 @@ export const ROLE_LABELS: Record<RoleId, { name: string; hint: string }> = {
   reader: { name: '读原作', hint: '读原作库里的长篇，抽人物、事件和台词；调用次数多，建议用便宜、上下文长的模型' },
 };
 
+/** 思考强度（25.2）：auto 不发，用模型自己的默认。 */
+export const Effort = z.enum(['auto', 'low', 'medium', 'high']);
+export type Effort = z.infer<typeof Effort>;
+export const EFFORT_LABELS: Record<Effort, string> = { auto: '模型默认', low: '低', medium: '中', high: '高' };
+
+/** 职责没设思考强度时用的（Anthropic、Gemini 格式；OpenAI 兼容格式只在设了时才发）。 */
+export const ROLE_DEFAULT_EFFORT: Record<string, Exclude<Effort, 'auto'>> = {
+  director: 'medium',
+  worldgen: 'medium',
+};
+export const DEFAULT_EFFORT: Exclude<Effort, 'auto'> = 'low';
+
+/** 备用模型（25.2）：主模型拒答、被内容审查拦下、或者重试用完还失败时，这一次换它再试。 */
+export const FallbackRoute = z.object({ endpointId: z.string(), model: z.string() });
+export type FallbackRoute = z.infer<typeof FallbackRoute>;
+
 export const RoleRoute = z.object({
   endpointId: z.string(),
   model: z.string(),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().positive().optional(),
+  /** 思考强度（25.2）；不写用 ROLE_DEFAULT_EFFORT。 */
+  effort: Effort.optional().catch(undefined),
+  fallback: FallbackRoute.optional().catch(undefined),
 });
 export type RoleRoute = z.infer<typeof RoleRoute>;
 

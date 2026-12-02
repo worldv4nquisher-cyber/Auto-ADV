@@ -73,6 +73,14 @@ export interface MockServerOptions {
   jobPolls?: number;
   /** 假的 ComfyUI（/prompt、/history）：查询几次之后才画完，默认 1。 */
   comfyPolls?: number;
+  /** 最后一条用户消息含有这段文字时，模拟拒答或内容审查（OpenAI 是 content_filter，Anthropic 是 refusal，Gemini 是 SAFETY）。 */
+  blockIf?: string;
+  /** 模拟不认思考强度的服务：带了 reasoning_effort / output_config.effort / thinkingConfig 就返回 400。 */
+  noEffort?: boolean;
+  /** 模拟不认缓存断点的 Anthropic 兼容服务：带了 cache_control 就返回 400。 */
+  noCache?: boolean;
+  /** 模拟不认 temperature 的 Anthropic 官方新版接口：带了就返回 400。 */
+  noTemperature?: boolean;
   /** 绑定的主机，默认 127.0.0.1。 */
   host?: string;
   port?: number;
@@ -81,8 +89,12 @@ export interface MockServerOptions {
 export interface MockServer {
   /** 形如 http://127.0.0.1:12345/v1 */
   baseURL: string;
-  /** 收到的所有对话请求体。 */
+  /** 不带 /v1 的根地址，Anthropic、Gemini 格式用它（填 baseURL 也行，客户端会去掉 /v1）。 */
+  rootURL: string;
+  /** 收到的所有对话请求体（三种格式都在这里，原样保存）。 */
   requests: Record<string, unknown>[];
+  /** 每个对话请求的格式和鉴权头，和 requests 一一对应。 */
+  requestMeta: { format: 'openai' | 'anthropic' | 'gemini'; auth: string | null; path: string }[];
   /** 收到的所有图像请求体（改图请求带 edit: true 和参考图的字节数 imageBytes）。 */
   imageRequests: Record<string, unknown>[];
   /** 收到的抠图请求（/api/remove）。 */
@@ -242,12 +254,234 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
   let imageCount = 0;
   let badFraming = 0;
 
+  const requestMeta: MockServer['requestMeta'] = [];
+  /** Anthropic 格式的缓存：见过的系统提示（第一次算写入，之后算命中）。 */
+  const cachedSystems = new Set<string>();
+
+  /** 三种格式共用的回复逻辑：先认工具调用，再自定义回复、故事模型、结构化输出，最后默认回复。 */
+  const compose = (
+    messages: WireMessage[],
+    body: Record<string, unknown>,
+    wantsTool: boolean,
+    structured: 'schema' | 'object' | null,
+  ) => {
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const info: MockRequestInfo = { messages, schemaName: schemaNameOf(body, messages), count: chatCount };
+    const custom = opts.reply?.(lastUser, info) ?? (opts.story ? storyReply(info) : undefined);
+    let text = '';
+    let toolCall: { id: string; name: string; arguments: string } | null = null;
+    if (wantsTool) {
+      toolCall = { id: 'call_mock_1', name: 'get_weather', arguments: JSON.stringify({ city: '北京' }) };
+    } else if (custom !== undefined) {
+      text = custom;
+    } else if (structured === 'schema' && opts.jsonSchema) {
+      text = JSON.stringify({ answer: '2' });
+    } else if (structured === 'object' && opts.jsonObject) {
+      text = JSON.stringify({ answer: '2' });
+    } else {
+      text = defaultReply(lastUser);
+    }
+    let reasoning = opts.reasoning ?? '';
+    if (opts.thinkInContent && !toolCall) {
+      text = `<think>${reasoning || '先想一想。'}</think>\n\n${text}`;
+      reasoning = '';
+    }
+    const blocked = !!opts.blockIf && lastUser.includes(opts.blockIf);
+    // 拦下的请求不占模拟剧情的计数：测拒答时不打乱后面按计数轮换的剧情（导演的时间、换地点、CG 等）
+    if (blocked) chatCount--;
+    const promptTokens = messages.reduce((n, m) => n + [...String(m.content)].length, 0);
+    return { text, reasoning, toolCall, blocked, promptTokens };
+  };
+
+  const readJson = async (req: http.IncomingMessage) => {
+    let raw = '';
+    for await (const part of req) raw += part;
+    return JSON.parse(raw || '{}') as Record<string, unknown>;
+  };
+
+  const blockText = (content: unknown): string =>
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content
+            .map((b: Record<string, unknown>) =>
+              b.type === 'text' ? String(b.text ?? '') : b.type === 'tool_result' ? String(b.content ?? '') : '',
+            )
+            .join('')
+        : '';
+
+  /** Anthropic 格式：POST /v1/messages（流式事件和官方一样带 event: 行）。 */
+  const handleAnthropic = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const body = await readJson(req);
+    requests.push(body);
+    requestMeta.push({ format: 'anthropic', auth: String(req.headers['x-api-key'] ?? req.headers.authorization ?? '') || null, path: '/v1/messages' });
+    chatCount++;
+    const bad = (message: string) => sendJson(res, 400, { type: 'error', error: { type: 'invalid_request_error', message } });
+    if (opts.failFirst && chatCount <= opts.failFirst) {
+      return sendJson(res, 429, { type: 'error', error: { type: 'rate_limit_error', message: 'Rate limit reached' } }, { 'retry-after': '0' });
+    }
+    const oc = (body.output_config ?? {}) as { effort?: string; format?: { type?: string } };
+    const system = (Array.isArray(body.system) ? body.system : body.system ? [{ type: 'text', text: body.system }] : []) as Record<string, unknown>[];
+    const hasCache = !!body.cache_control || system.some((b) => b.cache_control);
+    if (opts.noCache && hasCache) return bad('cache_control: Extra inputs are not permitted');
+    if (opts.noEffort && oc.effort) return bad('output_config.effort: Extra inputs are not permitted');
+    if (opts.noTemperature && body.temperature !== undefined) return bad('temperature: Extra inputs are not permitted');
+    if (oc.format && !opts.jsonSchema) return bad('output_config.format: json_schema is not supported');
+    if (typeof body.max_tokens !== 'number') return bad('max_tokens: Field required');
+    const turns = (body.messages as { role: string; content: unknown }[]) ?? [];
+    if (turns[0]?.role !== 'user') return bad('messages: first message must use the "user" role');
+    for (let i = 1; i < turns.length; i++) {
+      if (turns[i]!.role === turns[i - 1]!.role) return bad('messages: roles must alternate between "user" and "assistant"');
+    }
+    if (turns[turns.length - 1]?.role === 'assistant') return bad('This model does not support assistant message prefill.');
+    const systemText = system.map((b) => String(b.text ?? '')).join('\n\n');
+    const messages: WireMessage[] = [
+      ...(systemText ? [{ role: 'system', content: systemText }] : []),
+      ...turns.map((t) => ({ role: t.role, content: blockText(t.content) })),
+    ];
+    const wantsTool = !!opts.tools && Array.isArray(body.tools) && body.tools.length > 0;
+    // 没有原生 JSON 模式：客户端把"只输出 JSON"写进系统提示，模拟模型照做
+    const r = compose(messages, body, wantsTool, oc.format ? 'schema' : systemText.includes('只输出一个 JSON 对象') ? 'object' : null);
+    // 缓存：系统提示第一次见算写入，之后算命中；其余算普通输入
+    const sysTokens = [...systemText].length;
+    let cacheWrite = 0;
+    let cacheRead = 0;
+    if (hasCache && sysTokens) {
+      if (cachedSystems.has(systemText)) cacheRead = sysTokens;
+      else {
+        cachedSystems.add(systemText);
+        cacheWrite = sysTokens;
+      }
+    }
+    const usageIn = {
+      input_tokens: r.promptTokens - cacheRead - cacheWrite,
+      cache_creation_input_tokens: cacheWrite,
+      cache_read_input_tokens: cacheRead,
+    };
+    const outTokens = [...r.text].length + [...r.reasoning].length + (r.toolCall ? 10 : 0);
+    const stop = r.blocked ? 'refusal' : r.toolCall ? 'tool_use' : 'end_turn';
+    // 拒答常常是写了几个字之后才停下（流式的安全分类器），模拟这种情况
+    const text = r.blocked ? [...r.text].slice(0, 4).join('') : r.text;
+    const model = String(body.model ?? 'mock-chat');
+    const content: Record<string, unknown>[] = [];
+    if (r.reasoning) content.push({ type: 'thinking', thinking: r.reasoning, signature: 'mock' });
+    if (text) content.push({ type: 'text', text });
+    if (r.toolCall) content.push({ type: 'tool_use', id: r.toolCall.id, name: r.toolCall.name, input: JSON.parse(r.toolCall.arguments) });
+    const message = {
+      id: `msg_mock_${chatCount}`, type: 'message', role: 'assistant', model, content,
+      stop_reason: stop, stop_sequence: null, usage: { ...usageIn, output_tokens: outTokens },
+    };
+    if (!body.stream) return sendJson(res, 200, message);
+
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+    const send = async (type: string, payload: Record<string, unknown>) => {
+      res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`);
+      if (opts.chunkDelayMs) await sleep(opts.chunkDelayMs);
+    };
+    await send('message_start', { message: { ...message, content: [], stop_reason: null, usage: { ...usageIn, output_tokens: 1 } } });
+    let index = 0;
+    if (r.reasoning) {
+      await send('content_block_start', { index, content_block: { type: 'thinking', thinking: '', signature: '' } });
+      for (const piece of chunk(r.reasoning, 3)) await send('content_block_delta', { index, delta: { type: 'thinking_delta', thinking: piece } });
+      await send('content_block_stop', { index });
+      index++;
+    }
+    if (text) {
+      await send('content_block_start', { index, content_block: { type: 'text', text: '' } });
+      for (const piece of chunk(text, Math.max(2, Math.ceil([...text].length / 200)))) {
+        await send('content_block_delta', { index, delta: { type: 'text_delta', text: piece } });
+      }
+      await send('content_block_stop', { index });
+      index++;
+    }
+    if (r.toolCall) {
+      await send('content_block_start', { index, content_block: { type: 'tool_use', id: r.toolCall.id, name: r.toolCall.name, input: {} } });
+      for (const piece of chunk(r.toolCall.arguments, 5)) {
+        await send('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: piece } });
+      }
+      await send('content_block_stop', { index });
+    }
+    await send('message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: outTokens } });
+    await send('message_stop', {});
+    res.end();
+  };
+
+  /** Gemini 格式：POST /v1beta/models/{model}:generateContent 和 :streamGenerateContent?alt=sse。 */
+  const handleGemini = async (req: http.IncomingMessage, res: http.ServerResponse, model: string, stream: boolean) => {
+    const body = await readJson(req);
+    requests.push(body);
+    requestMeta.push({ format: 'gemini', auth: String(req.headers['x-goog-api-key'] ?? '') || null, path: req.url ?? '' });
+    chatCount++;
+    const bad = (message: string) => sendJson(res, 400, { error: { code: 400, message, status: 'INVALID_ARGUMENT' } });
+    if (opts.failFirst && chatCount <= opts.failFirst) {
+      return sendJson(res, 429, { error: { code: 429, message: 'Resource has been exhausted', status: 'RESOURCE_EXHAUSTED' } });
+    }
+    const gen = (body.generationConfig ?? {}) as Record<string, unknown>;
+    if (opts.noEffort && gen.thinkingConfig) return bad('Thinking is not supported for this model.');
+    if (gen.responseJsonSchema && !opts.jsonSchema) return bad('Invalid JSON payload: response_json_schema is not supported');
+    const contents = (body.contents as { role: string; parts: Record<string, unknown>[] }[]) ?? [];
+    const sys = (body.systemInstruction as { parts?: { text?: string }[] } | undefined)?.parts?.map((p) => p.text ?? '').join('') ?? '';
+    const messages: WireMessage[] = [
+      ...(sys ? [{ role: 'system', content: sys }] : []),
+      ...contents.map((c) => ({
+        role: c.role === 'model' ? 'assistant' : 'user',
+        content: c.parts.map((p) => (typeof p.text === 'string' ? p.text : '')).join(''),
+      })),
+    ];
+    const wantsTool = !!opts.tools && Array.isArray(body.tools) && body.tools.length > 0;
+    const structured = gen.responseJsonSchema ? 'schema' : gen.responseMimeType === 'application/json' ? 'object' : null;
+    const r = compose(messages, body, wantsTool, structured);
+    const usageMetadata = {
+      promptTokenCount: r.promptTokens,
+      candidatesTokenCount: [...r.text].length + (r.toolCall ? 10 : 0),
+      thoughtsTokenCount: gen.thinkingConfig ? [...r.reasoning].length || 5 : 0,
+      totalTokenCount: 0,
+    };
+    usageMetadata.totalTokenCount = usageMetadata.promptTokenCount + usageMetadata.candidatesTokenCount + usageMetadata.thoughtsTokenCount;
+    const candidate = (parts: Record<string, unknown>[], finishReason?: string) => ({
+      candidates: [{ content: { role: 'model', parts }, ...(finishReason ? { finishReason } : {}), index: 0 }],
+      modelVersion: model,
+    });
+    if (r.blocked) {
+      const blocked = { candidates: [{ finishReason: 'SAFETY', index: 0, safetyRatings: [{ category: 'HARM_CATEGORY_DANGEROUS_CONTENT', probability: 'HIGH', blocked: true }] }], usageMetadata, modelVersion: model };
+      if (!stream) return sendJson(res, 200, blocked);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      res.write(`data: ${JSON.stringify(blocked)}\r\n\r\n`);
+      return res.end();
+    }
+    const finalParts: Record<string, unknown>[] = r.toolCall
+      ? [{ functionCall: { id: r.toolCall.id, name: r.toolCall.name, args: JSON.parse(r.toolCall.arguments) } }]
+      : [{ text: r.text }];
+    if (!stream) return sendJson(res, 200, { ...candidate(finalParts, 'STOP'), usageMetadata });
+
+    // Gemini 的 SSE 用 \r\n 分隔
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+    const send = async (payload: unknown) => {
+      res.write(`data: ${JSON.stringify(payload)}\r\n\r\n`);
+      if (opts.chunkDelayMs) await sleep(opts.chunkDelayMs);
+    };
+    if (r.toolCall) await send({ ...candidate(finalParts, 'STOP'), usageMetadata });
+    else {
+      const pieces = chunk(r.text, Math.max(2, Math.ceil([...r.text].length / 200)));
+      for (let i = 0; i < pieces.length; i++) {
+        const last = i === pieces.length - 1;
+        await send({ ...candidate([{ text: pieces[i] }], last ? 'STOP' : undefined), ...(last ? { usageMetadata } : {}) });
+      }
+      if (!pieces.length) await send({ ...candidate([{ text: '' }], 'STOP'), usageMetadata });
+    }
+    res.end();
+  };
+
   const server = http.createServer(async (req, res) => {
     try {
       const path = (req.url ?? '').replace(/\?.*$/, '');
       // 本地的 ComfyUI 不要密钥
       const comfyPath = /^\/(object_info|upload\/image|prompt|history|view|queue)(\/|$)/.test(path);
-      if (opts.apiKey && !comfyPath && req.headers.authorization !== `Bearer ${opts.apiKey}`) {
+      const keyOk =
+        req.headers.authorization === `Bearer ${opts.apiKey}` ||
+        req.headers['x-api-key'] === opts.apiKey ||
+        req.headers['x-goog-api-key'] === opts.apiKey;
+      if (opts.apiKey && !comfyPath && !keyOk) {
         return sendJson(res, 401, { error: { message: 'Incorrect API key provided', type: 'invalid_request_error' } });
       }
       if (req.method === 'GET' && path.startsWith('/files/')) {
@@ -550,16 +784,28 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
         return sendJson(res, 200, { created: Math.floor(Date.now() / 1000), data: [item] });
       }
       if (req.method === 'GET' && path === '/v1/models') {
-        return sendJson(res, 200, { object: 'list', data: opts.models.map((id) => ({ id, object: 'model' })) });
+        // OpenAI 和 Anthropic 的模型列表都是 data 数组；has_more 等是 Anthropic 分页用的
+        const data = opts.models.map((id) => ({ id, object: 'model', type: 'model', display_name: id, created_at: '2026-01-01T00:00:00Z' }));
+        return sendJson(res, 200, { object: 'list', data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null });
       }
+      if (req.method === 'POST' && path === '/v1/messages') return await handleAnthropic(req, res);
+      if (req.method === 'GET' && path === '/v1beta/models') {
+        return sendJson(res, 200, {
+          models: [
+            ...opts.models.map((id) => ({ name: `models/${id}`, supportedGenerationMethods: ['generateContent', 'countTokens'] })),
+            { name: 'models/mock-embedding', supportedGenerationMethods: ['embedContent'] },
+          ],
+        });
+      }
+      const gm = /^\/v1beta\/models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(path);
+      if (req.method === 'POST' && gm) return await handleGemini(req, res, decodeURIComponent(gm[1]!), gm[2] === 'streamGenerateContent');
       if (req.method !== 'POST' || path !== '/v1/chat/completions') {
         return sendJson(res, 404, { error: { message: `Not found: ${req.method} ${path}` } });
       }
 
-      let raw = '';
-      for await (const part of req) raw += part;
-      const body = JSON.parse(raw) as Record<string, unknown>;
+      const body = await readJson(req);
       requests.push(body);
+      requestMeta.push({ format: 'openai', auth: req.headers.authorization ?? null, path });
       chatCount++;
 
       if (opts.failFirst && chatCount <= opts.failFirst) {
@@ -576,35 +822,20 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
         return sendJson(res, 400, { error: { message: 'Unrecognized request argument supplied: stream_options' } });
       }
 
-      const messages = (body.messages as WireMessage[]) ?? [];
-      const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
-      const rf = body.response_format as { type?: string } | undefined;
-      const wantsTool = opts.tools && Array.isArray(body.tools) && body.tools.length > 0;
+      if (opts.noEffort && body.reasoning_effort !== undefined) {
+        return sendJson(res, 400, { error: { message: 'Unrecognized request argument supplied: reasoning_effort' } });
+      }
 
-      const info: MockRequestInfo = { messages, schemaName: schemaNameOf(body, messages), count: chatCount };
-      const custom = opts.reply?.(lastUser, info) ?? (opts.story ? storyReply(info) : undefined);
-      let text = '';
-      let toolCall: { id: string; name: string; arguments: string } | null = null;
-      if (wantsTool) {
-        toolCall = { id: 'call_mock_1', name: 'get_weather', arguments: JSON.stringify({ city: '北京' }) };
-      } else if (custom !== undefined) {
-        text = custom;
-      } else if (rf?.type === 'json_schema' && opts.jsonSchema) {
-        text = JSON.stringify({ answer: '2' });
-      } else if (rf?.type === 'json_object' && opts.jsonObject) {
-        text = JSON.stringify({ answer: '2' });
-      } else {
-        text = defaultReply(lastUser);
-      }
-      let reasoning = opts.reasoning ?? '';
-      if (opts.thinkInContent && !toolCall) {
-        text = `<think>${reasoning || '先想一想。'}</think>\n\n${text}`;
-        reasoning = '';
-      }
+      const messages = (body.messages as WireMessage[]) ?? [];
+      const rf = body.response_format as { type?: string } | undefined;
+      const wantsTool = !!opts.tools && Array.isArray(body.tools) && body.tools.length > 0;
+      const structured = rf?.type === 'json_schema' ? 'schema' : rf?.type === 'json_object' ? 'object' : null;
+      const composed = compose(messages, body, wantsTool, structured);
+      const { toolCall, reasoning } = composed;
+      const text = composed.blocked ? '' : composed.text;
       const model = String(body.model ?? 'mock-chat');
-      const promptTokens = messages.reduce((s, m) => s + [...String(m.content)].length, 0);
       const usage = {
-        prompt_tokens: promptTokens,
+        prompt_tokens: composed.promptTokens,
         completion_tokens: [...text].length + [...reasoning].length + (toolCall ? 10 : 0),
         total_tokens: 0,
         prompt_tokens_details: { cached_tokens: 0 },
@@ -612,7 +843,7 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
         ...(reasoning ? { completion_tokens_details: { reasoning_tokens: [...reasoning].length } } : {}),
       };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-      const finish = toolCall ? 'tool_calls' : 'stop';
+      const finish = composed.blocked ? 'content_filter' : toolCall ? 'tool_calls' : 'stop';
 
       if (!body.stream) {
         const message: Record<string, unknown> = { role: 'assistant', content: toolCall ? null : text };
@@ -678,7 +909,9 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
   const { port } = server.address() as AddressInfo;
   return {
     baseURL: `http://${opts.host ?? '127.0.0.1'}:${port}/v1`,
+    rootURL: `http://${opts.host ?? '127.0.0.1'}:${port}`,
     requests,
+    requestMeta,
     imageRequests,
     cutoutRequests,
     musicRequests,

@@ -139,12 +139,18 @@ export interface SaveEndpointParams {
   /** 不填表示新建。 */
   id?: string;
   name: string;
+  /** 接口格式（25.2）；不填是 OpenAI 兼容。 */
+  kind?: Endpoint['kind'];
   baseURL: string;
   models: string[];
   defaultModel?: string;
   headers?: Record<string, string>;
   currency: Endpoint['currency'];
   pricing: Endpoint['pricing'];
+  /** Anthropic 格式：打提示词缓存断点；不填保持原样（新建默认开）。 */
+  promptCache?: boolean;
+  /** Gemini 格式：安全过滤；不填保持原样（新建默认都是"不拦"）。 */
+  safety?: Endpoint['safety'];
   /** undefined：保持不变；null：删除；字符串：设置为新值。 */
   apiKey?: string | null;
 }
@@ -364,6 +370,8 @@ export type AssetsControl = 'pause' | 'resume' | 'raiseCap' | 'redrawStale' | 'c
 export interface FetchModelsParams {
   /** 已保存的接入点；和下面的字段同时给时，下面的字段优先（用于编辑中尚未保存的表单）。 */
   endpointId?: string;
+  /** 接口格式；不填用已保存接入点的，再没有就是 OpenAI 兼容。 */
+  kind?: Endpoint['kind'];
   baseURL?: string;
   apiKey?: string;
   headers?: Record<string, string>;
@@ -423,6 +431,10 @@ export interface CallSummary {
   preview: string;
   /** 记在哪个世界名下（20.8）；测试、调试台这类为 null。 */
   worldId: string | null;
+  /** 写入缓存的输入 token（Anthropic 的缓存断点，25.2）。 */
+  cacheWriteTokens: number;
+  /** 主模型失败后换了备用模型（25.2）。 */
+  fallback: boolean;
 }
 
 export interface CallDetail extends CallSummary {
@@ -1409,6 +1421,8 @@ export type ObserverChunk =
   | { type: 'phase'; phase: 'arc' | 'director' | 'narrator' | 'actor' | 'writer' | 'memory'; name?: string }
   /** 正在生成的这一拍第 index 段的最新内容。 */
   | { type: 'seg'; index: number; seg: Segment }
+  /** 主模型写到一半失败，换备用模型从头重写这一拍（25.2）：丢掉已经流出来的段落。 */
+  | { type: 'restart' }
   /** 一拍完成（或有其他事件写进了树，比如导演指令）。 */
   | { type: 'event'; event: PathEvent };
 
@@ -1417,7 +1431,9 @@ export type PlayChunk =
   /** 已保存的玩家输入。 */
   | { type: 'player'; event: PathEvent }
   /** 第 index 段的最新内容（流式更新，同一段会多次出现）。 */
-  | { type: 'seg'; index: number; seg: Segment };
+  | { type: 'seg'; index: number; seg: Segment }
+  /** 主模型写到一半失败，换备用模型从头重写（25.2）：丢掉已经流出来的段落。 */
+  | { type: 'restart' };
 
 export type EngineContract = {
   ping: Unary<void, PingResult>;

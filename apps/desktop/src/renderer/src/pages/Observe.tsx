@@ -172,6 +172,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
       if (c.type === 'status') setStatus(c.status);
       else if (c.type === 'beat-start') setLive({ phase: null, segs: [] });
       else if (c.type === 'phase') setLive((l) => ({ segs: l?.segs ?? [], phase: c.phase, name: c.name }));
+      else if (c.type === 'restart') setLive((l) => (l ? { ...l, segs: [] } : l));
       else if (c.type === 'seg') {
         setLive((l) => {
           const segs = [...(l?.segs ?? [])];
@@ -337,6 +338,10 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
         'send',
         { ...ref, text },
         (c) => {
+          if (c.type === 'restart') {
+            setBusy((b) => (b?.kind === 'send' ? { ...b, segs: [] } : b));
+            return;
+          }
           if (c.type !== 'seg') return;
           setBusy((b) => {
             if (b?.kind !== 'send') return b;

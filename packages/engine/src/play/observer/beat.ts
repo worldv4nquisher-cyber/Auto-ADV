@@ -254,7 +254,7 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
   if (settings.strategy === 'merged') {
     p.emit({ type: 'phase', phase: 'writer' });
     const h = await gateway.forRole('narrator', 'observer.writer', p.meter);
-    const stream = new ScriptStream({ cast: world.characters });
+    let stream = new ScriptStream({ cast: world.characters });
     const result = await gateway.run(
       h,
       { messages: writerMessages(world, playState, p.summary?.text ?? null, p.summary?.characters ?? {}, recent, instruction, pName, p.expressions) },
@@ -262,6 +262,10 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
         signal: p.signal,
         onText: (d) => {
           for (const c of stream.push(d)) p.emit({ type: 'seg', ...c });
+        },
+        onRestart: () => {
+          stream = new ScriptStream({ cast: world.characters });
+          p.emit({ type: 'restart' });
         },
       },
     );
@@ -336,6 +340,10 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
             acc += d;
             const t = cleanActorLine(acc, me);
             if (t) p.emit({ type: 'seg', index, seg: { kind: 'line', characterId: me.id, name: me.name, text: t } });
+          },
+          // 换备用模型重写这句台词：从头累积，同一段会被新内容覆盖
+          onRestart: () => {
+            acc = '';
           },
         },
       );

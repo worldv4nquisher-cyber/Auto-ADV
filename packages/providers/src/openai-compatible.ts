@@ -1,4 +1,5 @@
 import { estimateMessagesTokens, estimateTokens } from './estimate.ts';
+import type { TextClient } from './text-client.ts';
 import type {
   ChatMessage,
   ChatRequest,
@@ -19,6 +20,8 @@ export class ProviderError extends Error {
   readonly retryable: boolean;
   readonly aborted: boolean;
   readonly retryAfterMs: number | null;
+  /** 模型拒答（Anthropic 的 refusal）或者被内容审查拦下（Gemini 的安全过滤、OpenAI 的 content_filter）。备用模型（25.2）看这个。 */
+  readonly reason: 'refusal' | 'blocked' | null;
 
   constructor(
     message: string,
@@ -28,6 +31,7 @@ export class ProviderError extends Error {
       retryable?: boolean;
       aborted?: boolean;
       retryAfterMs?: number | null;
+      reason?: 'refusal' | 'blocked' | null;
       cause?: unknown;
     } = {},
   ) {
@@ -38,6 +42,7 @@ export class ProviderError extends Error {
     this.retryable = opts.retryable ?? false;
     this.aborted = opts.aborted ?? false;
     this.retryAfterMs = opts.retryAfterMs ?? null;
+    this.reason = opts.reason ?? null;
   }
 }
 
@@ -93,7 +98,7 @@ export function buildRequestBody(req: ChatRequest, opts: RequestOptions, stream:
   }
   const rf = req.responseFormat;
   if (rf && rf.type === 'json_object') body.response_format = { type: 'json_object' };
-  if (rf && rf.type === 'json_schema') {
+  if (rf && rf.type === 'json_schema' && !opts.noJsonSchema) {
     body.response_format = {
       type: 'json_schema',
       json_schema: { name: rf.name, schema: rf.schema, strict: rf.strict ?? true },
@@ -113,6 +118,8 @@ export function buildRequestBody(req: ChatRequest, opts: RequestOptions, stream:
   }
   if (req.seed !== undefined) body.seed = req.seed;
   if (req.stop?.length) body.stop = req.stop;
+  // 思考强度只在调用方给了时才发（OpenAI 的推理模型、DeepSeek 等认 reasoning_effort，不认的服务自动去掉）
+  if (req.effort && !opts.noEffort) body.reasoning_effort = req.effort;
   if (stream) {
     body.stream = true;
     if (opts.streamUsage !== false) body.stream_options = { include_usage: true };
@@ -139,10 +146,12 @@ export function detectParamFix(
     return 'noTemperature';
   }
   if (stream && opts.streamUsage !== false && t.includes('stream_options')) return 'noStreamUsage';
+  if (!opts.noEffort && t.includes('reasoning_effort')) return 'noEffort';
   return null;
 }
 
-function applyFix(opts: RequestOptions, fix: ParamFix): RequestOptions {
+/** 按修正项改请求参数（各种接口共用）。 */
+export function applyFix(opts: RequestOptions, fix: ParamFix): RequestOptions {
   switch (fix) {
     case 'useMaxCompletionTokens':
       return { ...opts, useMaxCompletionTokens: true };
@@ -150,10 +159,17 @@ function applyFix(opts: RequestOptions, fix: ParamFix): RequestOptions {
       return { ...opts, noTemperature: true };
     case 'noStreamUsage':
       return { ...opts, streamUsage: false };
+    case 'noCache':
+      return { ...opts, noCache: true };
+    case 'noEffort':
+      return { ...opts, noEffort: true };
+    case 'noJsonSchema':
+      return { ...opts, noJsonSchema: true };
   }
 }
 
-function serverMessage(bodyText: string): string {
+/** 从错误响应里取出服务给的说明（各种接口的错误格式都试一下）。 */
+export function serverMessage(bodyText: string): string {
   try {
     const json = JSON.parse(bodyText) as { error?: { message?: string } | string; message?: string };
     if (typeof json.error === 'string') return json.error;
@@ -194,11 +210,11 @@ export function parseRetryAfter(res: Response): number | null {
   return null;
 }
 
-function abortedError(): ProviderError {
+export function abortedError(): ProviderError {
   return new ProviderError('已取消', { aborted: true });
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortedError());
     const timer = setTimeout(() => {
@@ -250,8 +266,8 @@ function contentToText(content: unknown): string {
   return '';
 }
 
-/** 逐行读取 SSE，每个 data 行单独产出（OpenAI 风格的服务都不会把一个 JSON 拆成多行）。 */
-async function* readSSE(
+/** 逐行读取 SSE，每个 data 行单独产出（OpenAI、Gemini 都不会把一个 JSON 拆成多行）。 */
+export async function* readSSE(
   body: ReadableStream<Uint8Array>,
   idleMs: number,
   signal?: AbortSignal,
@@ -284,7 +300,7 @@ async function* readSSE(
   }
 }
 
-function readWithTimeout<T>(
+export function readWithTimeout<T>(
   reader: ReadableStreamDefaultReader<T>,
   ms: number,
   signal?: AbortSignal,
@@ -313,8 +329,15 @@ interface ToolAcc {
   arguments: string;
 }
 
+/** 被内容审查拦下（OpenAI 兼容接口的 finish_reason 是 content_filter，又没有正文）。 */
+function contentFiltered(result: ChatResult): ProviderError | null {
+  if (result.finishReason !== 'content_filter' || result.text.trim() || result.toolCalls.length) return null;
+  return new ProviderError('服务的内容审查拦下了这次输出（content_filter）', { reason: 'blocked' });
+}
+
 /** OpenAI 兼容接口的客户端。直接基于 fetch，方便完整记录请求与响应、逐项探测能力。 */
-export class OpenAICompatibleClient {
+export class OpenAICompatibleClient implements TextClient {
+  readonly kind = 'openai-compatible' as const;
   readonly baseURL: string;
   private readonly apiKey: string | undefined;
   private readonly headers: Record<string, string>;
@@ -441,6 +464,8 @@ export class OpenAICompatibleClient {
           throw new ProviderError(`接口返回的不是 JSON：${text.slice(0, 200)}`, { status: res.status, body: text });
         }
         const result = this.parseCompletion(json, req, startedAt, fixes);
+        const filtered = contentFiltered(result);
+        if (filtered) throw filtered;
         this.emit({
           kind: 'chat', url, request: body, status: 'ok', httpStatus, result, partialText: '',
           error: null, startedAt, latencyMs: result.latencyMs, ttftMs: null, attempt,
@@ -644,6 +669,8 @@ export class OpenAICompatibleClient {
 
     for (const [i, t] of tools) if (!t.id) t.id = `call_${i}`;
     const result = partialResult();
+    const filtered = contentFiltered(result);
+    if (filtered) throw fail(filtered);
     settled = true;
     this.emit({
       kind: 'chat_stream', url, request: body, status: 'ok', httpStatus, result, partialText: '',

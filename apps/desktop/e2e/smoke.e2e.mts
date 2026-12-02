@@ -98,7 +98,9 @@ async function until(cond: () => boolean, what: string, timeout = 20_000) {
 }
 
 const dataDir = await mkdtemp(path.join(os.tmpdir(), 'auto-adv-e2e-'));
-const server = await startMockServer({ apiKey: API_KEY, chunkDelayMs: 15, reasoning: '先想一下场景和人物。' });
+const server = await startMockServer({ apiKey: API_KEY, chunkDelayMs: 15, reasoning: '先想一下场景和人物。', blockIf: '【拒答测试】' });
+/** 第二个模拟服务，用 Anthropic 格式接，当备用模型（25.2）。 */
+const backupServer = await startMockServer({ apiKey: API_KEY, chunkDelayMs: 5 });
 const packaged = process.env.E2E_APP_PATH;
 const executablePath = packaged
   ? path.resolve(packaged)
@@ -193,6 +195,44 @@ try {
   const encrypted = !secretsFile.includes(API_KEY);
   step(`密钥保存方式：${encrypted ? '系统加密' : '明文（当前系统不支持加密）'}`);
   if (process.platform === 'win32') assert.ok(encrypted, 'Windows 上密钥必须加密保存');
+
+  // ── Anthropic 格式的接入点，当「默认」职责的备用模型（25.2）
+  await page.click('[data-nav="settings"]');
+  await page.click('button:has-text("模型接入")');
+  await page.click('[data-testid="add-endpoint"]');
+  await page.selectOption('[data-testid="preset"]', 'anthropic');
+  assert.equal(await page.inputValue('[data-testid="endpoint-kind"]'), 'anthropic');
+  await page.waitForSelector('[data-testid="endpoint-prompt-cache"][aria-checked="true"]');
+  await page.fill('input[name="name"]', '备用 Anthropic');
+  await page.fill('input[name="baseURL"]', `${backupServer.rootURL}/v1/messages`);
+  await page.fill('input[name="apiKey"]', API_KEY);
+  await page.click('[data-testid="fetch-models"]');
+  await page.click('button:has-text("＋ mock-chat")');
+  await page.waitForSelector('text=缓存写入');
+  await page.click('[data-testid="save-endpoint"]');
+  await page.waitForSelector('text=Anthropic 格式');
+  const savedAnthropic = (await page.textContent('body')) ?? '';
+  assert.ok(savedAnthropic.includes(backupServer.rootURL) && !savedAnthropic.includes(`${backupServer.rootURL}/v1/messages`), '地址应去掉 /v1/messages');
+  await page.click('button:has-text("职责路由")');
+  await page.click('[data-testid="role-more-default"]');
+  assert.ok((await page.textContent('[data-testid="role-effort-default"]'))?.includes('默认（不发）'), 'OpenAI 兼容格式默认不发思考强度');
+  const backupId = await page.$eval('[data-testid="role-fallback-endpoint-default"] option:nth-child(3)', (o) => (o as HTMLOptionElement).value);
+  await page.selectOption('[data-testid="role-fallback-endpoint-default"]', backupId);
+  await page.click('[data-testid="role-save-default"]');
+  await page.waitForSelector('text=已保存「默认」');
+  await page.click('[data-testid="role-more-default"]');
+  await page.waitForSelector('[data-testid="role-row-default"] >> text=备用：mock-chat');
+  await shot(page, '06b-fallback-role');
+
+  // 主模型被内容审查拦下：这一次换备用模型，调试台显示的是备用的接入点
+  await page.click('[data-nav="playground"]');
+  await page.fill('[data-testid="pg-input"]', '【拒答测试】写一段雨夜');
+  await page.click('[data-testid="pg-send"]');
+  await page.waitForSelector('[data-testid="pg-meta"] >> text=备用 Anthropic', { timeout: 20_000 });
+  assert.equal(backupServer.requestMeta[0]?.format, 'anthropic');
+  await page.click('[data-nav="logs"]');
+  await page.waitForSelector('[data-testid="logs-table"] [data-testid="call-fallback"]');
+  step('Anthropic 格式的接入点当备用模型：主模型被拦下后自动换备用，日志里标着「备用」');
 
   // ── 一键创世
   await page.click('[data-nav="home"]');
@@ -2636,5 +2676,6 @@ try {
 } finally {
   await app.close();
   await server.close();
+  await backupServer.close();
   await rm(dataDir, { recursive: true, force: true });
 }

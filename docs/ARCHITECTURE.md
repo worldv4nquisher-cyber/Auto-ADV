@@ -3072,7 +3072,7 @@ M7 做：
 
 **Anthropic**：
 
-- 用官方的 TypeScript SDK（`@anthropic-ai/sdk`，MIT）：把 Electron 的 `net.fetch` 交给它（走系统代理），Base URL、密钥、额外请求头照接入点的设置；
+- 用官方的 TypeScript SDK（`@anthropic-ai/sdk`，Apache-2.0）：把 Electron 的 `net.fetch` 交给它（走系统代理），Base URL、密钥、额外请求头照接入点的设置；
 - 系统提示词单独放，连续的同一角色的消息合并；
 - **缓存**：我们的提示词本来就按"越稳定越靠前"拼（7.7），在稳定部分的末尾打缓存断点（最多 4 个：职责指令和世界设定之后、文风和角色卡之后、前情提要之后、最后一条消息之前）。用量里缓存写入和缓存读取分开记，价格表多一项"缓存写入"单价（不填按输入价的 1.25 倍算）。调用日志显示命中了多少；
 - **结构化输出**：模型支持时用 `output_config.format`（JSON Schema），不支持时退到工具调用（`strict`），再不行退到只写在提示词里；
@@ -3345,3 +3345,56 @@ themes/ rules/ particles/ shaders/ templates/ workflows/ steps/ ……  资源
 5. **插件能不能跑代码**：建议**能，但只在沙盒里**（25.7）：插件能做接口、整理创世结果、写剧本指令，但碰不到你的文件和密钥，联网只能去它声明的地方。另一种是只做不写代码的插件（主题、模板、宏），最安全但能做的少；还有一种是像 Obsidian 那样插件有完全权限，最灵活，但装了一个恶意插件就能读你的文件和密钥，公开发布的软件不建议；
 6. **离屏的事给不给观众看、视频默认生成哪些**：建议观察模式默认插「与此同时」，剧情 ADV 默认藏起来让玩家从剧情里发现；视频默认只生成片头和结局，章节过场用动态过场（25.3、25.6）；
 7. **还有哪些密钥能拿来测**：最后那次真实测试想覆盖 Anthropic 和 Gemini 两种格式。Anthropic 格式可以用 MiniMax 的 Anthropic 兼容地址测（同一个密钥），Gemini 需要一个 Gemini 的密钥；另外你的 MiniMax 套餐能不能生成视频（海螺），能的话视频职责加一个内置的 MiniMax 接口，不能就只留自定义和 ComfyUI。没有的话按"不加没有密钥能测的服务商"的原则，只做接口格式、靠模拟服务测。
+
+## 26. M7 实现备注
+
+### 26.1 第 1 步：Anthropic、Gemini 原生接口和备用模型
+
+**统一的文本接口**（`providers/src/text-client.ts`）：`TextClient` 有 `chat`、`chatStream`、`listModels` 和 `kind`、`baseURL`；`createTextClient(kind, cfg)` 按接入点类型建。`OpenAICompatibleClient` 原样实现这个接口，另外两种是新写的。能力探测（`probeCapabilities`）、网关、命令行都只认 `TextClient`。三种接口共用的东西：
+
+- `toTurns()`：把 OpenAI 风格的消息整理成"系统提示 + 交替的 user / assistant"。开头连续的 system 进系统提示；中途的 system 变成一段"（系统提示）…"的用户消息（保持顺序，也不打乱缓存前缀）；tool 消息变成 user 一侧的工具结果；相邻同角色合并；第一条不是 user 就在前面补"（开始）"，最后一条是 assistant 就补"继续"（新模型不支持预填）；空文本换成"（空）"；
+- 重试（网络错误、408 / 409 / 429 / 5xx，Anthropic 再加 529）、按 400 的说明自动去掉参数再试一次、`ExchangeRecord` 调用日志，写法和 OpenAI 兼容客户端一样；
+- `ProviderError` 多了 `reason`：`refusal`（Anthropic 拒答）或 `blocked`（Gemini 安全过滤、OpenAI 兼容接口 `finish_reason` 是 `content_filter` 又没有正文）。备用模型看它；
+- 新的自动修正项：`noCache`（不认缓存断点）、`noEffort`（不认思考强度）、`noJsonSchema`（不认这份 schema，退回只写在提示词里）。前两个和以前的一样写回能力（`Capabilities.noCache`、`noEffort`），`noJsonSchema` 只在这次运行里记着（多半是某一份 schema 表达不了，别的 schema 还能用）。
+
+**Anthropic**（`providers/src/anthropic.ts`）：
+
+- 官方 SDK `@anthropic-ai/sdk` 1.9.0。它会自己找凭据（环境变量 `ANTHROPIC_API_KEY`、本机的配置文件），所以：子类把 `_shouldResolveDefaultCredentials()` 改成 false；`apiKey` 明确传（没填就传 `null`，同时把 `Authorization` 头设成 `null`，SDK 就不再找别的）；`authToken`、`webhookKey` 也传 `null`；`logLevel: 'off'`、`openTelemetry: false`；`maxRetries: 0`（重试用我们自己的）；`fetch` 用传进来的（桌面端是 Electron 的 `net.fetch`）。测试里专门在环境变量放了一个假密钥，确认请求里不会带出去；
+- SDK 发 `Authorization: Bearer`。官方两种都认；兼容 Anthropic 格式的服务多半认 `x-api-key`，所以不是官方地址时两个头都带；
+- 地址：SDK 自己拼 `/v1/messages`，用户贴进来的 `/v1`、`/v1/messages` 去掉；
+- 内部总是流式，`chat()` 也是把流读完再返回（长输出不撞超时，中途断了能整次重试）。SDK 的超时只管等响应头，两个事件之间的空闲超时我们自己包（`timeoutMs`，超时就中止连接）。SDK 的流在中止时直接结束、不抛错，读完以后再看一眼调用方的 `signal`；
+- **缓存**：系统提示的最后一块打 `cache_control`，请求顶层再放一个 `cache_control`（自动缓存，断点跟着最后一条消息往后移）。没按设计稿那样在提示词中间打 4 个断点：我们的提示词是一整段文字拼起来的，拆开要改所有拼提示词的地方，收益和"系统提示 + 自动缓存"差不多。接入点有开关（`promptCache`，默认开），服务不认时自动关；
+- 用量：`input_tokens` 只是没缓存的部分，我们的 `inputTokens` 是三项加起来（没缓存 + 写入 + 命中），另记 `cacheWriteTokens`；计费时写入的部分按"缓存写入"单价（不填按输入价的 1.25 倍）。调用日志多了一列 `cache_write_tokens`（日志库升到第 4 版）；
+- **结构化输出**：`output_config.format`，schema 先过 SDK 的 `transformJSONSchema`（对象一律 `additionalProperties: false`，去掉不支持的约束、写进描述）。有两种表达不了：键名任意的对象（`z.record`，转了以后只能输出空对象）和没有类型的节点（`z.any`），遇到就不发 format，改在系统提示里强调"只输出 JSON"——`generateJson` 本来就会在提示词里写格式、宽松解析、不合格就重试。设计稿里"退到工具调用"没做，这一级没有必要。`json_object` 没有对应的东西，也是系统提示里加一句；
+- **思考强度**：`output_config.effort`。不发 `thinking`（新模型自适应）；
+- **温度**：官方地址从不发 `temperature` / `top_p`（新版接口不收）；兼容服务照发，不认再自动去掉；
+- `stop_reason` 是 `refusal`：报"模型拒绝了这次请求"，`reason: 'refusal'`，不重试（有备用模型就换）；`max_tokens`、`model_context_window_exceeded` 当成 `length`，`tool_use` 当成 `tool_calls`；
+- 模型列表用 SDK 的 `models.list`。设计稿里"顺带拿上下文长度和输出上限填进能力"没做：现在引擎不用这两个数，等用得上再加；
+- 拒答的类别没报（接口返回里没有稳定的字段）。
+
+**Gemini**（`providers/src/gemini.ts`）：看过官方 SDK（`@google/genai`），它带着鉴权库、protobuf、websocket 一串依赖，我们只用三个接口，所以照 REST 自己写：
+
+- `POST /v1beta/models/{模型}:generateContent`、`:streamGenerateContent?alt=sse`（SSE 复用 OpenAI 客户端的 `readSSE`）、`GET /v1beta/models`（翻页，只留支持 `generateContent` 的）。密钥放 `x-goog-api-key`。地址里的 `/v1beta`、`/models/…` 去掉；
+- 系统提示放 `systemInstruction`，助手是 `model`，工具结果是 `functionResponse`（找不到对应调用的名字时空着）；
+- 结构化输出：`responseMimeType: application/json` 加 `responseJsonSchema`；不认 schema 时只留 JSON 模式、提示里强调一句；
+- 思考强度对应 `thinkingConfig`：2.x 的模型用思考预算（低 1024、中 4096、高 16384），之后的用 `thinkingLevel`；
+- 安全设置四类（骚扰、仇恨、色情、危险），每类可选"服务默认 / 关闭过滤 / 不拦 / 只拦高 / 拦中以上 / 拦低以上"，默认都是"不拦"（`BLOCK_NONE`），"服务默认"就不发这一类；
+- 被拦：`promptFeedback.blockReason`，或者 `finishReason` 是 `SAFETY`、`PROHIBITED_CONTENT`、`BLOCKLIST`、`SPII`、`RECITATION`、`IMAGE_SAFETY` 又什么都没给，报清楚是哪一种，`reason: 'blocked'`；
+- 用量：输出 = `candidatesTokenCount` + `thoughtsTokenCount`（思考也算进推理），命中 = `cachedContentTokenCount`；
+- Gemini 3 的工具调用多轮时要把 `thoughtSignature` 原样带回去，我们的 `ToolCall` 没有这个字段。引擎只在能力探测里用工具（一轮），先不管，以后真用多轮工具时再加。
+
+**引擎**：
+
+- `Endpoint` 多了 `kind`（旧数据读进来是 OpenAI 兼容，看不懂的值也当 OpenAI 兼容）、`promptCache`、`safety`。保存接入点时按格式规整地址（`normalizeEndpointURL`），换了地址或格式能力探测结果作废；拉模型列表按格式；
+- `RoleRoute` 多了 `effort`（`auto` / 低 / 中 / 高）和 `fallback`（接入点 + 模型）。网关的 `effortFor()`：设了就用设的，`auto` 不发；没设时 Anthropic、Gemini 格式导演和创世"中"、其余"低"，OpenAI 兼容格式不发（很多服务不认 `reasoning_effort`；设了才发，不认自动去掉）；
+- **备用模型**（`ModelGateway.run`）：职责配了备用时，主模型抛 `ProviderError`（不是取消）就换备用这一次。拒答和审查是这段内容的问题，下一次还先用主模型；别的失败（服务挂了、额度用完、地址或密钥不对）记下主模型 5 分钟内先用备用（`FALLBACK_HOLD_MS`），这段时间里备用也失败再回头试主模型。两边都失败时报"主模型的原因；备用模型（名字）也失败了：备用的原因"。备用的句柄第一次用到时才建，温度、长度、思考强度沿用主模型这一行的设置，计量回调也是同一个（花费按备用的价格和币种算）；`lastCallId()` 指向实际给出结果的那次，`servedBy(h)` 告诉调用方实际是哪个模型（调试台的花费和模型名用它）。调用日志多一列 `fallback`，日志页的模型前面标"备用"；
+- 流到一半失败再换备用，调用方要丢掉已经流出来的字：`RunOptions.onRestart`。观察模式的执笔、ADV 的执笔、自由对话的回复重建分段器并推一个 `restart`（`ObserverChunk`、`PlayChunk` 新加的类型），界面清掉正在显示的段落；演员的台词把累积的字清空。调试台最后用完整结果替换，不用处理；
+- 设置职责时：备用没选模型、或者和主模型一样，就不存；备用的接入点不存在报错。删接入点时，用它当备用的职责只去掉备用；
+- 预设多了 Anthropic、Gemini 和四个 Anthropic 格式的国内服务（MiniMax、DeepSeek、Kimi、智谱，地址是各家文档里给 Claude Code 用的那个）；
+- 自定义接口的图像模板多了"Gemini 原生生图"（`generateContent` 只要图片输出，改图把参考图作为 `inlineData` 放在同一条消息里）。语音和音乐没加：Gemini 的语音返回的是裸 PCM，自定义接口还不会包成 WAV，等有密钥能测时做成内置的。
+
+**界面**：添加接入点先选"接口格式"，Base URL 的提示和占位跟着换；Anthropic 格式有"提示词缓存"开关，价格表多一列"缓存写入"；Gemini 格式有四类安全过滤。接入点卡片上标"Anthropic 格式""Gemini 格式"。职责路由每一行多了"更多"：思考强度（"默认"后面写着实际会用什么）、备用的接入点和模型；收起时职责名下面显示"备用：模型名"。日志详情里写着缓存命中和写入各多少、是不是备用模型。
+
+**命令行**：`--api openai|anthropic|gemini`，`models`、`probe`、`chat` 和用 `--base-url` 的命令都认。
+
+**测试**：模拟服务加了 `/v1/messages`（Anthropic 的流式事件带 `event:` 行，系统提示第一次见算缓存写入、之后算命中）和 Gemini 的三个接口，背后是同一个故事模型；新开关 `blockIf`（三种格式各自的拒答 / 审查，Anthropic 先写几个字再拒答）、`noEffort`、`noCache`、`noTemperature`；`requestMeta` 记每个请求的格式和鉴权头，`rootURL` 是不带 `/v1` 的地址。单元测试：`providers/test/anthropic.test.ts`、`gemini.test.ts`（请求怎么拼、用量和缓存、流式、拒答和拦截、自动修正、重试、取消、空闲超时、不读环境变量里的密钥、能力探测），`engine/test/gateway.test.ts`（保存和规整地址、安全设置、换格式作废探测、思考强度默认值、备用模型的四种情形、`onRestart`、删接入点）。端到端加了一段：从预设加 Anthropic 格式的接入点当「默认」的备用，主模型被内容审查拦下，调试台显示备用的接入点，日志里标着"备用"。

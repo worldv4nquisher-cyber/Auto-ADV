@@ -127,7 +127,7 @@ function controlledOf(pt: PlaythroughRow): string | null {
 
 /** 观察模式的进度推送转成自由对话的进度（重抽观察模式的一拍时用）。 */
 function toPlayChunk(c: ObserverChunk): PlayChunk | null {
-  if (c.type === 'seg') return c;
+  if (c.type === 'seg' || c.type === 'restart') return c;
   if (c.type !== 'phase') return null;
   if (c.phase === 'memory') return { type: 'phase', phase: 'memory' };
   return { type: 'phase', phase: c.phase === 'arc' || c.phase === 'director' ? 'thinking' : 'writing' };
@@ -720,7 +720,7 @@ export class PlayService {
       cast: world.characters.filter((c) => c.id !== protagonist?.id),
       protagonist,
     };
-    const stream = new ScriptStream(opts);
+    let stream = new ScriptStream(opts);
     const h = await this.gateway.forRole('actor', 'play.reply', this.meter(ref));
     emit({ type: 'phase', phase: 'thinking' });
     let writing = false;
@@ -735,6 +735,10 @@ export class PlayService {
             emit({ type: 'phase', phase: 'writing' });
           }
           for (const c of stream.push(delta)) emit({ type: 'seg', ...c });
+        },
+        onRestart: () => {
+          stream = new ScriptStream(opts);
+          emit({ type: 'restart' });
         },
       },
     );

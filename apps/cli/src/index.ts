@@ -22,12 +22,13 @@ import {
 } from '@auto-adv/engine';
 import {
   computeCost,
-  OpenAICompatibleClient,
+  createTextClient,
   PROBE_STEP_LABELS,
   probeCapabilities,
+  type TextClient,
 } from '@auto-adv/providers';
 import { type MockServer, startMockServer } from '@auto-adv/providers/testing';
-import { FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
+import { EndpointKind, FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
 import { advCommand, checkPlotCommand } from './plot.ts';
 
 const HELP = `Auto-ADV 命令行工具
@@ -118,6 +119,7 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
+  --api <格式>             openai（默认）、anthropic 或 gemini；genesis / observe 等用 --base-url 的命令也认
   --key <密钥>             也可以用环境变量 AUTO_ADV_API_KEY
   --model <模型名>         probe / chat 必填
   --system <提示词>        chat 的系统提示词
@@ -129,6 +131,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     'base-url': { type: 'string' },
+    api: { type: 'string' },
     key: { type: 'string' },
     model: { type: 'string' },
     system: { type: 'string' },
@@ -184,9 +187,16 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-function client(): OpenAICompatibleClient {
+/** --api：接口格式（openai 是 openai-compatible 的简写）。 */
+function kindOf(): EndpointKind {
+  const v = values.api ?? 'openai';
+  const r = EndpointKind.safeParse(v === 'openai' ? 'openai-compatible' : v);
+  return r.success ? r.data : fail('--api 只能是 openai、anthropic、gemini');
+}
+
+function client(): TextClient {
   const baseURL = values['base-url'] ?? fail('缺少 --base-url');
-  return new OpenAICompatibleClient({ baseURL, apiKey: values.key ?? process.env.AUTO_ADV_API_KEY });
+  return createTextClient(kindOf(), { baseURL, apiKey: values.key ?? process.env.AUTO_ADV_API_KEY });
 }
 
 async function main() {
@@ -673,6 +683,7 @@ async function makeEngine() {
   const priced = values['price-in'] || values['price-out'];
   const ep = await engine.saveEndpoint({
     name: 'cli',
+    kind: values.mock ? 'openai-compatible' : kindOf(),
     baseURL,
     models: [model],
     currency: 'CNY',

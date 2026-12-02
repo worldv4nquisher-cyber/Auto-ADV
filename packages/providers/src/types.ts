@@ -38,6 +38,8 @@ export interface ChatRequest {
   toolChoice?: 'auto' | 'none' | 'required' | { name: string };
   seed?: number;
   stop?: string[];
+  /** 思考强度（25.2）。Anthropic 是 output_config.effort，Gemini 是 thinkingConfig，OpenAI 兼容是 reasoning_effort。 */
+  effort?: 'low' | 'medium' | 'high';
   /** 透传给接口的额外字段（各家私有参数）。 */
   extra?: Record<string, unknown>;
 }
@@ -53,6 +55,12 @@ export interface RequestOptions {
   streamUsage?: boolean;
   /** 遇到"参数不支持"类 400 错误时自动修正并重试一次（默认 true）。 */
   autoFixParams?: boolean;
+  /** 不打提示词缓存的断点（Anthropic 格式）。 */
+  noCache?: boolean;
+  /** 不发思考强度。 */
+  noEffort?: boolean;
+  /** 不用 JSON Schema 约束输出（接口不认这份 schema 时，退回只写在提示词里）。 */
+  noJsonSchema?: boolean;
 }
 
 export interface Usage {
@@ -60,6 +68,8 @@ export interface Usage {
   outputTokens: number;
   cachedInputTokens: number;
   reasoningTokens: number;
+  /** 写入缓存的输入 token（Anthropic 的缓存断点），算在 inputTokens 里。 */
+  cacheWriteTokens?: number;
   /** 接口没返回用量时按字数估算，此时为 true。 */
   estimated: boolean;
 }
@@ -80,7 +90,7 @@ export interface ChatResult {
   fixes: ParamFix[];
 }
 
-export type ParamFix = 'useMaxCompletionTokens' | 'noTemperature' | 'noStreamUsage';
+export type ParamFix = 'useMaxCompletionTokens' | 'noTemperature' | 'noStreamUsage' | 'noCache' | 'noEffort' | 'noJsonSchema';
 
 export type StreamEvent =
   | { type: 'text'; delta: string }
