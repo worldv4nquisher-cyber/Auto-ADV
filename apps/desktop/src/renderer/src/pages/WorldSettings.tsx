@@ -3,7 +3,7 @@
  * 向导停在哪几步。没另设的跟着全局走（全局改了这里也跟着变）。素材的世界设置在「素材」标签里。
  */
 import type { WorldDetail } from '@auto-adv/engine/api';
-import type { EditorSettings, GenesisOptions, StorySettingsPatch, WizardStopId } from '@auto-adv/schema';
+import type { EditorSettings, FanficLater, GenesisOptions, StorySettingsPatch, WizardStopId } from '@auto-adv/schema';
 import { useState } from 'react';
 import { StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
 import { Button, Input, Select, useToast } from '../components/ui.tsx';
@@ -34,6 +34,8 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
   const wizardOpen = world.summary.mode === 'wizard' && world.summary.status !== 'ready';
   const [stops, setStops] = useState<WizardStopId[]>((world.manifest.genesis.stops ?? []) as WizardStopId[]);
   const [story, setStory] = useState<StorySettingsPatch>(world.storyOverride);
+  const fanfic = world.manifest.fanfic;
+  const [later, setLater] = useState<FanficLater>(fanfic?.later ?? 'hidden');
   const globalStory = settings?.story;
   const [saving, setSaving] = useState(false);
   const nameOf = (key: keyof Patch, v: unknown) => CHOICES.find((c) => c.key === key)?.options.find(([k]) => k === show(v))?.[1] ?? show(v);
@@ -60,6 +62,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         notes,
         ...(wizardOpen ? { stops } : {}),
         story: Object.keys(story).length ? story : null,
+        ...(fanfic ? { later } : {}),
       });
       onSaved(w);
       toast('ok', '已保存这个世界的设置');
@@ -74,6 +77,22 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
     <Modal onClose={onClose} testId="world-settings" wide>
       <div className="mb-1 text-base font-semibold">这个世界的设置</div>
       <p className="text-xs leading-relaxed text-faint">没另设的跟着设置里的走（那边改了这里也跟着变）。素材的设置在「素材」标签里。</p>
+
+      {fanfic && fanfic.entry !== 'follow' && (
+        <>
+          <div className="mt-4 text-xs font-medium text-muted">同人：《{fanfic.source.title}》</div>
+          <div className="mt-2 grid grid-cols-[1fr_200px] items-center gap-3">
+            <div>
+              <div className="text-sm">原作后面的剧情</div>
+              <div className="text-xs text-faint">给导演参考时，导演能借后面的伏笔和人物，演员永远看不到；走向还是按这次的改变来</div>
+            </div>
+            <Select value={later} onChange={(e) => setLater(e.target.value as FanficLater)} data-testid="world-fanfic-later">
+              <option value="hidden">不给 AI 看</option>
+              <option value="director">给导演参考</option>
+            </Select>
+          </div>
+        </>
+      )}
 
       <div className="mt-4 text-xs font-medium text-muted">编辑器</div>
       <div className="mt-2 space-y-2">
@@ -185,6 +204,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
             setModels(m);
             setNotes(n);
           }}
+          fanfic={!!world.manifest.fanfic}
         />
       </div>
 
@@ -192,7 +212,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         <>
           <div className="mt-5 text-xs font-medium text-muted">向导接下来停在哪几步</div>
           <div className="mt-2">
-            <StopsPicker value={stops} onChange={setStops} testId="world-stops" />
+            <StopsPicker value={stops} onChange={setStops} testId="world-stops" fanfic={!!world.manifest.fanfic} />
           </div>
         </>
       )}

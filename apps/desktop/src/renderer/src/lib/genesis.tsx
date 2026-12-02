@@ -11,6 +11,8 @@ export interface GenesisJob {
   /** 每一步已收到的字数。 */
   progress: Partial<Record<GenesisStepId, number>>;
   controller: AbortController;
+  /** 同人世界（多一步「原作」）：新建时知道；续跑时收到「原作」这一步的进度才知道。 */
+  fanfic: boolean;
 }
 
 interface GenesisState {
@@ -53,7 +55,7 @@ export function GenesisProvider({ children }: { children: ReactNode }) {
 
   const onChunk = useCallback(
     (worldId: string, c: GenesisChunk) => {
-      if (c.type === 'step') patch(worldId, (j) => ({ ...j, steps: { ...j.steps, [c.step]: c.state } }));
+      if (c.type === 'step') patch(worldId, (j) => ({ ...j, steps: { ...j.steps, [c.step]: c.state }, fanfic: j.fanfic || c.step === 'canon' }));
       if (c.type === 'progress') patch(worldId, (j) => ({ ...j, progress: { ...j.progress, [c.step]: c.chars } }));
     },
     [patch],
@@ -96,7 +98,7 @@ export function GenesisProvider({ children }: { children: ReactNode }) {
           (c) => {
             if (c.type === 'world') {
               worldId = c.worldId;
-              setJobs((all) => ({ ...all, [c.worldId]: { worldId: c.worldId, steps: {}, progress: {}, controller } }));
+              setJobs((all) => ({ ...all, [c.worldId]: { worldId: c.worldId, steps: {}, progress: {}, controller, fanfic: !!params.fanfic } }));
               resolve(c.worldId);
               return;
             }
@@ -121,7 +123,7 @@ export function GenesisProvider({ children }: { children: ReactNode }) {
     (worldId: string, opts: RunOptions = {}) => {
       if (jobsRef.current[worldId]) return;
       const controller = new AbortController();
-      setJobs((all) => ({ ...all, [worldId]: { worldId, steps: {}, progress: {}, controller } }));
+      setJobs((all) => ({ ...all, [worldId]: { worldId, steps: {}, progress: {}, controller, fanfic: false } }));
       settle(worldId, engine.stream('runGenesis', { worldId, ...opts }, (c) => onChunk(worldId, c), controller.signal));
     },
     [onChunk, settle],

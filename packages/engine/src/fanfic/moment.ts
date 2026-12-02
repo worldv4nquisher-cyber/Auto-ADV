@@ -23,6 +23,8 @@ export interface Cut {
   early: Set<string>;
   /** 这一块里分歧点之前提到过的地点、术语（名字）。 */
   earlyPlaces: Set<string>;
+  /** 原作的块、章节和全文（出处准到章时用，见 `chapterRefs`）。 */
+  src?: CutSource;
 }
 
 /** 块的起止（text.txt 里的位置）。 */
@@ -67,7 +69,7 @@ export function cutOf(index: SourceIndex, point: FanficPoint | undefined, entry:
   const chapters = src.chapters ?? [];
   const events = index.events;
   if (!point || (!point.event && !point.text)) {
-    return entry === 'follow' ? { ...WHOLE(0), at: 0, side: 'start' } : WHOLE(events.length);
+    return entry === 'follow' ? { ...WHOLE(0), at: 0, side: 'start', src } : { ...WHOLE(events.length), src };
   }
   let i = point.event ? events.findIndex((e) => e.id === point.event && (!point.text || e.text === point.text)) : -1;
   if (i < 0 && point.text) i = events.findIndex((e) => e.text === point.text);
@@ -79,7 +81,7 @@ export function cutOf(index: SourceIndex, point: FanficPoint | undefined, entry:
     i = best;
   }
   const ev = events[i];
-  if (!ev) return WHOLE(events.length);
+  if (!ev) return { ...WHOLE(events.length), src };
   const after = point.side !== 'before';
   // 凭记忆读的没有位置：只按时间线切
   const span = ev.at >= 0 ? eventSpan(events, i, chunks, chapters) : null;
@@ -103,7 +105,38 @@ export function cutOf(index: SourceIndex, point: FanficPoint | undefined, entry:
       for (const t of [...index.places, ...index.terms]) if (mentioned(body, [t.name])) earlyPlaces.add(t.name);
     }
   }
-  return { at, events: after ? i + 1 : i, event: ev, side: after ? 'after' : 'before', chunk, early, earlyPlaces };
+  return { at, events: after ? i + 1 : i, event: ev, side: after ? 'after' : 'before', chunk, early, earlyPlaces, src };
+}
+
+/**
+ * 出处准到章。人物的事实、关系，地点和术语的说明只记了块的起点，按位置算章就总是那一块的第一章：
+ * 有原文时换成这一块里（这一刻之前）真的提到这些名字的那几章；一章都没提到（比如只用单字的称呼）就还是块的第一章。
+ * 台词、事件、记了段号的状态变化本来就准到章，原样留着。
+ */
+export function chapterRefs<T extends { chapter: string; at: number }>(lines: readonly T[], names: readonly string[], cut: Cut): { chapter: string; at: number }[] {
+  const text = cut.src?.text;
+  const chunks = cut.src?.chunks ?? [];
+  const chapters = (cut.src?.chapters ?? []) as readonly (ChunkSpan & { id?: string })[];
+  if (!text || !chunks.length || !chapters.length) return [...lines];
+  const memo = new Map<number, { chapter: string; at: number }[]>();
+  const out: { chapter: string; at: number }[] = [];
+  for (const l of lines) {
+    const chunk = l.at >= 0 ? chunks.find((c) => c.start === l.at) : undefined;
+    if (!chunk) {
+      out.push(l);
+      continue;
+    }
+    let hits = memo.get(chunk.start);
+    if (!hits) {
+      const end = Math.min(chunk.end, cut.at);
+      hits = chapters
+        .filter((c) => c.id && c.end > chunk.start && c.start < end && mentioned(text.slice(Math.max(c.start, chunk.start), Math.min(c.end, end)), names))
+        .map((c) => ({ chapter: c.id as string, at: Math.max(c.start, chunk.start) }));
+      memo.set(chunk.start, hits);
+    }
+    out.push(...(hits.length ? hits : [l]));
+  }
+  return out;
 }
 
 /** 有准确位置的（事件、台词）在这一刻之前吗。凭记忆的（-1）都算之前。 */
@@ -158,16 +191,39 @@ export function personAt(p: IndexPerson, cut: Cut): PersonAt {
   };
 }
 
+/** 排在前面的多少个人按原文重数章数（`chapterRefs`）：长篇几百个人都重数太慢，后面的只是设定集里的名字。 */
+const EXACT_TOP = 120;
+
+/** 按原文数的章数和最后出现的章：只记了块起点的事实落到这一块里真的提到他的那几章。 */
+function exactPresence(x: PersonAt, cut: Cut): { presence: number; lastChapter: string } {
+  const p = x.person;
+  const lines = [...chapterRefs([...x.facts, ...x.changes, ...x.relations], [p.name, ...p.aliases], cut), ...x.quotes];
+  const chapters = new Set(lines.map((l) => l.chapter).filter(Boolean));
+  if (!chapters.size) return { presence: x.presence, lastChapter: x.lastChapter };
+  const last = lines.reduce((a, l) => (l.chapter && l.at > a.at ? l : a), { at: Number.NEGATIVE_INFINITY, chapter: x.lastChapter });
+  return { presence: chapters.size, lastChapter: last.chapter };
+}
+
 /** 到这一刻为止出现过的人物，按出现的章数排（沿原作走按全书排：后面要登场的也要带）。 */
 export function rankPeople(index: SourceIndex, cut: Cut, entry: FanficEntry): PersonAt[] {
-  const whole = WHOLE(index.events.length);
-  return index.people
+  const whole: Cut = { ...WHOLE(index.events.length), src: cut.src };
+  const order = (a: PersonAt, b: PersonAt) => b.presence - a.presence || b.person.mentions - a.person.mentions;
+  const rows = index.people
     .map((p) => {
       const now = personAt(p, cut);
-      return entry === 'follow' ? { ...now, presence: personAt(p, whole).presence } : now;
+      const basis = entry === 'follow' ? personAt(p, whole) : now;
+      return { ...now, presence: basis.presence, basis };
     })
     .filter((x) => x.presence > 0)
-    .sort((a, b) => b.presence - a.presence || b.person.mentions - a.person.mentions);
+    .sort(order);
+  if (!cut.src?.text) return rows.map(({ basis: _b, ...x }) => x);
+  return rows
+    .map(({ basis, ...x }, i) => {
+      if (i >= EXACT_TOP) return x;
+      const exact = exactPresence(basis, entry === 'follow' ? whole : cut);
+      return { ...x, presence: exact.presence, lastChapter: entry === 'follow' ? x.lastChapter : exact.lastChapter };
+    })
+    .sort(order);
 }
 
 /** 写到"不在了"的状态变化（去世、离开、失踪……）。 */

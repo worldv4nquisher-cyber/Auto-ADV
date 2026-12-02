@@ -29,7 +29,7 @@ import type { SourceStore } from '../sources/store.ts';
 import type { StyleService } from '../style/service.ts';
 import { clip } from '../world/render.ts';
 import type { WorldData, WorldStore } from '../world/store.ts';
-import { chaptersAfter, chaptersBefore, type Cut, type CutSource, cutOf, type Moment, momentOf, personAt, pointLabel, rankPeople } from './moment.ts';
+import { chapterRefs, chaptersAfter, chaptersBefore, type Cut, type CutSource, cutOf, type Moment, momentOf, personAt, pointLabel, rankPeople } from './moment.ts';
 import {
   canonCharacterPrompt,
   canonCharacterSpec,
@@ -286,8 +286,11 @@ export class FanficService {
       await this.canonStory(c, f, index, chapters, cut, title, head, prog);
     }
     // 原作后来的发展：引擎拼出来，不调模型；只在选了给导演看时交给导演（世界设置里随时能改）
-    const later = f.entry === 'follow' ? '' : laterText(index, chaptersAfter(index, chapters, cut));
-    await this.d.worlds.writeCanonText(c.worldId, 'canonLater', later);
+    // 你锁住（改过）的留着
+    if (!c.data.manifest.locked.includes('canonLater')) {
+      const later = f.entry === 'follow' ? '' : laterText(index, chaptersAfter(index, chapters, cut));
+      await this.d.worlds.writeCanonText(c.worldId, 'canonLater', later);
+    }
     if (manifest.kind !== 'name') await this.canonStyle(c, f, s.fanfic.lock, prog);
     return true;
   }
@@ -367,7 +370,7 @@ export class FanficService {
         ...ch._meta,
         locked,
         origin: 'canon',
-        canon: { source: f.source.id, id: p.id, refs: refsOf([...at.facts, ...at.quotes, ...at.changes]), fields },
+        canon: { source: f.source.id, id: p.id, refs: refsOf([...chapterRefs([...at.facts, ...at.changes], [p.name, ...p.aliases], cut), ...at.quotes]), fields },
       };
       created.push(ch);
     });
@@ -433,7 +436,7 @@ export class FanficService {
         const loc = toLocation(o, locIds[i] as string, named, c.handle.model, t ? replacedLoc.get(t.id) : undefined);
         const fields = [...LOCATION_MODEL_FIELDS];
         loc._meta = t
-          ? { ...loc._meta, locked: lock ? fields : [], origin: 'canon', canon: { source: f.source.id, id: t.id, refs: refsOf(thingLines(t, cut)), fields } }
+          ? { ...loc._meta, locked: lock ? fields : [], origin: 'canon', canon: { source: f.source.id, id: t.id, refs: refsOf(chapterRefs(thingLines(t, cut), [t.name], cut)), fields } }
           : { locked: [], generatedBy: c.handle.model };
         locs.push(loc);
       });
@@ -445,7 +448,7 @@ export class FanficService {
         const e = toLore({ ...o, keys: t ? [t.name, ...o.keys] : o.keys }, base?.id ?? allocLore(), c.handle.model, base);
         const fields = [...LORE_MODEL_FIELDS];
         e._meta = t
-          ? { ...e._meta, locked: lock ? fields : [], origin: 'canon', canon: { source: f.source.id, id: t.id, refs: refsOf(thingLines(t, cut)), fields } }
+          ? { ...e._meta, locked: lock ? fields : [], origin: 'canon', canon: { source: f.source.id, id: t.id, refs: refsOf(chapterRefs(thingLines(t, cut), [t.name], cut)), fields } }
           : { locked: [], generatedBy: c.handle.model };
         lore.push(e);
       }
@@ -480,7 +483,7 @@ export class FanficService {
         scope: 'global',
         priority: 40,
         knownBy: 'public',
-        _meta: { locked: lock ? fields : [], generatedBy: 'engine', origin: 'canon', canon: { source: f.source.id, id: p.id, refs: refsOf([...at.facts, ...at.changes]), fields } },
+        _meta: { locked: lock ? fields : [], generatedBy: 'engine', origin: 'canon', canon: { source: f.source.id, id: p.id, refs: refsOf(chapterRefs([...at.facts, ...at.changes], [p.name, ...p.aliases], cut)), fields } },
       });
     }
     await this.d.worlds.writeLocations(c.worldId, pruneLocationRefs([...locs, ...keepLocs]));
@@ -497,8 +500,8 @@ export class FanficService {
     head: string,
     prog: Progress,
   ): Promise<void> {
-    // 你改过的前情留着
-    if (f.parts.canon?.origin === 'adapted' && (c.data.canon ?? '').trim()) return;
+    // 你改过的、锁住的前情留着
+    if ((f.parts.canon?.origin === 'adapted' || c.data.manifest.locked.includes('canon')) && (c.data.canon ?? '').trim()) return;
     const before = chaptersBefore(index, chapters, cut);
     if (!before.length) {
       await this.d.worlds.writeCanonText(c.worldId, 'canon', '');

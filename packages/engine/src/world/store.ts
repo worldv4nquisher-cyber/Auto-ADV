@@ -41,7 +41,7 @@ export interface WorldData {
   opening: StoryOpening | null;
   /** 同人世界的原作前情（story/canon.md，23.5）：到分歧点为止发生了什么。普通世界没有。 */
   canon?: string;
-  /** 原作后来怎么发展（story/canon-later.md）：选了「给导演看」才有，只交给导演。 */
+  /** 原作后来怎么发展（story/canon-later.md）："如果……"和平行世界总是写好；选了「给导演看」才交给导演。 */
   canonLater?: string;
   /** 这个世界实际用的演出设置（全局的合上 world.json 的 story，23.8）。测试里手拼的世界可以不给，用默认值。 */
   story?: StorySettings;

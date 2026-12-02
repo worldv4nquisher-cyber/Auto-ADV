@@ -255,7 +255,7 @@ describe('导入（20.9）', () => {
     const { file } = await a.client.call('exportWorld', { worldId, file: path.join(tmp, 'w.advworld'), parts: { playthroughs: true, progress: true } });
     const b = await machine('b');
     const info = await b.client.call('inspectWorldPackage', { path: file });
-    expect(info).toMatchObject({ id: worldId, title: world.manifest.title, exists: null, parts: { images: true, bgm: true, voice: false, playthroughs: true } });
+    expect(info).toMatchObject({ id: worldId, title: world.manifest.title, exists: null, fanfic: false, parts: { images: true, bgm: true, voice: false, playthroughs: true } });
     const r = await b.client.call('importWorldPackage', { path: file });
     expect(r).toMatchObject({ problems: [], replaced: false });
     expect(r.world.id).toBe(worldId);

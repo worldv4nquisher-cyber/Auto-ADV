@@ -4,7 +4,7 @@
  * 角色卡和世界书（23.7）也从这里进：首页选的、拖进窗口的 .png、.json、.charx 交给角色卡导入。
  */
 import type { ImportWorldPackageResult, WorldPackageInfo } from '@auto-adv/engine/api';
-import { EXPORT_PART_NAMES, EXPORT_PARTS, type ExportParts, WORLD_PACKAGE_EXT } from '@auto-adv/schema';
+import { EXPORT_PART_NAMES, EXPORT_PARTS, type ExportPart, type ExportParts, FANFIC_EXPORT_PARTS, WORLD_PACKAGE_EXT } from '@auto-adv/schema';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { formatBytes } from '../lib/format.ts';
@@ -21,16 +21,22 @@ const ALWAYS = '简报、风格、世界观、角色、地点、设定集、数�
 
 const baseName = (file: string) => file.split(/[\\/]/).pop() ?? file;
 
+/** 这个世界的导出对话框、导入预览里列哪几部分：「原作摘录」只对同人世界有意义。 */
+const partsFor = (fanfic: boolean): ExportPart[] => EXPORT_PARTS.filter((id) => fanfic || !FANFIC_EXPORT_PARTS.includes(id));
+
 // ───────────── 导出 ─────────────
 
 export function ExportWorldDialog({
   worldId,
   title,
+  fanfic = false,
   unsaved,
   onClose,
 }: {
   worldId: string;
   title: string;
+  /** 同人世界：多一项「原作摘录」。 */
+  fanfic?: boolean;
   /** 编辑器里有没保存的修改：导出的是保存过的内容。 */
   unsaved?: boolean;
   onClose: () => void;
@@ -99,7 +105,7 @@ export function ExportWorldDialog({
       {unsaved && <p className="mt-3 text-xs text-warn">编辑器里有没保存的修改，导出的是保存过的内容。</p>}
       <div className="mt-4 space-y-1">
         <div className="mb-1 text-xs font-medium text-muted">还要带上</div>
-        {EXPORT_PARTS.map((id) => (
+        {partsFor(fanfic).map((id) => (
           <label
             key={id}
             className={cx(
@@ -349,7 +355,7 @@ function ImportPackageDialog({ file, onClose }: { file: string; onClose: () => v
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5" data-testid="package-parts">
               <Badge tone="ok">世界本身</Badge>
-              {EXPORT_PARTS.map((id) =>
+              {partsFor(info.fanfic).map((id) =>
                 info.parts[id] ? (
                   <Badge key={id} tone="ok">
                     {EXPORT_PART_NAMES[id].name}

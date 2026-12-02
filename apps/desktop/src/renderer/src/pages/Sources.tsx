@@ -3,7 +3,7 @@
  */
 import type { SourceChapterOp, SourceDetail, SourceIndexView, SourceSummary } from '@auto-adv/engine/api';
 import { SOURCE_KIND_LABELS, type SourceChapter } from '@auto-adv/schema';
-import { BookPlus, ClipboardPaste, Eye, EyeOff, FilePlus2, Merge, Pencil, RotateCcw, Scissors, Search } from 'lucide-react';
+import { BookPlus, ClipboardPaste, Eye, EyeOff, FilePlus2, Merge, Pencil, RotateCcw, Scissors, Search, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PeopleTab, ReadTab, readLine, ThingsTab, TimelineTab, useSourceRead } from '../components/source-read.tsx';
 import { StyleTab } from '../components/source-style.tsx';
@@ -125,14 +125,14 @@ const shortChars = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}万`
 
 type SourceTab = 'chapters' | 'people' | 'things' | 'timeline' | 'style' | 'read';
 
-export function SourcePage({ sourceId }: { sourceId: string }) {
+export function SourcePage({ sourceId, initialChapter }: { sourceId: string; initialChapter?: string }) {
   const { navigate } = useRouter();
   const toast = useToast();
   const [detail, setDetail] = useState<SourceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialChapter ?? null);
   const [focusAt, setFocusAt] = useState<{ at: number; n: number } | null>(null);
-  const [tab, setTab] = useState<SourceTab | null>(null);
+  const [tab, setTab] = useState<SourceTab | null>(initialChapter ? 'chapters' : null);
   const [person, setPerson] = useState<string | null>(null);
   const [idx, setIdx] = useState<SourceIndexView | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -187,9 +187,10 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
     setTab('people');
   }, []);
 
-  // 默认选第一个不跳过的章节；选中的被合并掉了就选它前面那一章
+  // 默认选第一个不跳过的章节；选中的被合并掉了就选它前面那一章。还没取到章节时不动（从出处点进来的那一章要留着）
   const chapters = detail?.chapters ?? [];
   useEffect(() => {
+    if (!detail) return;
     if (!chapters.length) return setSelected(null);
     setSelected((cur) => {
       if (cur && chapters.some((c) => c.id === cur)) return cur;
@@ -272,6 +273,12 @@ export function SourcePage({ sourceId }: { sourceId: string }) {
             <Button variant="ghost" onClick={() => setMeta(true)} data-testid="source-edit-meta">
               原作信息
             </Button>
+            {progress.done > 0 && !reading && (
+              <Button variant="primary" onClick={() => navigate({ page: 'create', source: sourceId })} data-testid="source-fanfic">
+                <WandSparkles className="size-4" strokeWidth={1.8} />
+                建同人世界
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => void addFiles()} data-testid="source-add">
               <FilePlus2 className="size-4" strokeWidth={1.7} />
               加文件

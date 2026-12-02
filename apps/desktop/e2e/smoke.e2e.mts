@@ -26,7 +26,11 @@
  * → 设置里的「原作」→ 导入 GBK 编码的长篇 txt（换编码看乱码提示）→ 原作页改名、拆开、合并、跳过、改卷名、重新认章节
  *   → 贴一段设定资料接在后面 → 导入 epub → 只写作品名 → 命令面板找到原作 → 删掉一部（M6 第 2 步）
  * → 设置里的读取和合并人物 → 导入一部两卷的小说 → 读取页的预估 → 读（两块同时读）→ 读完：人物（AI 复核并了两个人）、台词跳到原文、
- *   改名 / 合并 / 拆开 / 撤销 → 地点和术语 → 时间线（卷的摘要、岔路口）→ 重读一块 → 原作卡片上"读完了"（M6 第 3 步）。
+ *   改名 / 合并 / 拆开 / 撤销 → 地点和术语 → 时间线（卷的摘要、岔路口）→ 重读一块 → 原作卡片上"读完了"（M6 第 3 步）
+ * → 设置里的例段、例句条数 → 原作的「文风」：画像、学文风、学说话方式 → 编辑器的「从文字学习」「从台词学」→ 世界另设（M6 第 4 步）
+ * → 设置里的「同人」→ 原作页「建同人世界」→ 分歧点、那一刻的人物（离开了的不默认带）、AI 想的"如果"、原作人物当主角
+ *   → 同人创世（多一步「原作」）→ 概览的同人信息、角色的原作标记和出处、按来历筛、改了变成改编 → 原作前情、后来的发展、
+ *   世界设置里给导演参考 → 点出处打开原作 → 导出时不带原作摘录（M6 第 5 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -1717,6 +1721,7 @@ try {
   await page.waitForSelector('[data-testid="export-dialog"]');
   assert.equal(await page.isChecked('[data-testid="export-part-playthroughs"]'), true, '按设置里的默认勾好');
   assert.equal(await page.isChecked('[data-testid="export-part-history"]'), false);
+  assert.equal(await page.locator('[data-testid="export-part-quotes"]').count(), 0, '不是同人世界，没有「原作摘录」');
   await page.check('[data-testid="export-part-voice"]');
   await shot(page, '79-export-dialog');
   await page.click('[data-testid="export-go"]');
@@ -2439,6 +2444,180 @@ try {
   await page.waitForSelector('text=已保存这个世界的设置');
   assert.equal(((await libJson('world.json')) as { story?: { proseSamples?: number } }).story?.proseSamples, 0);
   step('世界另设：演出时不带文风例段');
+
+  // ───────────── M6 第 5 步：原作标注、切入方式、同人创世 ─────────────
+
+  // 设置里的「同人」：默认带 2 个原作人物
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.locator('[data-testid="fanfic-settings"]').scrollIntoViewIfNeeded();
+  await page.fill('[data-testid="fanfic-default-people"]', '2');
+  await page.click('[data-testid="fanfic-settings-save"]');
+  await page.waitForSelector('text=已保存同人设置');
+  assert.equal((JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { fanfic: { people: number } }).fanfic.people, 2);
+  await shot(page, '98-fanfic-settings');
+  step('设置里的「同人」：默认带 2 个原作人物');
+
+  // 原作页的「建同人世界」：新建页选好「从原作」和这部原作；同人不能手动建
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="雾港旧事"]');
+  await page.click('[data-testid="source-fanfic"]');
+  await page.waitForSelector('[data-testid="fanfic-source"][data-title="雾港旧事"][data-on="true"]');
+  await page.waitForSelector('[data-testid="fanfic-source"][data-title="潮汐旧信"] >> text=还没读');
+  await page.waitForSelector('[data-testid="fanfic-entry"] [data-entry="whatif"][data-on="true"]');
+  assert.equal(await page.locator('[data-testid="genesis-mode"] [data-mode="manual"]').count(), 0);
+  await page.click('[data-testid="genesis-mode"] [data-mode="oneClick"]');
+  // 分歧点：第 5 章之后林夕已经离开了雾港，不默认带；第 2 章之后都在，默认带出场多的 2 个
+  await page.click('[data-testid="fanfic-weight-1"]');
+  await page.locator('[data-testid="fanfic-event"]', { hasText: '第5章' }).click();
+  await page.waitForSelector('[data-testid="fanfic-person"][data-name="林夕"][data-gone="true"] >> text=离开了雾港');
+  assert.equal(await page.isChecked('[data-testid="fanfic-person"][data-name="林夕"] input'), false);
+  await page.locator('[data-testid="fanfic-event"]', { hasText: '第2章' }).click();
+  await page.waitForSelector('[data-testid="fanfic-moment"] >> text=第2章 旧信');
+  await page.waitForSelector('[data-testid="fanfic-person"][data-name="林夕"]:not([data-gone])');
+  assert.equal(await page.locator('[data-testid="fanfic-person"] input:checked').count(), 2);
+  await page.locator('[data-testid="fanfic-person"][data-name="林夕"] input').check();
+  await page.locator('[data-testid="fanfic-person"][data-name="老周"] input').check();
+  assert.equal(await page.locator('[data-testid="fanfic-person"] input:checked').count(), 3);
+  await page.evaluate(() => document.querySelector('[data-testid="fanfic-entry"]')?.scrollIntoView({ block: 'start' }));
+  await shot(page, '98b-fanfic-point');
+  // 让 AI 想几个"如果"，挑一个；主角是原作人物沈遥
+  await page.click('[data-testid="fanfic-suggest"]');
+  await page.waitForSelector('[data-testid="fanfic-idea"]');
+  assert.equal(await page.locator('[data-testid="fanfic-idea"]').count(), 3);
+  await page.locator('[data-testid="fanfic-idea"]').first().click();
+  assert.match(await page.inputValue('[data-testid="fanfic-change"]'), /如果林夕那天没有离开雾港/);
+  await page.click('[data-testid="fanfic-protagonist-canon"]');
+  await page.selectOption('[data-testid="fanfic-protagonist-person"]', { label: '沈遥' });
+  await page.locator('[data-testid="fanfic-protagonist-person"]').scrollIntoViewIfNeeded();
+  await shot(page, '99-create-fanfic');
+  step('新建同人世界：原作页进来选好原作；第 5 章之后林夕已经离开（不默认带），第 2 章之后默认带 2 个、勾上另外的；AI 想的"如果"；主角是沈遥');
+
+  // 创世：多一步「原作」，原作人物不再另写
+  const fanBefore = server.requests.length;
+  await page.click('[data-testid="create-world"]');
+  await page.waitForSelector('[data-testid="genesis-steps"] [data-step="canon"]');
+  await page.waitForSelector('[data-step="opening"][data-status="done"]', { timeout: 90_000 });
+  assert.equal(await page.getAttribute('[data-step="canon"]', 'data-status'), 'done');
+  await page.waitForSelector('[data-testid="start-play"]:not([disabled])');
+  const fanReqs = server.requests.slice(fanBefore).map((r) => JSON.stringify(r));
+  assert.equal(fanReqs.filter((r) => r.includes('schema 名：fanfic_character')).length, 3, '三个原作人物各写一次');
+  assert.ok(fanReqs.some((r) => r.includes('schema 名：world_brief') && r.includes('如果林夕那天没有离开雾港')), '简报的提示词里有这次的改变');
+  let fanDir = '';
+  for (const d of await readdir(path.join(dataDir, 'worlds'))) {
+    const m = JSON.parse(await readFile(path.join(dataDir, 'worlds', d, 'world.json'), 'utf8')) as { fanfic?: unknown };
+    if (m.fanfic) fanDir = path.join(dataDir, 'worlds', d);
+  }
+  assert.ok(fanDir, '找不到同人世界');
+  const fanJson = async (rel: string) => JSON.parse(await readFile(path.join(fanDir, rel), 'utf8'));
+  const fanManifest = (await fanJson('world.json')) as { fanfic: { entry: string; later: string; protagonist: { kind: string; name?: string }; people: { name: string }[] } };
+  assert.equal(fanManifest.fanfic.entry, 'whatif');
+  assert.equal(fanManifest.fanfic.protagonist.kind, 'canon');
+  assert.equal(fanManifest.fanfic.protagonist.name, '沈遥');
+  assert.deepEqual(fanManifest.fanfic.people.map((p) => p.name).sort(), ['林夕', '沈遥', '老周'].sort());
+  const fanChars = new Map<string, { id: string; role: string; _meta: { origin?: string } }>();
+  for (const id of await readdir(path.join(fanDir, 'characters'))) {
+    const c = (await fanJson(`characters/${id}/character.json`)) as { id: string; name: string; role: string; _meta: { origin?: string } };
+    fanChars.set(c.name, c);
+  }
+  assert.equal(fanChars.get('沈遥')?.role, 'protagonist');
+  for (const n of ['林夕', '沈遥', '老周']) assert.equal(fanChars.get(n)?._meta.origin, 'canon', `${n}标成原作`);
+  await shot(page, '99a-fanfic-genesis');
+  step('同人创世：多一步「原作」，三个原作人物照原作写（标成原作），沈遥是主角，简报里有这次的改变');
+
+  // 概览：同人信息；首页卡片上写着是谁的同人
+  await page.click('[data-testid="tab-overview"]');
+  await page.waitForSelector('[data-testid="fanfic-card"] >> text=《雾港旧事》的同人 · 如果……');
+  await page.waitForSelector('[data-testid="fanfic-card"] >> text=原作人物「沈遥」');
+  await shot(page, '99b-fanfic-overview');
+
+  // 角色：原作的标记、出处；按来历筛
+  const linId = fanChars.get('林夕')?.id as string;
+  const linPanel = `[data-panel="character:${linId}"]`;
+  await page.click('[data-testid="tab-characters"]');
+  await page.waitForSelector(`${linPanel} [data-testid="origin-tag"][data-origin="canon"]`);
+  await page.waitForSelector(`${linPanel} [data-testid="canon-refs"] >> text=第2章 旧信`);
+  // 出处准到章：林夕和第 1 章在同一块里读的，但第 1 章里没有她
+  assert.doesNotMatch(await page.innerText(`${linPanel} [data-testid="canon-refs"]`), /第1章/);
+  const allChars = await page.locator('[data-panel^="character:"]').count();
+  assert.equal(allChars, fanChars.size);
+  await page.click('[data-testid="origin-filter-canon"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel^="character:"]').length === 3);
+  await page.click('[data-testid="origin-filter-original"]');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-panel^="character:"]').length === n, allChars - 3);
+  await page.click('[data-testid="origin-filter-all"]');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-panel^="character:"]').length === n, allChars);
+  await shot(page, '99c-fanfic-characters');
+  // 改了原作的字段：变成「原作改编」，这一项不再标原作
+  await page.hover(linPanel);
+  await page.click(`[data-testid="edit-character:${linId}"]`);
+  const linEdit = `[data-testid="editing-character:${linId}"]`;
+  await page.waitForSelector(`${linEdit} [data-testid="canon-appearance.text"]`);
+  await page.fill(`${linEdit} [data-testid="field-appearance"]`, '剪了短发，换了一件新外套。');
+  await page.click(`${linEdit} [data-testid="save-edit"]`);
+  await page.waitForSelector(linEdit, { state: 'detached' });
+  await page.waitForSelector(`${linPanel} [data-testid="origin-tag"][data-origin="adapted"]`);
+  const linSaved = (await fanJson(`characters/${linId}/character.json`)) as { _meta: { origin: string; canon: { fields: string[] } } };
+  assert.equal(linSaved._meta.origin, 'adapted');
+  assert.ok(!linSaved._meta.canon.fields.includes('appearance.text'));
+  assert.ok(linSaved._meta.canon.fields.includes('speech.examples'));
+  await page.click('[data-testid="origin-filter-adapted"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel^="character:"]').length === 1);
+  await page.click('[data-testid="origin-filter-all"]');
+  step('角色：原作标记和出处，按原作 / 改编 / 原创筛；改了林夕的外貌就变成「原作改编」');
+
+  // 世界观页：原作前情、原作后来的发展（默认不给 AI 看；世界设置里改成给导演参考）
+  await page.click('[data-testid="tab-worldview"]');
+  await page.waitForSelector('[data-testid="canon-text-canon"] >> text=原作前情：雾港的雨一直没停');
+  await page.waitForSelector('[data-testid="canon-text-canon"] [data-testid="origin-tag"][data-origin="canon"]');
+  await page.waitForSelector('[data-testid="canon-text-canonLater"] >> text=现在不给 AI 看');
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  assert.equal(await page.inputValue('[data-testid="world-fanfic-later"]'), 'hidden');
+  await page.selectOption('[data-testid="world-fanfic-later"]', 'director');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  assert.equal(((await fanJson('world.json')) as { fanfic: { later: string } }).fanfic.later, 'director');
+  // 只改了这一项：「原作」「世界简报」不算过期（改了林夕，剧情图这些才过期）
+  assert.equal(await page.getAttribute('[data-step="canon"]', 'data-stale'), null);
+  assert.equal(await page.getAttribute('[data-step="brief"]', 'data-stale'), null);
+  await page.waitForSelector('[data-testid="canon-text-canonLater"] >> text=交给导演参考');
+  await shot(page, '99d-fanfic-worldview');
+  step('世界观页：原作前情（标成原作）、原作后来的发展；世界设置里改成给导演参考');
+
+  // 点出处打开原作那一章
+  await page.click('[data-testid="tab-characters"]');
+  await page.locator(`${linPanel} [data-testid="canon-refs"] button`).first().click();
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第2章 旧信');
+  step('点角色的出处打开原作那一章');
+
+  // 导出：同人世界多一项「原作摘录」，不带的话原样的台词例句、文风例段去掉
+  const fanPackage = path.join(dataDir, 'share', '同人.advworld');
+  await stubSave(fanPackage);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=《雾港旧事》同人');
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  assert.equal(await page.isChecked('[data-testid="export-part-quotes"]'), true);
+  await page.uncheck('[data-testid="export-part-quotes"]');
+  await shot(page, '99e-fanfic-export');
+  await page.click('[data-testid="export-go"]');
+  await page.waitForSelector('[data-testid="export-dialog"]', { state: 'detached' });
+  {
+    const z = await ZipReader.open(fanPackage);
+    const read = async (name: string) => {
+      const e = z.entries.find((x) => x.name === name);
+      return e ? JSON.parse((await z.read(e)).toString('utf8')) : null;
+    };
+    const style = (await read('style/style.json')) as { prose: { samples: string[] } };
+    assert.deepEqual(style.prose.samples, []);
+    for (const n of ['林夕', '沈遥', '老周']) {
+      const c = (await read(`characters/${fanChars.get(n)?.id}/character.json`)) as { speech: { examples: string[] } };
+      assert.deepEqual(c.speech.examples, [], `${n}的原文台词例句没带`);
+    }
+    await z.close();
+  }
+  step('导出同人世界：多一项「原作摘录」，不带时原文的台词例句和文风例段去掉');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

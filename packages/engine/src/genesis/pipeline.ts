@@ -274,7 +274,8 @@ export class GenesisRunner {
     const fanfic = p.fanfic ? await this.fanficService().prepare(p.fanfic) : undefined;
     if (fanfic && mode === 'manual') throw Object.assign(new Error('同人世界要用模型读原作、写人物，不能手动建：选一键或者向导'), { code: 'invalid' });
     let options = migrateGenesisOptions({ ...(p.options ?? {}), ...(title ? { title } : {}) });
-    if (fanfic) options = fanficOptions(options, fanfic);
+    // 再按格式整理一遍：字段的顺序和以后读出来的一样，不然世界设置一保存，输入哈希就变了，「原作」「简报」平白算成过期
+    if (fanfic) options = migrateGenesisOptions(fanficOptions(options, fanfic));
     // 「原作」这个停靠点只有同人世界有
     const stops =
       mode === 'wizard'

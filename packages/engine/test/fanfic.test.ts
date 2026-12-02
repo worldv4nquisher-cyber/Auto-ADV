@@ -120,6 +120,8 @@ describe('分歧点那一刻（23.5）', () => {
     const after2 = await client.call('getSourceMoment', { sourceId, entry: 'whatif', point: await pointAt(client, sourceId, 2) });
     expect(after2.people.map((p) => p.name).sort()).toEqual(['林夕', '沈遥', '老周'].sort());
     expect(after2.people.find((p) => p.name === '林夕')?.gone).toBe('');
+    // 出场几章按原文数：林夕和第 1 章在同一块里读的，但只在第 2 章出现
+    expect(Object.fromEntries(after2.people.map((p) => [p.name, p.presence]))).toEqual({ 沈遥: 2, 老周: 2, 林夕: 1 });
     expect(after2.defaults).toHaveLength(3);
     expect(after2.event?.text).toContain('第2章');
     expect(after2.chapter?.title).toBe('第2章 旧信');
@@ -228,6 +230,11 @@ describe('同人创世：如果……（23.5）', () => {
     expect(s?._meta.origin).toBe('canon');
     expect(s?._meta.canon?.id).toBe(shen);
     expect(s?._meta.canon?.refs.length).toBeGreaterThan(0);
+    // 出处准到章：林夕和第 1 章在同一块，但第 1 章里没有她
+    const chapterIds = new Map((await client.call('getSource', { id: sourceId })).chapters.map((c) => [c.title, c.id]));
+    const lin = w.characters.find((c) => c.name === '林夕');
+    expect(lin?._meta.canon?.refs).toEqual([chapterIds.get('第2章 旧信')]);
+    expect(s?._meta.canon?.refs).toEqual([chapterIds.get('第1章 雾港'), chapterIds.get('第2章 旧信')]);
     expect(s?._meta.locked).toContain('speech.examples');
     expect(s?.speech.examples.length).toBeGreaterThan(0);
     for (const line of s?.speech.examples ?? []) expect(novel()).toContain(line);
@@ -267,8 +274,10 @@ describe('同人创世：如果……（23.5）', () => {
     const fw = { ...w, manifest: w.manifest } as never;
     expect(renderFanfic(fw)).toContain('雾港旧事');
     expect(renderFanfic(fw, true)).not.toContain('原作后来');
-    const shown = await client.call('saveWorldSettings', { worldId: w.summary.id, later: 'director' });
+    // 世界设置和界面上一样把每一步的模型、附加要求原样带上：选项没变，步骤不能算成过期
+    const shown = await client.call('saveWorldSettings', { worldId: w.summary.id, models: w.options.models, notes: w.options.notes, later: 'director' });
     expect(shown.manifest.fanfic?.later).toBe('director');
+    expect(shown.stale).toEqual([]);
     expect(renderFanfic(shown as never, true)).toContain('第4章');
     expect(renderFanfic(shown as never, false)).not.toContain('第4章');
   });
@@ -283,7 +292,9 @@ describe('同人创世：如果……（23.5）', () => {
     await client.call('saveWorldPart', { worldId, part: 'character', base: w.revs[`character:${c.id}`], data: { ...c, appearance: { ...c.appearance, text: '剪了短发' } } });
     await client.call('saveWorldPart', { worldId, part: 'worldview', base: w.revs.worldview, data: `${w.worldview}\n\n雾港多了一座新码头。` });
     await client.call('saveWorldPart', { worldId, part: 'canon', base: w.revs.canon, data: `${w.canon}\n\n（改写）林夕留下了。` });
+    await client.call('saveWorldPart', { worldId, part: 'canonLater', base: w.revs.canonLater, data: '（我写的）后来雾港起了大火。' });
     w = await client.call('getWorld', { id: worldId });
+    expect(w.manifest.locked).toEqual(expect.arrayContaining(['canon', 'canonLater']));
     const lin = w.characters.find((x) => x.id === c.id);
     expect(lin?._meta.origin).toBe('adapted');
     expect(lin?._meta.canon?.fields).not.toContain('appearance.text');
@@ -301,6 +312,7 @@ describe('同人创世：如果……（23.5）', () => {
     expect(w.characters.map((x) => x.id).sort()).toEqual(before);
     expect(w.characters.find((x) => x.id === c.id)?.appearance.text).toBe('剪了短发');
     expect(w.canon).toContain('林夕留下了');
+    expect(w.canonLater?.trim()).toBe('（我写的）后来雾港起了大火。');
 
     // 重抽角色：原作人物原样留着（没锁也一样）
     await client.call('saveFanficSettings', { settings: { lock: false } });
@@ -337,6 +349,7 @@ describe('同人创世：如果……（23.5）', () => {
 
     const info = await client.call('inspectWorldPackage', { path: file });
     expect(info.parts.quotes).toBe(false);
+    expect(info.fanfic).toBe(true);
     // 默认带着
     const full = path.join(tmp, 'full.advworld');
     await client.call('exportWorld', { worldId, file: full });

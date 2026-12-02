@@ -28,6 +28,7 @@ import {
 } from '@auto-adv/schema';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type PlotRef, variableRefs } from '@auto-adv/engine/plotedit';
+import { CanonRefs, FanficCard, isCanonField, matchOrigin, type OriginFilter, OriginFilterBar, OriginTag } from '../components/canon.tsx';
 import { CardImportDialog, CardInfo, CardPromptsHint, ExportCardDialog, LorebookButtons } from '../components/cards.tsx';
 import { LearnSpeechPopover, LearnStyleDialog } from '../components/learn-style.tsx';
 import { ProfileGrid } from '../components/source-style.tsx';
@@ -187,10 +188,18 @@ export function LField({
   children: ReactNode;
 }) {
   const st = path && lock ? lock.state(path) : null;
+  // 原作来的实体：照原作写、还没改过的字段标一下（改了它就变成原作改编，23.4）
+  const panel = useContext(PanelContext);
+  const canon = !!path && isCanonField((panel?.draft as { _meta?: Parameters<typeof isCanonField>[0] } | null)?._meta, path);
   return (
     <div className={cx('flex flex-col gap-1.5', className)}>
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-muted">{label}</span>
+        {canon && (
+          <span className="text-[10.5px] text-accent-strong/75" title="照原作写的。改了以后这一项不再算原作的，整个变成「原作改编」" data-testid={`canon-${path}`}>
+            原作
+          </span>
+        )}
         {ai && path && <RewriteButton path={path} label={label} />}
         {extra}
         {st && path && lock && (
@@ -1047,6 +1056,7 @@ export function OverviewTab() {
   const st = world.style ?? StyleGuide.parse({});
   return (
     <div className="space-y-4">
+      <FanficCard world={world} />
       <EditPanel
         id="manifest"
         title="世界名和简介"
@@ -1159,6 +1169,12 @@ export function OverviewTab() {
         view={
           <Card className="grid grid-cols-2 gap-x-6 gap-y-3 p-5 text-sm">
             {!world.style && <p className="col-span-2 text-faint">还没有风格指南。</p>}
+            {st._meta.origin && (
+              <div className="col-span-2 -mb-1">
+                <OriginTag meta={st._meta} />
+                <span className="ml-2 text-xs text-faint">文风和例段是从原作学的</span>
+              </div>
+            )}
             <Info label="文风" value={st.prose.description} className="col-span-2" />
             {world.style && <Info label="叙述人称" value={POV[st.prose.pov]} />}
             {st.prose.samples.length > 0 && <Info label="文风例段" value={`${st.prose.samples.length} 段（演出时带几段在设置的「剧情」里改）`} />}
@@ -1227,36 +1243,127 @@ export function OverviewTab() {
 export function WorldviewTab() {
   const { world, onSaved } = useEdit();
   const locked = world.manifest.locked.includes('worldview');
+  const f = world.manifest.fanfic;
+  return (
+    <div className="space-y-4">
+      <EditPanel
+        id="worldview"
+        title="世界观"
+        value={world.worldview}
+        locked={locked ? ['worldview'] : []}
+        historyKey={world.worldview ? 'worldview' : undefined}
+        wholeLock={world.worldview ? ['worldview'] : undefined}
+        view={
+          <Card className="p-5">
+            {f?.parts.worldview && (
+              <div className="mb-3">
+                <OriginTag meta={{ origin: f.parts.worldview.origin }} source={f.source.title} />
+              </div>
+            )}
+            {world.worldview ? <Markdown text={world.worldview} /> : <Empty title="世界观还没有写" />}
+          </Card>
+        }
+        form={(d, set, lock) => (
+          <LField label="正文（Markdown）" path="worldview" lock={lock}>
+            <div className="grid grid-cols-2 gap-4">
+              <Textarea rows={22} value={d} onChange={(e) => set(e.target.value)} className="font-mono text-xs" data-testid="field-worldview" />
+              <div className="panel max-h-[34rem] overflow-y-auto rounded-lg p-4">
+                <Markdown text={d} />
+              </div>
+            </div>
+          </LField>
+        )}
+        save={async (d, locks) => {
+          const want = locks.locked.includes('worldview');
+          await savePart(
+            {
+              worldId: world.manifest.id,
+              part: 'worldview',
+              base: world.revs.worldview,
+              data: d,
+              unlocked: locks.unlocked,
+              ...(want !== locked ? { lock: want } : {}),
+            },
+            onSaved,
+          );
+        }}
+      />
+      {f && (
+        <CanonTextPanel
+          part="canon"
+          title="原作前情"
+          hint={f.entry === 'parallel' ? '平行世界不写原作前情。' : '到分歧点为止原作里发生了什么。每一步创世和游玩时都交给 AI。'}
+          text={world.canon ?? ''}
+          origin={f.parts.canon?.origin}
+          source={f.source.title}
+        />
+      )}
+      {f && f.entry !== 'follow' && (
+        <CanonTextPanel
+          part="canonLater"
+          title="原作后来的发展"
+          hint={f.later === 'director' ? '交给导演参考（演员看不到）。在世界设置里可以改成不给。' : '现在不给 AI 看。在世界设置里打开"给导演参考"才会用上。'}
+          text={world.canonLater ?? ''}
+          collapsed
+        />
+      )}
+    </div>
+  );
+}
+
+/** 同人世界的两块文字（23.5）：原作前情、原作后来的发展。没有 `_meta`，锁记在 world.json 里。 */
+function CanonTextPanel({
+  part,
+  title,
+  hint,
+  text,
+  origin,
+  source,
+  collapsed,
+}: {
+  part: 'canon' | 'canonLater';
+  title: string;
+  hint: string;
+  text: string;
+  origin?: 'canon' | 'adapted';
+  source?: string;
+  collapsed?: boolean;
+}) {
+  const { world, onSaved } = useEdit();
+  const [open, setOpen] = useState(!collapsed);
+  const locked = world.manifest.locked.includes(part);
   return (
     <EditPanel
-      id="worldview"
-      title="世界观"
-      value={world.worldview}
-      locked={locked ? ['worldview'] : []}
-      historyKey={world.worldview ? 'worldview' : undefined}
-      wholeLock={world.worldview ? ['worldview'] : undefined}
-      view={<Card className="p-5">{world.worldview ? <Markdown text={world.worldview} /> : <Empty title="世界观还没有写" />}</Card>}
-      form={(d, set, lock) => (
-        <LField label="正文（Markdown）" path="worldview" lock={lock}>
-          <div className="grid grid-cols-2 gap-4">
-            <Textarea rows={22} value={d} onChange={(e) => set(e.target.value)} className="font-mono text-xs" data-testid="field-worldview" />
-            <div className="panel max-h-[34rem] overflow-y-auto rounded-lg p-4">
-              <Markdown text={d} />
-            </div>
+      id={part}
+      title={title}
+      value={text}
+      locked={locked ? [part] : []}
+      historyKey={text ? part : undefined}
+      wholeLock={text ? [part] : undefined}
+      view={
+        <Card className="p-5" data-testid={`canon-text-${part}`}>
+          <div className="flex items-center gap-2 pr-40">
+            <span className="text-sm font-semibold">{title}</span>
+            <OriginTag meta={origin ? { origin } : undefined} source={source} />
+            {collapsed && text && (
+              <button type="button" className="text-xs text-accent-strong hover:underline" onClick={() => setOpen((x) => !x)}>
+                {open ? '收起' : '展开'}
+              </button>
+            )}
           </div>
+          <p className="mt-1 text-xs text-faint">{hint}</p>
+          {open && (text ? <div className="mt-3 text-sm leading-relaxed whitespace-pre-wrap text-muted">{text}</div> : <p className="mt-3 text-sm text-faint">（空）</p>)}
+        </Card>
+      }
+      form={(d, set, lock) => (
+        <LField label={title} path={part} lock={lock} hint={hint}>
+          <Textarea rows={14} value={d} onChange={(e) => set(e.target.value)} data-testid={`field-${part}`} />
         </LField>
       )}
       save={async (d, locks) => {
-        const want = locks.locked.includes('worldview');
+        const want = locks.locked.includes(part);
         await savePart(
-          {
-            worldId: world.manifest.id,
-            part: 'worldview',
-            base: world.revs.worldview,
-            data: d,
-            unlocked: locks.unlocked,
-            ...(want !== locked ? { lock: want } : {}),
-          },
+          { worldId: world.manifest.id, part, base: world.revs[part], data: d, unlocked: locks.unlocked, ...(want !== locked ? { lock: want } : {}) },
           onSaved,
         );
       }}
@@ -1281,6 +1388,7 @@ const newCharacter = (): Character => ({ ...Character.parse({ id: 'new', name: '
 export function CharactersTab() {
   const { world, onSaved } = useEdit();
   const [adding, setAdding] = useState(0);
+  const [origin, setOrigin] = useState<OriginFilter>('all');
   const [cardFiles, setCardFiles] = useState<string[] | null>(null);
   const pickCards = async () => {
     const files = (await window.autoAdv?.pickCards('选择角色卡（PNG、JSON、CharX，可以多选）')) ?? [];
@@ -1296,23 +1404,31 @@ export function CharactersTab() {
           onImported={() => void engine.call('getWorld', { id: world.manifest.id }).then(onSaved)}
         />
       )}
-      {world.editable && (
-        <div className="flex justify-end gap-1">
-          <DeletedButton kind="character" />
-          <Button size="sm" variant="ghost" onClick={() => void pickCards()} data-testid="import-cards" title="SillyTavern 的角色卡：PNG、JSON、CharX">
-            导入角色卡
-          </Button>
-          <AiAddButton kind="character" />
-          <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-character">
-            添加角色
-          </Button>
+      {(world.editable || world.manifest.fanfic) && (
+        <div className="flex items-center justify-end gap-1">
+          <OriginFilterBar world={world} items={world.characters} value={origin} onChange={setOrigin} />
+          <span className="flex-1" />
+          {world.editable && (
+            <>
+              <DeletedButton kind="character" />
+              <Button size="sm" variant="ghost" onClick={() => void pickCards()} data-testid="import-cards" title="SillyTavern 的角色卡：PNG、JSON、CharX">
+                导入角色卡
+              </Button>
+              <AiAddButton kind="character" />
+              <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-character">
+                添加角色
+              </Button>
+            </>
+          )}
         </div>
       )}
       {adding > 0 && <CharacterPanel key={`new${adding}`} c={newCharacter()} isNew onDiscard={() => setAdding(0)} />}
       {world.characters.length === 0 && adding === 0 && <Empty title="还没有角色" />}
-      {world.characters.map((c) => (
-        <CharacterPanel key={c.id} c={c} />
-      ))}
+      {world.characters
+        .filter((c) => matchOrigin(c._meta, origin))
+        .map((c) => (
+          <CharacterPanel key={c.id} c={c} />
+        ))}
     </div>
   );
 }
@@ -1594,6 +1710,7 @@ export function CharacterCard({ c, all, worldId }: { c: Character; all: Characte
       <div className="flex items-center gap-2 pr-28">
         <span className="text-base font-semibold">{c.name}</span>
         <Badge tone={c.role === 'protagonist' ? 'accent' : 'neutral'}>{ROLE_NAMES[c.role] ?? c.role}</Badge>
+        <OriginTag meta={c._meta} />
         <span className="text-xs text-faint">{[c.gender, c.age].filter(Boolean).join(' · ')}</span>
         {c._meta.locked.length > 0 && (
           <span className="text-faint" title={`锁着的：${c._meta.locked.join('、')}`}>
@@ -1602,6 +1719,7 @@ export function CharacterCard({ c, all, worldId }: { c: Character; all: Characte
         )}
       </div>
       {c.summary && <p className="mt-1.5 text-sm text-muted">{c.summary}</p>}
+      <CanonRefs meta={c._meta} className="mt-1" />
       <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm">
         <Info label="外貌" value={c.appearance.text} />
         <Info label="性格" value={c.personality.traits.join('、')} />
@@ -1637,23 +1755,32 @@ const newLocation = (): Location => ({ ...Location.parse({ id: 'new', name: '-' 
 export function LocationsTab() {
   const { world } = useEdit();
   const [adding, setAdding] = useState(0);
+  const [origin, setOrigin] = useState<OriginFilter>('all');
   return (
     <div className="space-y-3">
-      {world.editable && (
-        <div className="flex justify-end gap-1">
-          <DeletedButton kind="location" />
-          <AiAddButton kind="location" />
-          <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-location">
-            添加地点
-          </Button>
+      {(world.editable || world.manifest.fanfic) && (
+        <div className="flex items-center justify-end gap-1">
+          <OriginFilterBar world={world} items={world.locations} value={origin} onChange={setOrigin} />
+          <span className="flex-1" />
+          {world.editable && (
+            <>
+              <DeletedButton kind="location" />
+              <AiAddButton kind="location" />
+              <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-location">
+                添加地点
+              </Button>
+            </>
+          )}
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
         {adding > 0 && <LocationPanel key={`new${adding}`} l={newLocation()} isNew onDiscard={() => setAdding(0)} />}
         {world.locations.length === 0 && adding === 0 && <Empty title="还没有地点" />}
-        {world.locations.map((l) => (
-          <LocationPanel key={l.id} l={l} />
-        ))}
+        {world.locations
+          .filter((l) => matchOrigin(l._meta, origin))
+          .map((l) => (
+            <LocationPanel key={l.id} l={l} />
+          ))}
       </div>
     </div>
   );
@@ -1686,8 +1813,12 @@ function LocationPanel({ l, isNew, onDiscard }: { l: Location; isNew?: boolean; 
             <BgImage id={l.id} />
           </div>
           <div className="p-4">
-            <div className="font-medium">{l.name}</div>
+            <div className="flex items-center gap-2">
+              <span className="font-medium">{l.name}</span>
+              <OriginTag meta={l._meta} />
+            </div>
             <p className="mt-1.5 text-sm leading-relaxed text-muted">{l.description}</p>
+            <CanonRefs meta={l._meta} className="mt-1.5" />
             {l.connections.length > 0 && (
               <div className="mt-2 text-xs text-faint">通往：{l.connections.map((id) => world.locations.find((x) => x.id === id)?.name ?? id).join('、')}</div>
             )}
@@ -1748,23 +1879,32 @@ const newLore = (): LoreEntry => ({ ...LoreEntry.parse({ id: 'new', title: '-', 
 export function LoreTab() {
   const { world, onSaved } = useEdit();
   const [adding, setAdding] = useState(0);
+  const [origin, setOrigin] = useState<OriginFilter>('all');
   return (
     <div className="grid gap-2">
-      {world.editable && (
-        <div className="flex justify-end gap-1">
-          <LorebookButtons world={world} onSaved={onSaved} />
-          <DeletedButton kind="lore" />
-          <AiAddButton kind="lore" />
-          <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-lore">
-            添加设定
-          </Button>
+      {(world.editable || world.manifest.fanfic) && (
+        <div className="flex items-center justify-end gap-1">
+          <OriginFilterBar world={world} items={world.lore} value={origin} onChange={setOrigin} />
+          <span className="flex-1" />
+          {world.editable && (
+            <>
+              <LorebookButtons world={world} onSaved={onSaved} />
+              <DeletedButton kind="lore" />
+              <AiAddButton kind="lore" />
+              <Button size="sm" onClick={() => setAdding(adding + 1)} disabled={adding > 0} data-testid="add-lore">
+                添加设定
+              </Button>
+            </>
+          )}
         </div>
       )}
       {adding > 0 && <LorePanel key={`new${adding}`} e={newLore()} isNew onDiscard={() => setAdding(0)} />}
       {world.lore.length === 0 && adding === 0 && <Empty title="设定集是空的" />}
-      {world.lore.map((e) => (
-        <LorePanel key={e.id} e={e} />
-      ))}
+      {world.lore
+        .filter((e) => matchOrigin(e._meta, origin))
+        .map((e) => (
+          <LorePanel key={e.id} e={e} />
+        ))}
     </div>
   );
 }
@@ -1800,8 +1940,10 @@ function LorePanel({ e, isNew, onDiscard }: { e: LoreEntry; isNew?: boolean; onD
             {!e.enabled && <Badge tone="warn">停用</Badge>}
             {e.activation === 'always' && <Badge tone="accent">常驻</Badge>}
             {e.scope !== 'global' && <Badge>{scopeLabel(world, e.scope)}</Badge>}
+            <OriginTag meta={e._meta} />
           </div>
           <p className={cx('mt-1.5 text-sm leading-relaxed', e.enabled ? 'text-muted' : 'text-faint')}>{e.content}</p>
+          <CanonRefs meta={e._meta} className="mt-1.5" />
           {e.activation === 'keyword' && (
             <div className="mt-2 text-xs text-faint">
               触发词：{e.keys.join('、')}

@@ -318,6 +318,8 @@ export interface PackageInfo {
   exportedAt: string | null;
   /** 不导入的文件（世界格式里没有的）。 */
   skipped: string[];
+  /** 同人世界（才有"原作摘录"这一部分）。 */
+  fanfic: boolean;
 }
 
 interface Picked {
@@ -422,6 +424,7 @@ export class WorldPackage {
         appVersion: exportManifest?.appVersion ?? null,
         exportedAt: exportManifest?.exportedAt ?? null,
         skipped,
+        fanfic: !!m.data.fanfic,
       };
       return new WorldPackage(zip, picked, exportManifest, m.data, info);
     } catch (err) {

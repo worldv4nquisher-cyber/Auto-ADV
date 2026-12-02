@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   ComfyImageClient,
   encodeRgbaPng,
@@ -299,6 +300,7 @@ export class Engine {
       story: s.story,
       compat: s.compat,
       sources: s.sources,
+      fanfic: s.fanfic,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -631,6 +633,7 @@ export class Engine {
       cover: coverOf(d, index),
       cast: [...lead, ...chars.filter((c) => c.role !== 'protagonist')].slice(0, 6).map((c) => ({ id: c.id, name: c.name, sprite: fileOf(`sprite/${c.id}/neutral`) })),
       lastPlay: last && { id: last.id, title: last.title, mode: last.mode, updatedAt: last.updatedAt, preview: last.preview },
+      fanfic: m.fanfic ? { source: m.fanfic.source.title, entry: m.fanfic.entry } : null,
     };
   }
 
@@ -710,9 +713,11 @@ export class Engine {
       }
       if (models !== undefined || notes !== undefined || stops !== undefined) {
         const options = migrateGenesisOptions(m.genesis.options);
+        const merged = { ...options, ...(models !== undefined ? { models } : {}), ...(notes !== undefined ? { notes } : {}) };
         next.genesis = {
           ...m.genesis,
-          options: { ...options, ...(models !== undefined ? { models } : {}), ...(notes !== undefined ? { notes } : {}) },
+          // 模型和附加要求没改就不动选项：选项是「世界选项」这块输入，重写一遍可能让步骤平白算成过期
+          options: isDeepStrictEqual(merged, options) ? m.genesis.options : merged,
           ...(stops !== undefined ? { stops } : {}),
         };
       }

@@ -126,6 +126,8 @@ export interface SettingsView {
   compat: CompatSettings;
   /** 原作库（23.8）：字数和文件的上限、分块大小。 */
   sources: SourceSettings;
+  /** 同人（23.8）：新建同人世界默认的切入方式、带几个原作人物、原作内容锁不锁、原作后面的剧情给不给导演看。 */
+  fanfic: FanficSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -491,6 +493,8 @@ export interface WorldSummary {
   cast: { id: string; name: string; sprite: string | null }[];
   /** 最近玩的周目（不算试玩）；没玩过为 null。 */
   lastPlay: LastPlayInfo | null;
+  /** 同人世界（23.5）：哪部原作、怎么切入的；不是同人为 null。创世步骤多一步「原作」。 */
+  fanfic: { source: string; entry: FanficEntry } | null;
 }
 
 export interface LastPlayInfo {
@@ -647,6 +651,8 @@ export interface WorldPackageInfo {
   exportedAt: string | null;
   /** 世界格式里没有、不会导入的文件。 */
   skipped: string[];
+  /** 同人世界：才有"原作摘录"这一部分。 */
+  fanfic: boolean;
   /** 这台电脑上已经有这个世界（同一个 id）：导入时要选另存为新世界还是覆盖。 */
   exists: { title: string } | null;
 }

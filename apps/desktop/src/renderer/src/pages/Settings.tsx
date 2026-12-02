@@ -23,6 +23,9 @@ import {
   type RoleRoute,
   ShareSettings,
   SourceSettings,
+  FANFIC_ENTRY_LABELS,
+  type FanficEntry,
+  FanficSettings,
   StorySettings,
   type VoiceDef,
 } from '@auto-adv/schema';
@@ -1487,7 +1490,7 @@ function StorySettingsTab() {
 
 const SOURCE_DEFAULTS = SourceSettings.parse({});
 
-/** 原作（23.8）：导入的上限、分块大小。抽取、同人的设置在后面几步加。 */
+/** 原作（23.8）：导入的上限、分块大小、读取、合并人物、文风；下面一张卡是同人的默认值。 */
 function SourceSettingsTab() {
   const { settings, refresh } = useSettings();
   const toast = useToast();
@@ -1693,7 +1696,92 @@ function SourceSettingsTab() {
           </Button>
         </div>
       </Card>
+      <FanficSettingsCard />
     </div>
+  );
+}
+
+const FANFIC_DEFAULTS = FanficSettings.parse({});
+
+/** 同人（23.8）：新建同人世界的默认值。原作后面的剧情给不给看，每个世界在世界设置里另设。 */
+function FanficSettingsCard() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<FanficSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.fanfic);
+  }, [settings]);
+  if (!settings || !draft) return null;
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.fanfic);
+  const save = async () => {
+    try {
+      await engine.call('saveFanficSettings', { settings: draft });
+      await refresh();
+      toast('ok', '已保存同人设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+  const row = (title: string, hint: string, input: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">{input}</div>
+    </div>
+  );
+  return (
+    <Card className="space-y-5 p-5" data-testid="fanfic-settings">
+      <div className="text-xs font-medium text-muted">同人</div>
+      {row(
+        '默认的切入方式',
+        '新建世界选「从原作」时先选上哪种。',
+        <Select className="w-40" value={draft.entry} onChange={(e) => setDraft({ ...draft, entry: e.target.value as FanficEntry })} data-testid="fanfic-default-entry">
+          {(Object.keys(FANFIC_ENTRY_LABELS) as FanficEntry[]).map((k) => (
+            <option key={k} value={k}>
+              {FANFIC_ENTRY_LABELS[k].name}
+            </option>
+          ))}
+        </Select>,
+      )}
+      {row(
+        '默认带几个原作人物',
+        '按到分歧点为止出场的章数，取前几个（已经不在了的不算）。新建时可以再勾选。每个人物「原作」那一步调用一次模型。',
+        <>
+          <Input type="number" min={1} max={30} className="w-24" value={draft.people} onChange={(e) => setDraft({ ...draft, people: clamp(e.target.value, 1, 30) })} data-testid="fanfic-default-people" />
+          个
+        </>,
+      )}
+      {row(
+        '没带进世界的原作人物写进设定集',
+        '出场两章以上的写成设定集的「人物」条目（名字是触发词），故事里提到时 AI 知道是谁。不调模型。0 是不写。',
+        <>
+          最多
+          <Input type="number" min={0} max={100} className="w-24" value={draft.lorePeople} onChange={(e) => setDraft({ ...draft, lorePeople: clamp(e.target.value, 0, 100) })} data-testid="fanfic-lore-people" />
+          个
+        </>,
+      )}
+      {row(
+        '原作内容写进世界时锁住',
+        '锁住的字段重抽时不会被冲掉。不锁的话，重抽角色、地点这几步时原作来的照样留着（归「原作」那一步管），重抽「原作」才会按原作重写。',
+        <Toggle checked={draft.lock} onChange={(v) => setDraft({ ...draft, lock: v })} label="原作内容写进世界时锁住" testId="fanfic-lock" />,
+      )}
+      {row(
+        '原作后面的剧情默认给导演参考',
+        '"如果……"和平行世界：导演知道原作后来怎么发展，可以借伏笔和人物；演员永远看不到。每个世界在世界设置里能另改。',
+        <Toggle checked={draft.later === 'director'} onChange={(v) => setDraft({ ...draft, later: v ? 'director' : 'hidden' })} label="原作后面的剧情默认给导演参考" testId="fanfic-default-later" />,
+      )}
+      <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <Button variant="ghost" onClick={() => setDraft(FANFIC_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(FANFIC_DEFAULTS)}>
+          恢复默认
+        </Button>
+        <Button variant="primary" disabled={!changed} onClick={() => void save()} data-testid="fanfic-settings-save">
+          保存
+        </Button>
+      </div>
+    </Card>
   );
 }
 
