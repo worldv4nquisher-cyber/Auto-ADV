@@ -1,0 +1,17 @@
+{
+  "name": "@auto-adv/compat",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Auto-ADV 和外部格式（SillyTavern 角色卡、世界书）互转",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@auto-adv/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

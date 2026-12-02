@@ -56,7 +56,7 @@ const ENTITY_FILES: [RegExp, z.ZodType][] = [
   [new RegExp(`^locations/${ID}\\.json$`), Location],
   [new RegExp(`^setting/lore/${ID}\\.json$`), LoreEntry],
 ];
-const TEXT_FILES = [/^setting\/worldview\.md$/, /^plot\/scenes\/[^/]+\.adv$/];
+const TEXT_FILES = [/^setting\/worldview\.md$/, /^plot\/scenes\/[^/]+\.adv$/, /^story\/canon(?:-later)?\.md$/];
 /** 有历史版本的内容（20.5）：清单、布局、素材登记没有。 */
 const NO_HISTORY = new Set(['world.json', 'plot/layout.json', 'assets/index.json', 'assets/voices.json', 'assets/settings.json']);
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
@@ -207,6 +207,20 @@ function snapshotPlayDb(src: string, dest: string, parts: ExportParts): boolean 
   }
 }
 
+/**
+ * 导出时不带原作摘录（23.10 第 3 条）：原作来的、还没改过的台词例句和文风例段拿掉。
+ * 你改过的（不在 `_meta.canon.fields` 里了）是你自己写的，照样带。
+ */
+export function stripCanonQuotes(rel: string, data: Uint8Array): Uint8Array {
+  const field = /^characters\/[^/]+\/character\.json$/.test(rel) ? 'speech.examples' : rel === 'style/style.json' ? 'prose.samples' : null;
+  if (!field) return data;
+  const raw = parseJson(data) as { _meta?: { canon?: { fields?: string[] } }; speech?: { examples?: unknown }; prose?: { samples?: unknown } } | null;
+  if (!raw || typeof raw !== 'object' || !raw._meta?.canon?.fields?.includes(field)) return data;
+  if (field === 'speech.examples' && raw.speech) raw.speech.examples = [];
+  if (field === 'prose.samples' && raw.prose) raw.prose.samples = [];
+  return Buffer.from(`${JSON.stringify(raw, null, 2)}\n`);
+}
+
 export interface ExportResult {
   file: string;
   /** 包里的文件数（不算 export.json）。 */
@@ -245,6 +259,7 @@ export async function exportWorldPackage(o: {
         if (index?.success) data = Buffer.from(`${JSON.stringify(stripAssetIndex(index.data, keep), null, 2)}\n`);
       }
       if (rel === 'assets/settings.json') data = stripLocalSettings(data);
+      if (!o.parts.quotes && o.manifest.fanfic) data = stripCanonQuotes(rel, data);
       hashes[rel] = sha256(data);
       await zip.add(rel, data, { compress: kind !== 'images' && kind !== 'bgm' && kind !== 'voice' });
     }
@@ -303,6 +318,8 @@ export interface PackageInfo {
   exportedAt: string | null;
   /** 不导入的文件（世界格式里没有的）。 */
   skipped: string[];
+  /** 同人世界（才有"原作摘录"这一部分）。 */
+  fanfic: boolean;
 }
 
 interface Picked {
@@ -396,6 +413,7 @@ export class WorldPackage {
         playthroughs: has('db') && (exportManifest ? exportManifest.parts.playthroughs : true),
         progress: has('db') && (exportManifest ? exportManifest.parts.progress : true),
         history: has('history'),
+        quotes: exportManifest ? exportManifest.parts.quotes : true,
       };
       const info: PackageInfo = {
         id: m.data.id,
@@ -406,6 +424,7 @@ export class WorldPackage {
         appVersion: exportManifest?.appVersion ?? null,
         exportedAt: exportManifest?.exportedAt ?? null,
         skipped,
+        fanfic: !!m.data.fanfic,
       };
       return new WorldPackage(zip, picked, exportManifest, m.data, info);
     } catch (err) {

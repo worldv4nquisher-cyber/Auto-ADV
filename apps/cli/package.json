@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@auto-adv/providers": "workspace:*",
-    "@auto-adv/engine": "workspace:*"
+    "@auto-adv/engine": "workspace:*",
+    "@auto-adv/schema": "workspace:*"
   }
 }

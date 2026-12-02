@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { EntityMeta, Id, KnownBy } from './common.ts';
+import { FanficInfo } from './fanfic.ts';
+import { ProseProfile } from './style.ts';
 import { FORMAT_VERSION } from './version.ts';
 
 /** 创世管线中某一步的状态。 */
@@ -54,6 +56,10 @@ export const WorldManifest = z.object({
   locked: z.array(z.string()).default([]),
   /** 这个世界自己的编辑器设置（只写和全局不一样的项，20.11 的世界一层）。 */
   editor: z.record(z.string(), z.unknown()).optional(),
+  /** 这个世界自己的演出设置（设定集扫描几条、递归触发……，只写和全局不一样的项，23.8）。 */
+  story: z.record(z.string(), z.unknown()).optional(),
+  /** 同人世界（23.5）：从哪部原作、哪一刻、按什么方式分出来的。普通世界没有。 */
+  fanfic: FanficInfo.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifest>;
 
@@ -118,6 +124,8 @@ export const Character = z.object({
     .default([]),
   expressions: z.array(z.string()).default(['neutral']),
   voice: z.object({ provider: z.string(), voiceId: z.string() }).optional(),
+  /** 附加说明（23.7）：原样附在演这个角色的提示词后面，比如角色卡自带的提示词。 */
+  notes: z.string().default(''),
   _meta: EntityMeta.default({ locked: [] }),
 });
 export type Character = z.infer<typeof Character>;
@@ -130,6 +138,18 @@ export const LoreEntry = z.object({
   content: z.string(),
   category: z.string().default('general'),
   keys: z.array(z.string()).default([]),
+  /**
+   * 次关键词（23.7，和 SillyTavern 世界书的 keysecondary 对应）：主关键词命中以后再按 logic 看次关键词。
+   * 关键词写成 `/…/flags` 是正则。
+   */
+  secondaryKeys: z.array(z.string()).default([]),
+  /** andAny 次关键词任一出现、andAll 全部出现、notAny 一个都没出现、notAll 没有全部出现。没有次关键词时不看。 */
+  logic: z.enum(['andAny', 'andAll', 'notAny', 'notAll']).default('andAny'),
+  caseSensitive: z.boolean().default(false),
+  /** 整词匹配：关键词前后不能紧挨着字母、数字（对英文有用，中文不受影响）。 */
+  wholeWord: z.boolean().default(false),
+  /** 停用的条目不会被带上。 */
+  enabled: z.boolean().default(true),
   activation: z.enum(['always', 'keyword', 'semantic']).default('keyword'),
   /** global / character:<id> / location:<id> */
   scope: z.string().default('global'),
@@ -160,6 +180,8 @@ export const StyleGuide = z.object({
       pov: z.enum(['first', 'second', 'third']).default('third'),
       description: z.string().default(''),
       samples: z.array(z.string()).default([]),
+      /** 从文字学文风（23.6）时引擎数出来的文风画像；只给人看，演出时不用。 */
+      profile: ProseProfile.optional(),
     })
     .default({ pov: 'third', description: '', samples: [] }),
   art: z

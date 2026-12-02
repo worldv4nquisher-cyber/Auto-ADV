@@ -31,6 +31,14 @@ const bridge = {
   pickWorldPackage: (title?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pickWorldPackage', title),
   /** 选导出世界包保存到哪；取消时为 null。 */
   saveWorldPackage: (title?: string, defaultName?: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveWorldPackage', title, defaultName),
+  /** 首页「导入」：世界包、角色卡、世界书，可以多选；取消时为空数组。 */
+  pickImport: (title?: string): Promise<string[]> => ipcRenderer.invoke('dialog:pickImport', title),
+  /** 选角色卡（可以多选），lorebook 为 true 时选一本世界书；取消时为空数组。 */
+  pickCards: (title?: string, lorebook?: boolean): Promise<string[]> => ipcRenderer.invoke('dialog:pickCards', title, lorebook),
+  /** 选原作的文件（txt、epub、Markdown、HTML，可以几个）；取消返回空数组。 */
+  pickSources: (title?: string): Promise<string[]> => ipcRenderer.invoke('dialog:pickSources', title),
+  /** 选导出的文件保存到哪：kind 是 png、json、zip；取消时为 null。 */
+  saveFile: (title: string, defaultName: string, kind: 'png' | 'json' | 'zip'): Promise<string | null> => ipcRenderer.invoke('dialog:saveFile', title, defaultName, kind),
   /** 双击打开的 .advworld（启动时或者之后）；没有为 null。取一次就清掉。 */
   takeOpenedFile: (): Promise<string | null> => ipcRenderer.invoke('app:takeOpenedFile'),
   /** 拖进窗口的文件在磁盘上的路径（不是磁盘上的文件为空字符串）。 */

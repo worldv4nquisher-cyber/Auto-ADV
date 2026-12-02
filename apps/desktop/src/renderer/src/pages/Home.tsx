@@ -1,5 +1,5 @@
 import type { PlayBrief, WorldSummary } from '@auto-adv/engine/api';
-import { GENESIS_STEPS } from '@auto-adv/schema';
+import { genesisSteps } from '@auto-adv/schema';
 import { Check, FolderInput, Import, Play, Plus, Sparkles } from 'lucide-react';
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePackageImport } from '../components/share.tsx';
@@ -391,9 +391,14 @@ function Shelf({
         <h2 className="text-[15px] font-semibold tracking-wide">我的世界</h2>
         {all.length > 0 && <Segmented size="sm" value={filter} onChange={setFilter} items={items} testIdPrefix="shelf" />}
         <span className="flex-1" />
-        <Button size="sm" data-testid="import-world" onClick={onImportPackage} title="导入别人分享的 .advworld（也可以直接拖进窗口、双击打开）">
+        <Button
+          size="sm"
+          data-testid="import-world"
+          onClick={onImportPackage}
+          title="导入别人分享的 .advworld，或者 SillyTavern 的角色卡（PNG、JSON、CharX）、世界书。也可以直接拖进窗口"
+        >
           <Import className="size-3.5" strokeWidth={1.8} />
-          导入世界
+          导入
         </Button>
         <Button size="sm" variant="ghost" data-testid="import-world-folder" loading={importing} onClick={onImportFolder} title="导入一个世界文件夹（里面有 world.json），比如自带的示例世界">
           {!importing && <FolderInput className="size-3.5" strokeWidth={1.8} />}
@@ -432,22 +437,25 @@ function WorldCard({ world, onOpen }: { world: WorldSummary; onOpen: () => void 
   useEffect(() => () => hover(null), [hover]);
   const job = jobs[world.id];
   const steps = { ...world.steps, ...job?.steps };
-  const done = GENESIS_STEPS.filter((s) => steps[s.id]?.status === 'done').length;
+  const stepList = genesisSteps(!!world.fanfic || !!job?.fanfic);
+  const done = stepList.filter((s) => steps[s.id]?.status === 'done').length;
   const running = !!job || world.running;
   const url = coverUrl(world);
   const art = artStyle(world);
   const badge = running ? (
     <span className="tag">
-      生成中 {done}/{GENESIS_STEPS.length}
+      生成中 {done}/{stepList.length}
     </span>
   ) : world.status === 'failed' ? (
     <span className="tag tag-err">生成失败</span>
-  ) : GENESIS_STEPS.some((s) => steps[s.id]?.status === 'review') ? (
+  ) : stepList.some((s) => steps[s.id]?.status === 'review') ? (
     <span className="tag tag-accent">等你看</span>
   ) : world.status === 'generating' ? (
     <span className="tag tag-warn">生成中断</span>
   ) : null;
-  const sub = [world.genre, world.characterCount > 0 ? `${world.characterCount} 个角色` : null].filter(Boolean).join(' · ') || (world.mode === 'manual' ? '手动创建' : '');
+  const sub =
+    [world.fanfic ? `《${world.fanfic.source}》同人` : world.genre, world.characterCount > 0 ? `${world.characterCount} 个角色` : null].filter(Boolean).join(' · ') ||
+    (world.mode === 'manual' ? '手动创建' : '');
 
   return (
     <button
@@ -475,7 +483,7 @@ function WorldCard({ world, onOpen }: { world: WorldSummary; onOpen: () => void 
           <span className="wcard-sub">{sub || ' '}</span>
           {running && (
             <span className="wcard-steps" aria-hidden>
-              {GENESIS_STEPS.map((s) => (
+              {stepList.map((s) => (
                 <i key={s.id} className={steps[s.id]?.status === 'done' ? 'done' : steps[s.id]?.status === 'running' ? 'now' : ''} />
               ))}
             </span>

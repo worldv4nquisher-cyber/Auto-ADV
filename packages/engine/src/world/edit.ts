@@ -15,6 +15,7 @@ import {
   WorldBrief,
 } from '@auto-adv/schema';
 import { z } from 'zod';
+import { isRegexKey, loreRegex } from '../play/context.ts';
 import type { WorldData, WorldPartKey } from './store.ts';
 
 /** 能编辑的一块内容。新建的角色、地点、设定条目 id 留空，由引擎分配。 */
@@ -23,6 +24,8 @@ export type WorldPart =
   | { part: 'brief'; data: WorldBrief }
   | { part: 'style'; data: StyleGuide }
   | { part: 'worldview'; data: string }
+  /** 同人世界的原作前情、原作后来的发展（23.5）。 */
+  | { part: 'canon' | 'canonLater'; data: string }
   | { part: 'variables'; data: VariableDef[] }
   | { part: 'opening'; data: StoryOpening }
   | { part: 'character'; data: Omit<Character, 'id'> & { id?: string } }
@@ -70,6 +73,10 @@ export function contentOf(world: WorldData, key: RevKey): unknown {
       return world.style;
     case 'worldview':
       return world.worldview;
+    case 'canon':
+      return world.canon ?? '';
+    case 'canonLater':
+      return world.canonLater ?? '';
     case 'variables':
       return world.variables;
     case 'opening':
@@ -93,6 +100,7 @@ export function allRevs(world: WorldData): Record<string, string> {
     'brief',
     'style',
     'worldview',
+    ...(world.manifest.fanfic ? (['canon', 'canonLater'] as const) : []),
     'variables',
     'opening',
     'plot',
@@ -261,6 +269,10 @@ export function checkWorld(world: WorldData): WorldIssue[] {
     if (scope?.[1] === 'character' && !chars.has(scope[2] as string)) warn(key, `范围里的角色 ${scope[2]} 不存在`, 'scope');
     if (scope?.[1] === 'location' && !locs.has(scope[2] as string)) warn(key, `范围里的地点 ${scope[2]} 不存在`, 'scope');
     if (e.activation === 'keyword' && e.keys.length === 0) warn(key, '按关键词触发，但没有关键词，永远不会出现', 'keys');
+    for (const [field, keys] of [['keys', e.keys], ['secondaryKeys', e.secondaryKeys]] as const) {
+      const bad = keys.find((k) => isRegexKey(k) && !loreRegex(k));
+      if (bad) warn(key, `正则关键词「${clipText(bad)}」写错了或者太复杂（可能跑很久），不会触发`, field);
+    }
   }
   const o = world.opening;
   if (o) {

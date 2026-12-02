@@ -188,6 +188,16 @@ function plotReport(user: string) {
 }
 
 /** 剧情图：创世时 6 幕（一个岔路、一个看好感的结局分歧），续写时 3 幕。 */
+/** 沿原作走（23.5）：给了原作事件，前两幕标上对应的事件编号。 */
+function followCanon(user: string, graph: string): string {
+  if (!user.includes('## 原作接下来的关键事件')) return graph;
+  const g = JSON.parse(graph) as { scenes: { canon?: string[] }[] };
+  g.scenes.forEach((sc, i) => {
+    if (i < 2 && user.includes(`\nE${i + 1} `)) sc.canon = [`E${i + 1}`];
+  });
+  return JSON.stringify(g);
+}
+
 function plotGraph(user: string, sequel: boolean, count: number): string {
   const cast = [...user.matchAll(/^- (char_\d+)：([^\s（\n]+)(（主角)?/gm)].map((m) => ({ id: m[1] as string, name: m[2] as string, hero: !!m[3] }));
   const heroine = cast.find((c) => !c.hero) ?? cast[0] ?? { id: 'char_02', name: '林夕' };
@@ -312,6 +322,26 @@ export function storyReply(info: MockRequestInfo): string | undefined {
         relationships: [],
       });
     }
+    case 'card_character': {
+      // 整理角色卡（23.7）：名字照卡片的
+      const name = /^名字：(.+)$/m.exec(firstUser)?.[1]?.trim() ?? '无名';
+      return JSON.stringify({
+        name,
+        role: 'heroine',
+        gender: '女',
+        age: '',
+        summary: `${name}，从角色卡整理来的角色（模拟 #${info.count}）`,
+        appearance: '',
+        imagePrompt: '',
+        traits: ['温柔', '固执'],
+        speechStyle: '说话轻声细语',
+        speechExamples: [],
+        background: `${name}的经历，从卡片整理（模拟 #${info.count}）。`,
+        goals: [],
+        secret: '',
+        relationships: [],
+      });
+    }
     case 'world_location': {
       const fixedName = /- 名字：(.+)/.exec(firstUser)?.[1]?.trim();
       return JSON.stringify({
@@ -339,7 +369,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       });
     case 'plot_graph':
       // 观察模式续写新篇章时，系统提示是导演
-      return plotGraph(firstUser, system.includes('导演'), info.count);
+      return followCanon(firstUser, plotGraph(firstUser, system.includes('导演'), info.count));
     case 'plot_scene':
       return plotScene(firstUser, info.count);
     case 'plot_branch': {
@@ -406,6 +436,90 @@ export function storyReply(info: MockRequestInfo): string | undefined {
         characters: names.map((name) => ({ name, knows: `${name}记得最近发生的几件事（模拟 #${info.count}）` })),
       });
     }
+    case 'source_chunk':
+    case 'source_reference':
+      return sourceChunk(firstUser, info.schemaName === 'source_reference', info.count);
+    case 'source_memory_people':
+    case 'source_memory_world':
+    case 'source_memory_events':
+      return sourceMemory(firstUser, info.schemaName);
+    case 'source_volume': {
+      const v = /# 「(.+?)」各章的摘要/.exec(firstUser)?.[1] ?? '';
+      return JSON.stringify({ summary: `「${v}」的摘要：雾港里的人围着旧信和灯塔打转（模拟 #${info.count}）。` });
+    }
+    case 'source_review': {
+      // 名单里"老周"和"周叔"分成了两个人：建议合并
+      const names = [...firstUser.matchAll(/^\d+\. ([^（：\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      const merges = names.includes('老周') && names.includes('周叔') ? [{ names: ['老周', '周叔'], reason: '周叔就是老周（模拟）' }] : [];
+      return JSON.stringify({ merges, splits: [] });
+    }
+    case 'style_learn': {
+      // 候选段落按〔n〕编号：挑第 1、3、5 段（有几段挑几段）
+      const n = [...firstUser.matchAll(/^〔(\d+)〕$/gm)].length;
+      const picks = [1, 3, 5].filter((i) => i <= n);
+      return JSON.stringify({
+        picks,
+        description: `（模拟文风 #${info.count}）短句多，节奏平稳；叙述贴着人物的动作和眼前的景物写，少写心理；对话用引号，说话动词多用"说"；常用比喻写雾和海，不用网络用语。`,
+        pov: 'third',
+      });
+    }
+    case 'speech_learn': {
+      // 每个人：挑第 1、2 句，写一句说话方式
+      const people: { name: string; style: string; picks: number[] }[] = [];
+      for (const block of firstUser.split(/^## /m).slice(1)) {
+        const name = /^([^（：\n]+)/.exec(block)?.[1]?.trim() ?? '';
+        const n = [...block.matchAll(/^〔(\d+)〕/gm)].length;
+        if (name) people.push({ name, style: `${name}说话简短直接，爱用反问（模拟 #${info.count}）`, picks: [1, 2].filter((i) => i <= n) });
+      }
+      return JSON.stringify({ people });
+    }
+    case 'fanfic_character': {
+      // 同人的「原作」这一步（23.5）：照原作写一个人物，台词例句挑第 1、2 句
+      const name = /# 要写的原作人物：([^（\n]+)/.exec(firstUser)?.[1]?.trim() ?? '无名';
+      const n = [...firstUser.matchAll(/^〔(\d+)〕/gm)].length;
+      const others = [...firstUser.slice(firstUser.indexOf('# 世界里还有这些原作人物')).matchAll(/^- ([^：\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      return JSON.stringify({
+        aliases: [],
+        role: firstUser.includes('role 写 protagonist') ? 'protagonist' : 'npc',
+        gender: '女',
+        age: '二十出头',
+        summary: `${name}，原作里的人（模拟同人 #${info.count}）`,
+        appearance: `${name}穿着旧外套，头发被海风吹乱。`,
+        imagePrompt: '旧外套，被风吹乱的黑发',
+        traits: ['沉默', '固执'],
+        values: ['承诺'],
+        fears: ['被遗忘'],
+        speechStyle: `${name}说话不多，句子短（照原文台词，模拟）`,
+        picks: [1, 2].filter((i) => i <= n),
+        background: `${name}到这一刻为止的经历（照原作，模拟 #${info.count}）`,
+        goals: ['弄清灯塔的事'],
+        secret: '',
+        relationships: others[0] ? [{ to: others[0], type: '旧识', affinity: 20 }] : [],
+      });
+    }
+    case 'fanfic_world': {
+      const heads = (title: string) => {
+        const at = firstUser.indexOf(title);
+        if (at < 0) return [];
+        const rest = firstUser.slice(at + title.length);
+        const end = rest.search(/^# /m);
+        return [...(end < 0 ? rest : rest.slice(0, end)).matchAll(/^## ([^（\n]+)/gm)].map((m) => m[1]?.trim() ?? '');
+      };
+      const places = heads('# 原作的地点');
+      const terms = heads('# 原作的术语');
+      return JSON.stringify({
+        locations: places.slice(0, 3).map((name, i) => ({ name, description: `${name}：照原作写的地点（模拟 #${info.count}）`, connections: places[(i + 1) % places.length] ? [places[(i + 1) % places.length]] : [] })),
+        lore: terms.slice(0, 3).map((title) => ({ title, category: '物品', content: `${title}：照原作写的设定（模拟 #${info.count}）`, keys: [title] })),
+      });
+    }
+    case 'fanfic_whatif':
+      return JSON.stringify({
+        ideas: [
+          { text: `如果林夕那天没有离开雾港（模拟 #${info.count}）`, why: '她留下来，旧信的事就会提前揭开' },
+          { text: '如果灯塔那一夜没有亮', why: '没人会注意到雾里的汽笛' },
+          { text: '如果老周把信交给了别人', why: '秘密落到了不该知道的人手里' },
+        ],
+      });
     case 'story_opening': {
       const loc = /# 地点\n- ([^：\n]+)：/.exec(firstUser)?.[1] ?? LOCATIONS[0]?.name;
       const first = /# 其他角色\n## ([^\s（\n]+)/.exec(firstUser)?.[1] ?? '林夕';
@@ -421,6 +535,10 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   // 只重写一个字段（M5，20.4）：直接给新的文字
   const field = /请只重写「(.+?)」这一项/.exec(lastUser);
   if (field) return `重写过的${(field[1] ?? '').replace(/（.*$/, '')}（模拟 #${info.count}）`;
+
+  if (lastUser.includes('写一篇「原作前情」')) {
+    return `原作前情：雾港的雨一直没停。林夕在码头收到一封没有署名的旧信，信里提到十年前熄灭的灯塔；老周劝她别再追问，可她还是去了灯塔下面。那一夜，灯塔第一次重新亮了起来，所有人都在装作没有看见。（模拟前情 #${info.count}）`;
+  }
 
   if (lastUser.includes('世界观正文')) {
     return [
@@ -494,6 +612,75 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   }
 
   return undefined;
+}
+
+/** 读原作（23.3）用的人物、地点、术语：原文里出现了才写。 */
+const SOURCE_PEOPLE = ['沈遥', '老周', '周叔', '林夕', '白鸦', '顾长风', '苏芷', '阿澈'];
+const SOURCE_PLACES = ['雾港', '旧邮局', '灯塔', '码头', '钟楼'];
+const SOURCE_TERMS = [
+  { name: '旧信', kind: '物品', description: '没有人来取的旧信（模拟）' },
+  { name: '守灯会', kind: '组织', description: '守着灯塔的人（模拟）' },
+];
+
+/** 模拟读一块原文：按原文里出现的名字写人物、地点、事件，台词从"某某说：「……」"里抄，再故意编一句原文里没有的（引擎应当丢掉）。 */
+function sourceChunk(prompt: string, reference: boolean, count: number): string {
+  const body = /# 原文\n([\s\S]*?)\n\n# 要写的/.exec(prompt)?.[1] ?? '';
+  const parts = body.split(/^〔\d+〕$/m).slice(1);
+  const heading = (t: string) => t.trim().split('\n')[0]?.trim() ?? '';
+  const present = SOURCE_PEOPLE.filter((n) => body.includes(n));
+  const people = present.map((name) => ({
+    name,
+    aliases: name === '沈遥' && body.includes('小遥') ? ['小遥'] : [],
+    facts: [`${name}出现在「${heading(parts[0] ?? body)}」`],
+    relations: name === '沈遥' && present.includes('老周') ? [{ to: '老周', relation: '邻居' }] : [],
+    // 正文里状态变化写上发生在第几章（〔〕里的数字）
+    changes:
+      name === '林夕' && body.includes('离开')
+        ? [reference ? '离开了雾港' : { text: '离开了雾港', part: Math.max(1, parts.findIndex((t) => t.includes('离开')) + 1) }]
+        : [],
+  }));
+  const places = SOURCE_PLACES.filter((n) => body.includes(n)).map((name) => ({ name, description: `${name}（模拟）` }));
+  const terms = SOURCE_TERMS.filter((t) => body.includes(t.name));
+  if (reference) return JSON.stringify({ people, places, terms });
+  const events = parts.flatMap((t, i) => {
+    const who = SOURCE_PEOPLE.filter((n) => t.includes(n));
+    return [{ text: `「${heading(t)}」里发生的事`, who, where: SOURCE_PLACES.find((n) => t.includes(n)) ?? '', weight: (i % 3) + 1, fork: t.includes('决定'), part: i + 1 }];
+  });
+  const quotes = [...body.matchAll(/(\S{2,3})说：[「“]([^」”]+)[」”]/g)].map((m) => ({ speaker: m[1] ?? '', text: m[2] ?? '' }));
+  if (present[0]) quotes.push({ speaker: present[0], text: '这句话原文里没有（模拟）' });
+  return JSON.stringify({
+    people,
+    places,
+    terms,
+    events,
+    quotes,
+    parts: parts.map((t, i) => ({ part: i + 1, summary: `「${heading(t)}」的摘要（模拟 #${count}）` })),
+  });
+}
+
+/** 模拟凭记忆说一部作品：说明里写了"不知道"就说不知道。 */
+function sourceMemory(prompt: string, schema: string | null): string {
+  // 书名那一行的说明（括号里）写了"不知道这部"
+  if (/（[^）]*不知道这部[^）]*）/.test(prompt.split('\n')[1] ?? '')) return JSON.stringify({ known: false });
+  if (schema === 'source_memory_people') {
+    return JSON.stringify({
+      known: true,
+      people: [
+        { name: '星野', aliases: ['小星'], facts: ['主角，凭记忆写的（模拟）'], relations: [{ to: '月岛', relation: '搭档' }], changes: [] },
+        { name: '月岛', aliases: [], facts: ['星野的搭档（模拟）'], relations: [], changes: ['后来离开了队伍'] },
+      ],
+    });
+  }
+  if (schema === 'source_memory_world') {
+    return JSON.stringify({ known: true, places: [{ name: '天空城', description: '浮在云上的城（模拟）' }], terms: [{ name: '星核', kind: '物品', description: '城的动力（模拟）' }] });
+  }
+  return JSON.stringify({
+    known: true,
+    events: [
+      { text: '星野来到天空城', who: ['星野'], where: '天空城', weight: 2, fork: false },
+      { text: '星野决定和月岛组队', who: ['星野', '月岛'], where: '天空城', weight: 3, fork: true },
+    ],
+  });
 }
 
 /** 第一次写角色时的主角。 */

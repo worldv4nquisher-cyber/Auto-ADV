@@ -7,10 +7,12 @@ import {
   FORMAT_VERSION,
   Location,
   LoreEntry,
+  mergeStorySettings,
   migrate,
   PlotGraph,
   PlotLayout,
   StoryOpening,
+  StorySettings,
   StyleGuide,
   type VariableDef,
   VariablesFile,
@@ -37,6 +39,12 @@ export interface WorldData {
   /** 手写剧本：幕 id → plot/scenes/ 下 .adv 文件的原文。 */
   scripts: Record<string, string>;
   opening: StoryOpening | null;
+  /** 同人世界的原作前情（story/canon.md，23.5）：到分歧点为止发生了什么。普通世界没有。 */
+  canon?: string;
+  /** 原作后来怎么发展（story/canon-later.md）："如果……"和平行世界总是写好；选了「给导演看」才交给导演。 */
+  canonLater?: string;
+  /** 这个世界实际用的演出设置（全局的合上 world.json 的 story，23.8）。测试里手拼的世界可以不给，用默认值。 */
+  story?: StorySettings;
 }
 
 const ID_RE = /^[a-z0-9_]{1,64}$/;
@@ -47,11 +55,16 @@ export function assertWorldId(id: string): void {
 
 const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
 
-/** 一块内容的键（20.5）：`brief`、`style`、`worldview`、`variables`、`opening`、`plot`、`character:<id>`、`location:<id>`、`lore:<id>`。 */
+/**
+ * 一块内容的键（20.5）：`brief`、`style`、`worldview`、`variables`、`opening`、`plot`、`character:<id>`、`location:<id>`、`lore:<id>`；
+ * 同人世界还有 `canon`（原作前情）、`canonLater`（原作后来的发展）。
+ */
 export type WorldPartKey =
   | 'brief'
   | 'style'
   | 'worldview'
+  | 'canon'
+  | 'canonLater'
   | 'variables'
   | 'opening'
   | 'plot'
@@ -88,6 +101,10 @@ export function partFile(key: WorldPartKey): string {
       return 'systems/variables.json';
     case 'opening':
       return 'story/opening.json';
+    case 'canon':
+      return 'story/canon.md';
+    case 'canonLater':
+      return 'story/canon-later.md';
     case 'plot':
       return 'plot/outline.json';
     case 'character':
@@ -134,6 +151,8 @@ export async function addHistory(worldDir: string, rel: string, content: string,
 export interface WorldStoreOptions {
   /** 每个文件留几个历史版本（20.5），不给就是 20；0 不留。 */
   historyLimit?: () => number;
+  /** 全局的演出设置（23.8），读世界时和世界里的合并。 */
+  story?: () => StorySettings | undefined | Promise<StorySettings | undefined>;
 }
 
 /**
@@ -144,10 +163,12 @@ export class WorldStore {
   readonly root: string;
   private readonly queues = new Map<string, SerialQueue>();
   private readonly historyLimit: () => number;
+  private readonly storySettings: () => StorySettings | undefined | Promise<StorySettings | undefined>;
 
   constructor(root: string, opts: WorldStoreOptions = {}) {
     this.root = root;
     this.historyLimit = opts.historyLimit ?? (() => 20);
+    this.storySettings = opts.story ?? (() => undefined);
   }
 
   dir(id: string): string {
@@ -279,7 +300,7 @@ export class WorldStore {
   // ───────────── 内容 ─────────────
 
   async load(id: string): Promise<WorldData> {
-    const [manifest, brief, style, worldview, characters, locations, lore, outline, variables, opening] =
+    const [manifest, brief, style, worldview, characters, locations, lore, outline, variables, opening, canon, canonLater] =
       await Promise.all([
         this.getManifest(id),
         this.read(this.file(id, 'brief.json'), WorldBrief),
@@ -291,6 +312,8 @@ export class WorldStore {
         this.read(this.file(id, 'plot', 'outline.json'), PlotGraph),
         this.read(this.file(id, 'systems', 'variables.json'), VariablesFile),
         this.read(this.file(id, 'story', 'opening.json'), StoryOpening),
+        this.readText(id, 'story/canon.md'),
+        this.readText(id, 'story/canon-later.md'),
       ]);
     // 角色按创建顺序（id 里带序号），主角排第一
     characters.sort((a, b) => Number(b.role === 'protagonist') - Number(a.role === 'protagonist'));
@@ -307,6 +330,8 @@ export class WorldStore {
       variables: variables?.variables ?? [],
       scripts,
       opening,
+      ...(manifest.fanfic ? { canon, canonLater } : {}),
+      story: mergeStorySettings((await this.storySettings()) ?? StorySettings.parse({}), manifest.story),
     };
   }
 
@@ -324,8 +349,13 @@ export class WorldStore {
   }
 
   async readWorldview(id: string): Promise<string> {
+    return this.readText(id, 'setting/worldview.md');
+  }
+
+  /** 世界目录里的一个文本文件；没有就是空的。 */
+  private async readText(id: string, rel: string): Promise<string> {
     try {
-      return await fs.readFile(this.file(id, 'setting', 'worldview.md'), 'utf8');
+      return await fs.readFile(path.join(this.dir(id), rel), 'utf8');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
       throw err;
@@ -425,6 +455,14 @@ export class WorldStore {
 
   writeWorldview(id: string, text: string, reason: HistoryReason = 'genesis') {
     return this.put(id, partFile('worldview'), text.endsWith('\n') ? text : `${text}\n`, reason);
+  }
+
+  /** 原作前情、原作后来的发展（同人世界）。空的就删掉文件。 */
+  async writeCanonText(id: string, key: 'canon' | 'canonLater', text: string, reason: HistoryReason = 'genesis') {
+    const rel = partFile(key);
+    if (text.trim()) return this.put(id, rel, text.endsWith('\n') ? text : `${text}\n`, reason);
+    await this.snapshot(id, rel, reason, '');
+    await fs.rm(path.join(this.dir(id), rel), { force: true });
   }
 
   writePlot(id: string, graph: PlotGraph, reason: HistoryReason = 'genesis') {

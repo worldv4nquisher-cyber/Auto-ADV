@@ -9,7 +9,7 @@ export const WORLD_PACKAGE_VERSION = 1;
 export const WORLD_PACKAGE_EXT = 'advworld';
 
 /** 导出时可以选带不带的部分。世界本身（简报、风格、世界观、角色、地点、设定集、数值、剧情图、剧本、开场）总是带。 */
-export const EXPORT_PARTS = ['images', 'bgm', 'voice', 'playthroughs', 'progress', 'history'] as const;
+export const EXPORT_PARTS = ['images', 'bgm', 'voice', 'playthroughs', 'progress', 'history', 'quotes'] as const;
 export type ExportPart = (typeof EXPORT_PARTS)[number];
 
 export const EXPORT_PART_NAMES: Record<ExportPart, { name: string; hint: string }> = {
@@ -19,7 +19,11 @@ export const EXPORT_PART_NAMES: Record<ExportPart, { name: string; hint: string 
   playthroughs: { name: '周目和存档', hint: '每个周目的记录、存档' },
   progress: { name: '跨周目进度', hint: '解锁的结局、CG、场景' },
   history: { name: '历史版本', hint: '每块内容改之前、重新生成之前的版本' },
+  quotes: { name: '原作摘录', hint: '同人世界里原作角色的台词例句、从原作学来的文风例段（都是原文的短摘录；原作全文永远不带）' },
 };
+
+/** 只对同人世界有意义的部分（普通世界的导出对话框里不显示）。 */
+export const FANFIC_EXPORT_PARTS: readonly ExportPart[] = ['quotes'];
 
 export const ExportParts = z.object({
   images: z.boolean().default(true),
@@ -28,6 +32,7 @@ export const ExportParts = z.object({
   playthroughs: z.boolean().default(false),
   progress: z.boolean().default(false),
   history: z.boolean().default(false),
+  quotes: z.boolean().default(true),
 });
 export type ExportParts = z.infer<typeof ExportParts>;
 

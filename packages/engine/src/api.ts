@@ -2,10 +2,16 @@
  * 引擎对外提供的接口契约。界面进程只依赖这个文件里的类型（和 rpc），不会把引擎实现打包进去。
  */
 import type { ChatMessage, ProbeStep, StreamEvent, ToolCall, Usage } from '@auto-adv/providers';
-import type { AssetEstimate } from './assets/estimate.ts';
+import type { AssetEstimate, Range } from './assets/estimate.ts';
+import type { SourceMomentView } from './fanfic/service.ts';
 import type { TextEstimate } from './genesis/estimate.ts';
 import type {
   AppSettings,
+  FanficEntry,
+  FanficInput,
+  FanficLater,
+  FanficPoint,
+  FanficSettings,
   AssetKind,
   AssetSettings,
   AssetSettingsPatch,
@@ -16,6 +22,23 @@ import type {
   AppearanceSettings,
   AssetToggle,
   BgmSource,
+  CompatSettings,
+  StorySettings,
+  StorySettingsPatch,
+  IndexEvent,
+  IndexPerson,
+  IndexThing,
+  Pov,
+  ProseProfile,
+  SourceChapter,
+  SourceFormat,
+  SourceKind,
+  SourceManifest,
+  SourcePeopleOp,
+  SourceReadEnd,
+  SourceRole,
+  SourceSettings,
+  TextEncoding,
   Capabilities,
   ImageTemplates,
   MediaRoleId,
@@ -65,6 +88,8 @@ import type { HistoryEntry, WorldPartKey } from './world/store.ts';
 export type { CheckResult } from './plot/dice.ts';
 export type { EntityKind, RevKey, WorldIssue, WorldPart, WorldRef } from './world/edit.ts';
 export type { HistoryEntry, HistoryReason, WorldPartKey } from './world/store.ts';
+export type { MomentPerson } from './fanfic/moment.ts';
+export type { SourceMomentView } from './fanfic/service.ts';
 export type { StaleStep, StepInput } from './genesis/inputs.ts';
 export type { RewriteChunk } from './genesis/pipeline.ts';
 export type { PlotAssistOp, PlotAssistResult } from './genesis/plotassist.ts';
@@ -95,6 +120,14 @@ export interface SettingsView {
   share: ShareSettings;
   /** 外观（22.6）：界面的材质和光晕。 */
   appearance: AppearanceSettings;
+  /** 剧情（23.8）：设定集往回扫几轮、要不要递归触发。每个世界可以另设。 */
+  story: StorySettings;
+  /** 角色卡（23.7）：导入时怎么整理、卡片的图怎么用，导出的默认格式。 */
+  compat: CompatSettings;
+  /** 原作库（23.8）：字数和文件的上限、分块大小。 */
+  sources: SourceSettings;
+  /** 同人（23.8）：新建同人世界默认的切入方式、带几个原作人物、原作内容锁不锁、原作后面的剧情给不给导演看。 */
+  fanfic: FanficSettings;
   /** 内置的默认值：模板、画风、模板里的占位符（设置页显示、恢复默认用）。 */
   assetDefaults: AssetDefaults;
   /** 密钥是否用系统加密保存。false 表示当前系统不支持，只能明文保存。 */
@@ -460,6 +493,8 @@ export interface WorldSummary {
   cast: { id: string; name: string; sprite: string | null }[];
   /** 最近玩的周目（不算试玩）；没玩过为 null。 */
   lastPlay: LastPlayInfo | null;
+  /** 同人世界（23.5）：哪部原作、怎么切入的；不是同人为 null。创世步骤多一步「原作」。 */
+  fanfic: { source: string; entry: FanficEntry } | null;
 }
 
 export interface LastPlayInfo {
@@ -496,6 +531,10 @@ export interface WorldDetail {
   style: StyleGuide | null;
   /** 世界观正文（Markdown）。 */
   worldview: string;
+  /** 同人世界（23.5）：原作前情（story/canon.md）。 */
+  canon?: string;
+  /** 同人世界：原作后来的发展（story/canon-later.md），只在选了给导演看时交给导演。 */
+  canonLater?: string;
   characters: Character[];
   locations: Location[];
   lore: LoreEntry[];
@@ -521,6 +560,10 @@ export interface WorldDetail {
   options: GenesisOptions;
   /** 这个世界实际用的编辑器设置（全局的，再盖上世界里另设的）。 */
   editor: EditorSettings;
+  /** 这个世界实际用的剧情设置（全局的，再盖上世界里另设的）。 */
+  story: StorySettings;
+  /** 世界里另设的剧情设置（和全局不一样的项）。 */
+  storyOverride: StorySettingsPatch;
 }
 
 /** 保存一块内容（20.5）。 */
@@ -573,6 +616,8 @@ export interface CreateWorldParams {
   mode?: GenesisMode;
   /** 向导在哪几步停；不给按设置。 */
   stops?: WizardStopId[];
+  /** 同人世界（23.5）：从原作库里的哪部、哪一刻、按什么方式分出来。给了就多一步「原作」，不能手动建。 */
+  fanfic?: FanficInput;
 }
 
 /** 导出 .advworld（20.9）。 */
@@ -606,6 +651,8 @@ export interface WorldPackageInfo {
   exportedAt: string | null;
   /** 世界格式里没有、不会导入的文件。 */
   skipped: string[];
+  /** 同人世界：才有"原作摘录"这一部分。 */
+  fanfic: boolean;
   /** 这台电脑上已经有这个世界（同一个 id）：导入时要选另存为新世界还是覆盖。 */
   exists: { title: string } | null;
 }
@@ -628,6 +675,375 @@ export interface ImportWorldPackageResult {
   issues: number;
   /** 覆盖了原来的世界。 */
   replaced: boolean;
+}
+
+// ───────────── 角色卡和世界书（M6，23.7） ─────────────
+
+/** 导入前看一眼的角色卡或世界书。 */
+export type CardFileInfo =
+  | {
+      kind: 'card';
+      file: string;
+      format: 'png' | 'json' | 'charx';
+      spec: 'chara_card_v1' | 'chara_card_v2' | 'chara_card_v3';
+      name: string;
+      /** 描述的开头（截短）。 */
+      description: string;
+      /** 开场白：第一条是 first_mes，后面是备选的（都截短）。 */
+      greetings: string[];
+      tags: string[];
+      creator: string;
+      /** 卡片里内嵌的世界书有几条。 */
+      lore: number;
+      /** 卡片的图（data: 地址）；没有图是 null。 */
+      image: string | null;
+      /** 卡片带了系统提示词、对话后的提示词或角色备注（不会自动用，只提醒一下）。 */
+      hasPrompt: boolean;
+    }
+  | {
+      kind: 'lorebook';
+      file: string;
+      name: string;
+      entries: number;
+      /** 前几条的名字。 */
+      titles: string[];
+    };
+
+/** 原作库里的一部原作（23.2）。 */
+export interface SourceSummary {
+  id: string;
+  title: string;
+  author: string;
+  note: string;
+  kind: SourceKind;
+  /** 字数（整理以后）。 */
+  chars: number;
+  files: number;
+  chapters: number;
+  /** 跳过的章节（不抽取）。 */
+  skipped: number;
+  volumes: number;
+  /** 读到哪了（23.3）：读完了几块、一共几块（只有作品名的是凭记忆问的三次）。 */
+  read: { done: number; total: number };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SourceDetail {
+  summary: SourceSummary;
+  manifest: SourceManifest;
+  chapters: SourceChapter[];
+  /** 章节手改过（能「重新认章节」回到自动认出来的样子）。 */
+  edited: boolean;
+  /** 按现在的章节和块大小切成几块（23.3）。 */
+  chunks: { count: number; chars: number; size: number };
+}
+
+/** 导入前看一眼一个文件：认出来的格式、编码、章节，开头一段文字（看是不是乱码）。 */
+export interface SourceFileInfo {
+  file: string;
+  name: string;
+  format?: SourceFormat;
+  size: number;
+  /** 这次按什么编码读的。 */
+  encoding?: TextEncoding;
+  /** 自动认出来的编码。 */
+  detected?: TextEncoding;
+  /** 看起来像乱码（编码多半不对，换一个试试）。 */
+  garbled: boolean;
+  chars: number;
+  chapters: number;
+  volumes: number;
+  /** 前几章的名字。 */
+  titles: string[];
+  /** 开头一段文字。 */
+  sample: string;
+  /** 从文件名或者文件里猜的书名、作者。 */
+  title: string;
+  author: string;
+  error?: string;
+}
+
+export interface ImportSourceParams {
+  /** 接在这部原作后面；不给就新建一部。 */
+  sourceId?: string;
+  /** 新建时的书名（不给用第一个文件猜的）。 */
+  title?: string;
+  author?: string;
+  /** 一句说明：哪一部、什么版本。 */
+  note?: string;
+  /** 按这个顺序接起来。 */
+  files?: { file: string; encoding?: TextEncoding; role?: SourceRole }[];
+  /** 贴进来的一段文字（默认当设定资料）。 */
+  text?: { content: string; title: string; role?: SourceRole };
+}
+
+// ───────────── 分块抽取（23.3） ─────────────
+
+/**
+ * 一块读到哪了：read 读完了；pending 还没读；reading 正在读；failed 读失败了（能单独重读）；
+ * other 用别的模型读的（算读完了，可以重读）；out 不在这次要读的范围里（"读到第几章"以后的）。
+ */
+export type SourceChunkStatus = 'read' | 'pending' | 'reading' | 'failed' | 'other' | 'out';
+
+export interface SourceChunkView {
+  id: string;
+  /** 第一章到最后一章的标题（凭记忆的是"人物""地点和术语""主要事件"）。 */
+  title: string;
+  /** 第一章的 id（凭记忆的是空的）。 */
+  chapter: string;
+  chars: number;
+  mode: 'story' | 'reference' | 'memory';
+  status: SourceChunkStatus;
+  error?: string;
+  /** 用哪个模型读的。 */
+  model?: string;
+  /** 核对时丢掉的（原文里找不到的台词、不在这一块的人、格式不对的条目）。 */
+  dropped?: { quotes: number; names: number; items: number };
+}
+
+export interface SourceReadView {
+  sourceId: string;
+  /** idle 没在读；running 在读；stopping 正在停（在读的块中断）。 */
+  state: 'idle' | 'running' | 'stopping';
+  /** 在做什么：读块、写卷的摘要、复核人物、整理索引。 */
+  phase: 'chunks' | 'volumes' | 'review' | 'index' | null;
+  total: number;
+  done: number;
+  chunks: SourceChunkView[];
+  /** 用的模型（「读原作」职责，没配用「默认」）；都没配是 null。 */
+  model: string | null;
+  /** 这个模型的接入点用什么币种（预算里的钱按它算）。 */
+  currency: 'CNY' | 'USD' | null;
+  /** 正在读的这一次。 */
+  run: {
+    startedAt: string;
+    done: number;
+    total: number;
+    input: number;
+    output: number;
+    costs: { currency: 'CNY' | 'USD'; amount: number }[];
+    budgetTokens: number;
+    budgetMoney: number;
+  } | null;
+  /** 上一次读完（或停下）的情况。 */
+  last: {
+    startedAt: string;
+    finishedAt: string;
+    end: SourceReadEnd;
+    message: string;
+    chunks: number;
+    input: number;
+    output: number;
+    costs: { currency: 'CNY' | 'USD'; amount: number }[];
+  } | null;
+  /** 读到哪一章为止（null 整本）。 */
+  until: string | null;
+  /** 有几块是用别的模型读的。 */
+  otherModel: number;
+}
+
+export interface SourceReadParams {
+  sourceId: string;
+  /** 读到哪一章为止（含这一章）；null 或不给是整本。 */
+  until?: string | null;
+  /** 用别的模型读过的块也重读。 */
+  rereadOtherModel?: boolean;
+  /** 只读（重读）这几块。 */
+  chunks?: string[];
+  /** 这一次的预算（不给用设置里的）：token、钱，0 不限。 */
+  budgetTokens?: number;
+  budgetMoney?: number;
+}
+
+/** 开始读之前的预估（23.3"花多少"）。 */
+export interface SourceReadEstimate {
+  /** 要读几块、多少字。 */
+  chunks: number;
+  chars: number;
+  /** 调几次模型（读块，加上卷的摘要和复核）。 */
+  calls: number;
+  input: Range;
+  output: Range;
+  /** 设置里开了用量估算、模型填了单价才有。 */
+  cost: { currency: 'CNY' | 'USD'; range: Range } | null;
+  model: string | null;
+  /** 开了估算但模型没填单价。 */
+  unpriced: boolean;
+  /** 这个模型没有调用记录，不知道会不会先想一大段（输出可能多出好几倍）。 */
+  reasoningUnknown: boolean;
+}
+
+/** 人物页上的一行（详情另取）。 */
+export interface SourcePersonRow {
+  id: string;
+  name: string;
+  aliases: string[];
+  mentions: number;
+  first: { at: number; chapter: string };
+  last: { at: number; chapter: string };
+  /** 一句话：第一条事实。 */
+  line: string;
+  facts: number;
+  quotes: number;
+  edited: boolean;
+}
+
+export interface SourceIndexView {
+  sourceId: string;
+  builtAt: string;
+  /** 用了几块的抽取结果，一共几块。 */
+  notes: number;
+  total: number;
+  /** 凭 AI 的记忆（只有作品名）：可能记错、可能混进别的作品。 */
+  memory: boolean;
+  people: SourcePersonRow[];
+  places: IndexThing[];
+  terms: IndexThing[];
+  events: IndexEvent[];
+  /** 按原文顺序的章节和摘要（跳过的不在里面）。 */
+  chapters: { id: string; title: string; volume: string; summary: string }[];
+  volumes: { name: string; summary: string }[];
+  /** AI 复核：什么时候、并了几处、拆了几处；stale 人物名单变了，该再复核。 */
+  review: { at: string; merges: number; splits: number; stale: boolean; items: { op: SourcePeopleOp; reason: string }[] } | null;
+  /** 你在人物页上做了几次修改。 */
+  edits: SourcePeopleOp[];
+  nameless: number;
+}
+
+/** 人物页的详情。 */
+export type SourcePersonDetail = IndexPerson;
+
+// ───────────── 文风学习（23.6） ─────────────
+
+/** 一段原文（例段、例句），带章节，能跳过去。 */
+export interface StyleSpanView {
+  text: string;
+  at: number;
+  chapter: string;
+}
+
+/** 原作的一个人的说话方式。 */
+export interface SourceSpeechRow {
+  id: string;
+  name: string;
+  /** 核对过的台词有几句。 */
+  quotes: number;
+  style: string;
+  examples: StyleSpanView[];
+  learned: boolean;
+  /** 学过以后台词变了（又读了几块、合并拆分过）。 */
+  stale: boolean;
+}
+
+/** 原作的「文风」标签。 */
+export interface SourceStyleView {
+  /** 文风画像（引擎数的，不调模型）；没有正文的是 null。 */
+  profile: ProseProfile | null;
+  /** 学到的文风；stale 原文或者候选段数变了，学的是改之前的。 */
+  style: { description: string; pov: Pov; samples: StyleSpanView[]; model: string; createdAt: string; stale: boolean } | null;
+  /** 台词够多、能学说话方式的人（读过才有）。 */
+  people: SourceSpeechRow[];
+  /** 学的时候用哪个模型（「读原作」职责）。 */
+  model: string | null;
+  /** 读过（有人物）。 */
+  read: boolean;
+  /** 设置里的候选段数。 */
+  candidates: number;
+  /** 正在学。 */
+  learning: boolean;
+}
+
+/** 编辑器的「从文字学习」从哪里学。 */
+export type LearnStyleFrom =
+  | { kind: 'text'; text: string; label?: string }
+  | { kind: 'file'; path: string }
+  | { kind: 'source'; sourceId: string; relearn?: boolean };
+
+/** 学到的文风（交给表单，看过再存）。 */
+/** 「让 AI 想几个如果」的结果。 */
+export interface WhatIfIdeas {
+  ideas: { text: string; why: string }[];
+}
+
+export interface LearnedStyle {
+  profile: ProseProfile;
+  description: string;
+  pov: Pov;
+  samples: string[];
+  /** 从哪里学的（显示用）。 */
+  from: string;
+}
+
+export interface LearnedSpeech {
+  style: string;
+  examples: string[];
+}
+
+export interface LearnProgress {
+  chars: number;
+  done?: number;
+  total?: number;
+}
+
+/** 人物的修改：合并、拆开、改名、不是人物，或者撤销上一步、清空手动修改。 */
+export type SourcePeopleEdit = SourcePeopleOp | { type: 'undo' } | { type: 'reset' };
+
+/** 改章节：改名、改卷名、和下一章合并、在某一行拆开、跳过、回到自动认出来的样子。 */
+export type SourceChapterOp =
+  | { kind: 'rename'; chapterId: string; title: string }
+  | { kind: 'renameVolume'; from: string; to: string }
+  | { kind: 'merge'; chapterId: string }
+  | { kind: 'split'; chapterId: string; at: number; title?: string }
+  | { kind: 'skip'; chapterIds: string[]; skip: boolean }
+  | { kind: 'reset' };
+
+export interface ImportCardsParams {
+  /** 角色卡（PNG / JSON / CharX）和世界书 JSON 的完整路径；可以几张卡一起导。 */
+  files: string[];
+  /** 加进这个世界；不给就新建一个世界。 */
+  worldId?: string;
+  /** 新世界的名字；不给用卡片的名字。 */
+  title?: string;
+  /** 新世界里玩家的名字（卡片里的 {{user}}）；不给就不建主角，{{user}} 写成"你"。 */
+  userName?: string;
+  /** 新世界的开场用第一张卡的哪一条开场白（0 是 first_mes）。 */
+  greeting?: number;
+  /** 这次怎么整理；不给按设置。 */
+  structure?: CompatSettings['structure'];
+  /** 卡片的图这次怎么用；不给按设置。 */
+  image?: CompatSettings['image'];
+}
+
+export interface ImportCardsResult {
+  worldId: string;
+  /** 新建了世界。 */
+  created: boolean;
+  characterIds: string[];
+  /** 导入了几条设定。 */
+  lore: number;
+  /** 和已有条目重复、跳过的设定。 */
+  skipped: number;
+  /** AI 整理了几张卡。 */
+  structured: number;
+  /** 要告诉你的事（没整理成、图没用上……）。 */
+  notes: string[];
+  world: WorldSummary;
+}
+
+export type ImportCardsChunk = { type: 'progress'; done: number; total: number; name: string };
+
+export interface ExportCardParams {
+  worldId: string;
+  characterId: string;
+  /** 保存到哪（完整路径，扩展名不对会补上）。 */
+  file: string;
+  /** 不给按设置。 */
+  format?: CompatSettings['exportFormat'];
+  /** 卡片里带哪些设定；不给按设置。 */
+  lore?: CompatSettings['exportLore'];
+  /** 卡片里没有开场白时让 AI 写一段；不给按设置。 */
+  greeting?: boolean;
 }
 
 export interface SavePresetParams {
@@ -1022,6 +1438,12 @@ export type EngineContract = {
   saveShareSettings: Unary<{ settings: Partial<ShareSettings> }, void>;
   /** 外观（22.6）：只给要改的项也行。 */
   saveAppearance: Unary<{ settings: Partial<AppearanceSettings> }, void>;
+  /** 剧情设置（23.8）：只给要改的项也行。 */
+  saveStorySettings: Unary<{ settings: Partial<StorySettings> }, void>;
+  /** 角色卡设置（23.7）：只给要改的项也行。 */
+  saveCompatSettings: Unary<{ settings: Partial<CompatSettings> }, void>;
+  /** 原作设置（23.8）：只给要改的项也行。 */
+  saveSourceSettings: Unary<{ settings: Partial<SourceSettings> }, void>;
   /** 这个世界一共花了多少（20.8）。 */
   worldUsage: Unary<{ worldId: string }, WorldUsage>;
   /** 存一个自己的预设（没给 id 是新建）；内置的不能改，复制一份用 from 记下来源。返回存好的。 */
@@ -1066,10 +1488,65 @@ export type EngineContract = {
   exportWorld: Unary<ExportWorldParams, ExportWorldResult>;
   inspectWorldPackage: Unary<{ path: string }, WorldPackageInfo>;
   importWorldPackage: Unary<ImportWorldPackageParams, ImportWorldPackageResult>;
+  /** 读一个角色卡或世界书文件看一眼（23.7）。 */
+  inspectCardFile: Unary<{ file: string }, CardFileInfo>;
+  /** 导入角色卡（可以几张，可以夹着世界书）：新建世界，或者加进 worldId 那个世界。 */
+  importCards: Streaming<ImportCardsParams, ImportCardsChunk, ImportCardsResult>;
+  /** 把世界书（或角色卡里内嵌的世界书）并进世界的设定集；重复的跳过。 */
+  importLorebook: Unary<{ worldId: string; file: string }, { added: number; skipped: number; world: WorldDetail }>;
+  /** 一个角色导出成角色卡（可能要等 AI 写开场白）。 */
+  exportCard: Streaming<ExportCardParams, never, { file: string }>;
+  /** 设定集导出成 SillyTavern 的世界书 JSON（ids 不给就是全部）。 */
+  exportLorebook: Unary<{ worldId: string; file: string; ids?: string[] }, { file: string; entries: number }>;
+  /** 所有角色卡（主角除外）和全局设定打成一个 zip。 */
+  exportCards: Unary<{ worldId: string; file: string }, { file: string; cards: number }>;
+  /** 原作库（23.2）：最近改过的在前。 */
+  listSources: Unary<void, SourceSummary[]>;
+  /** 导入前看一眼文件（encodings：按文件路径手动指定的编码）。只在本地处理，不调模型。 */
+  inspectSourceFiles: Unary<{ files: string[]; encodings?: Record<string, TextEncoding> }, SourceFileInfo[]>;
+  /** 新建一部原作（文件、贴的文字，或者只有作品名），或者接在已有的原作后面。 */
+  importSource: Unary<ImportSourceParams, SourceDetail>;
+  getSource: Unary<{ id: string }, SourceDetail>;
+  /** 一章的文字。 */
+  getSourceChapter: Unary<{ id: string; chapterId: string }, { chapter: SourceChapter; text: string }>;
+  editSourceChapters: Unary<{ id: string; op: SourceChapterOp }, SourceDetail>;
+  updateSource: Unary<{ id: string; title?: string; author?: string; note?: string }, SourceDetail>;
+  deleteSource: Unary<{ id: string }, void>;
+  /** 读原作（23.3）：现在读到哪了。 */
+  getSourceRead: Unary<{ sourceId: string }, SourceReadView>;
+  /** 开始读之前估一下要读多少、大约花多少。 */
+  estimateSourceRead: Unary<SourceReadParams, SourceReadEstimate>;
+  /** 开始读（或接着读、重读几块）：在后台读，用 watchSourceRead 看进度。 */
+  startSourceRead: Unary<SourceReadParams, SourceReadView>;
+  /** 暂停：正在读的块中断，读完的留着，之后接着读。 */
+  stopSourceRead: Unary<{ sourceId: string }, SourceReadView>;
+  /** 订阅读的进度：先推一次现在的，之后每次变化推一次。 */
+  watchSourceRead: Streaming<{ sourceId: string }, { type: 'view'; view: SourceReadView }, void>;
+  /** 合并以后的原作索引：人物、地点、术语、时间线、章和卷的摘要。 */
+  getSourceIndex: Unary<{ sourceId: string }, SourceIndexView>;
+  /** 一个人物的详情：事实、状态变化、关系、台词。 */
+  getSourcePerson: Unary<{ sourceId: string; personId: string }, SourcePersonDetail>;
+  /** 人物的手动修改。 */
+  editSourcePeople: Unary<{ sourceId: string; edit: SourcePeopleEdit }, SourceIndexView>;
+  /** 让 AI 复核人物名单（调一次模型）。 */
+  reviewSourcePeople: Unary<{ sourceId: string }, SourceIndexView>;
+  /** 原作的「文风」：文风画像、学到的文风、各人的说话方式。 */
+  getSourceStyle: Unary<{ sourceId: string }, SourceStyleView>;
+  /** 学原作的文风（一次调用），或者各人的说话方式（每 8 个人一次）。names 不给就学还没学过、台词变了的人。 */
+  learnSourceStyle: Streaming<{ sourceId: string; what: 'style' | 'speech'; names?: string[] }, LearnProgress, SourceStyleView>;
+  /** 编辑器的「从文字学习」：从贴的文字、一个文件或者原作库里的一部原作学文风。 */
+  learnStyle: Streaming<{ from: LearnStyleFrom }, LearnProgress, LearnedStyle>;
+  /** 从几句台词学一个角色的说话方式。 */
+  learnSpeech: Streaming<{ name: string; text: string; note?: string }, LearnProgress, LearnedSpeech>;
+  /** 同人（23.5）：原作时间线上一刻的局面（谁在场、谁不在了、主要的关系）和默认带进世界的人物。 */
+  getSourceMoment: Unary<{ sourceId: string; entry: FanficEntry; point?: FanficPoint }, SourceMomentView>;
+  /** 让 AI 想几个"如果……"。 */
+  suggestWhatIfs: Streaming<{ sourceId: string; point?: FanficPoint; n?: number }, LearnProgress, WhatIfIdeas>;
+  saveFanficSettings: Unary<{ settings: Partial<FanficSettings> }, void>;
   createWorld: Streaming<CreateWorldParams, GenesisChunk, WorldSummary>;
   /** 创世前估算新世界的素材用量：图片张数、音乐首数、每拍念多少字（6.5、18.3）。 */
   /** 新建世界前的用量估算：素材，再加创世的文本（20.8）。 */
-  estimateAssets: Unary<{ options: GenesisOptionsInput }, GenesisEstimate>;
+  estimateAssets: Unary<{ options: GenesisOptionsInput; /** 同人世界：带几个原作角色、哪种切入方式（「原作」这一步）。 */ fanfic?: { people: number; entry: FanficEntry } }, GenesisEstimate>;
   /**
    * 续跑没完成的步骤；给了 from 则从这一步起（含下游）全部重新生成；给了 steps 只重新生成这几步（20.4，锁住的保留）。
    * note 是附给这几步的一句说明。
@@ -1101,6 +1578,10 @@ export type EngineContract = {
       models?: GenesisOptions['models'];
       notes?: GenesisOptions['notes'];
       stops?: WizardStopId[];
+      /** 剧情设置里和全局不一样的项（null 清掉，全用全局的）。 */
+      story?: StorySettingsPatch | null;
+      /** 同人世界：原作后面的剧情给不给导演看。 */
+      later?: FanficLater;
     },
     WorldDetail
   >;

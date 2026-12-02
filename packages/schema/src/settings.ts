@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { parseAppearance } from './appearance.ts';
 import { AssetSettings, MediaRoute } from './assets.ts';
+import { FanficSettings } from './fanfic.ts';
 import { GenesisSettings } from './genesis-options.ts';
 import { UserPreset } from './presets.ts';
 import { ShareSettings } from './share.ts';
+import { SourceSettings } from './source.ts';
 
 /** 某个接入点上某个模型的价格，单位：每百万 token。 */
 export const ModelPricing = z.object({
@@ -55,7 +57,7 @@ export const Endpoint = z.object({
 export type Endpoint = z.infer<typeof Endpoint>;
 
 /** 引擎里的模型职责。见 docs/ARCHITECTURE.md 7.2。 */
-export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'worldgen', 'critic'] as const;
+export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'worldgen', 'critic', 'reader'] as const;
 export const RoleId = z.enum(ROLE_IDS);
 export type RoleId = z.infer<typeof RoleId>;
 
@@ -67,6 +69,7 @@ export const ROLE_LABELS: Record<RoleId, { name: string; hint: string }> = {
   archivist: { name: '书记', hint: '写摘要、更新记忆，便宜模型即可' },
   worldgen: { name: '创世', hint: '一键生成世界，建议用强模型' },
   critic: { name: '审校', hint: '检查设定矛盾，可关闭' },
+  reader: { name: '读原作', hint: '读原作库里的长篇，抽人物、事件和台词；调用次数多，建议用便宜、上下文长的模型' },
 };
 
 export const RoleRoute = z.object({
@@ -115,6 +118,52 @@ export function mergeEditorSettings(base: EditorSettings, patch: unknown): Edito
   return EditorSettings.parse(out);
 }
 
+/** 演出（23.8）：游玩时拼提示词的几项。全局一份，每个世界可以另设（world.json 的 story）。 */
+export const StorySettings = z.object({
+  /** 设定集按最近几条记录扫描关键词（对话、ADV、观察模式都是）。 */
+  loreScanDepth: z.number().int().min(1).max(50).default(4),
+  /** 递归触发：带上的条目正文里出现别的条目的关键词，把那条也带上（最多三层）。 */
+  loreRecursion: z.boolean().default(false),
+  /** 演出时提示词里带几段文风例段（23.6），0 就是只给文风说明。 */
+  proseSamples: z.number().int().min(0).max(6).default(2),
+  /** 每个角色带几句台词例句。 */
+  speechExamples: z.number().int().min(0).max(20).default(5),
+});
+export type StorySettings = z.infer<typeof StorySettings>;
+export const StorySettingsPatch = StorySettings.partial();
+export type StorySettingsPatch = z.infer<typeof StorySettingsPatch>;
+
+/** 合并全局的演出设置和世界里的（世界里写坏的项不算）。 */
+export function mergeStorySettings(base: StorySettings, patch: unknown): StorySettings {
+  if (!patch || typeof patch !== 'object') return base;
+  const out: Record<string, unknown> = { ...base };
+  const shape = StorySettings.shape;
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    const field = shape[k as keyof typeof shape];
+    if (!field || v === undefined) continue;
+    const r = field.safeParse(v);
+    if (r.success) out[k] = r.data;
+  }
+  return StorySettings.parse(out);
+}
+
+/** SillyTavern 角色卡（23.7、23.8）。 */
+export const CompatSettings = z.object({
+  /** 导入角色卡时用 AI 把描述整理成字段：ai 有文本模型时整理；raw 不整理（描述原文放进经历）。 */
+  structure: z.enum(['ai', 'raw']).default('ai'),
+  /** 卡片的图：reference 当参考图（画基础立绘时拿它改）；sprite 直接当基础立绘；none 不用。 */
+  image: z.enum(['reference', 'sprite', 'none']).default('reference'),
+  /** 导出格式：png（V2 + V3 两个块都写）或 json（V3）。 */
+  exportFormat: z.enum(['png', 'json']).default('png'),
+  /** 导出时卡片里带哪些设定：all 这个角色的和全局的；character 只带这个角色的；none 不带。 */
+  exportLore: z.enum(['all', 'character', 'none']).default('all'),
+  /** 导出卡片的作者名。 */
+  creator: z.string().max(100).default(''),
+  /** 导出时让 AI 写一句开场白（角色在开场里没有台词时）。 */
+  exportGreeting: z.boolean().default(false),
+});
+export type CompatSettings = z.infer<typeof CompatSettings>;
+
 /** settings.json：应用设置（不含任何密钥，密钥单独加密保存）。 */
 export const AppSettings = z.object({
   formatVersion: z.number().int().default(0),
@@ -132,6 +181,14 @@ export const AppSettings = z.object({
   genesis: GenesisSettings.prefault({}),
   /** 分享世界（20.9）：导出 .advworld 默认带什么、导入的上限。 */
   share: ShareSettings.prefault({}),
+  /** 演出（23.8）：设定集扫描几条、递归触发、文风例段和台词例句带几条。 */
+  story: StorySettings.prefault({}),
+  /** SillyTavern 角色卡（23.7）。 */
+  compat: CompatSettings.prefault({}),
+  /** 原作库（23.8）：字数和文件的上限、分块大小。 */
+  sources: SourceSettings.prefault({}),
+  /** 同人（23.8）：默认的切入方式、带几个原作角色、原作内容锁不锁、原作后面的剧情给不给看。 */
+  fanfic: FanficSettings.prefault({}),
   /** 外观（22.6）：界面的材质和光晕。读不懂的项用默认值。 */
   appearance: z.unknown().optional().transform(parseAppearance),
   /** 你自己的题材和风格预设（20.7）。读不懂的一个丢掉，不让它把整个设置读坏。 */

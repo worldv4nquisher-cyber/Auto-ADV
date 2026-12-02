@@ -20,7 +20,17 @@
  *   让 AI 加一个角色 → 世界自己的编辑器设置（M5 第 4 步）
  * → 世界花了多少 → 设置里复制内置预设、改 → 新建世界选题材和风格（换题材时手改的留着）、创世的文本用量估算、
  *   把选项存成预设 → 预设导出、导入、删掉（M5 第 5 步）
- * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）。
+ * → 设置里的分享 → 世界页导出 .advworld → 首页导入（已经有了，另存为新世界）→ 双击打开再导入（覆盖原来的）（M5 第 6 步）
+ * → 命令面板 → 设置里的「角色卡」「剧情」→ 首页导入 SillyTavern 角色卡和世界书建成新世界（AI 整理、图当参考图）
+ *   → 编辑器里导入角色卡、改设定集的新字段、导出角色卡 / 世界书 / 所有角色卡、重复的世界书条目跳过、世界自己的剧情设置（M6 第 1 步）
+ * → 设置里的「原作」→ 导入 GBK 编码的长篇 txt（换编码看乱码提示）→ 原作页改名、拆开、合并、跳过、改卷名、重新认章节
+ *   → 贴一段设定资料接在后面 → 导入 epub → 只写作品名 → 命令面板找到原作 → 删掉一部（M6 第 2 步）
+ * → 设置里的读取和合并人物 → 导入一部两卷的小说 → 读取页的预估 → 读（两块同时读）→ 读完：人物（AI 复核并了两个人）、台词跳到原文、
+ *   改名 / 合并 / 拆开 / 撤销 → 地点和术语 → 时间线（卷的摘要、岔路口）→ 重读一块 → 原作卡片上"读完了"（M6 第 3 步）
+ * → 设置里的例段、例句条数 → 原作的「文风」：画像、学文风、学说话方式 → 编辑器的「从文字学习」「从台词学」→ 世界另设（M6 第 4 步）
+ * → 设置里的「同人」→ 原作页「建同人世界」→ 分歧点、那一刻的人物（离开了的不默认带）、AI 想的"如果"、原作人物当主角
+ *   → 同人创世（多一步「原作」）→ 概览的同人信息、角色的原作标记和出处、按来历筛、改了变成改编 → 原作前情、后来的发展、
+ *   世界设置里给导演参考 → 点出处打开原作 → 导出时不带原作摘录（M6 第 5 步）。
  *
  * 用法：先 `pnpm build`，再 `pnpm e2e`。Linux 无显示环境用 `xvfb-run -a pnpm e2e`。
  * 设置 E2E_SCREENSHOTS=目录 可以保存各步骤截图。
@@ -30,7 +40,8 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ZipReader } from '@auto-adv/engine/zip';
+import { CardData, parseLorebookJson, readPngCard, writePngCard } from '@auto-adv/compat';
+import { ZipReader, ZipWriter } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
 import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
 import { _electron as electron, type Page } from 'playwright-core';
@@ -1710,6 +1721,7 @@ try {
   await page.waitForSelector('[data-testid="export-dialog"]');
   assert.equal(await page.isChecked('[data-testid="export-part-playthroughs"]'), true, '按设置里的默认勾好');
   assert.equal(await page.isChecked('[data-testid="export-part-history"]'), false);
+  assert.equal(await page.locator('[data-testid="export-part-quotes"]').count(), 0, '不是同人世界，没有「原作摘录」');
   await page.check('[data-testid="export-part-voice"]');
   await shot(page, '79-export-dialog');
   await page.click('[data-testid="export-go"]');
@@ -1782,6 +1794,830 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForSelector('[data-testid="palette"]', { state: 'detached' });
   step('命令面板：Ctrl+K 找到「林夕」跳到角色页；标题栏搜索框打开，回车去「外观」设置；Esc 关上');
+
+  // ── M6 第 1 步：SillyTavern 角色卡和世界书
+  // 设置里的「角色卡」：导出卡片的作者名；「剧情」：往回看几条、递归触发
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-cards"]');
+  await page.waitForSelector('[data-testid="compat-settings"]');
+  assert.equal(await page.inputValue('[data-testid="compat-structure"]'), 'ai');
+  assert.equal(await page.inputValue('[data-testid="compat-image"]'), 'reference');
+  await page.fill('[data-testid="compat-creator"]', '测试者');
+  await shot(page, '84-compat-settings');
+  await page.click('[data-testid="compat-settings-save"]');
+  await page.waitForSelector('text=已保存角色卡设置');
+  await page.click('[data-testid="tab-story"]');
+  await page.waitForSelector('[data-testid="story-settings"]');
+  await page.fill('[data-testid="story-scan-depth"]', '6');
+  await page.check('[data-testid="story-recursion"]');
+  await page.click('[data-testid="story-settings-save"]');
+  await page.waitForSelector('text=已保存剧情设置');
+  const savedSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { compat: { creator: string }; story: { loreScanDepth: number; loreRecursion: boolean } };
+  assert.equal(savedSettings.compat.creator, '测试者');
+  assert.deepEqual(savedSettings.story, { loreScanDepth: 6, loreRecursion: true, proseSamples: 2, speechExamples: 5 });
+  step('设置里的「角色卡」（作者名）和「剧情」（往回看 6 条、递归触发）');
+
+  // 一张 PNG 角色卡（带图、内嵌世界书、两句开场白）和一本单独的世界书
+  const cardsDir = path.join(dataDir, 'cards');
+  await mkdir(cardsDir, { recursive: true });
+  const lilyPng = path.join(cardsDir, 'lily.png');
+  await writeFile(
+    lilyPng,
+    writePngCard(
+      encodePng(48, 72, (x, y) => [180, 120 + Math.round((y / 72) * 80), 140 + Math.round((x / 48) * 60), 255]),
+      CardData.parse({
+        name: '林檎',
+        description: '{{char}}是港口小镇图书馆的管理员，银色长发，绿色眼睛，总穿一件墨绿色的开衫。{{char}}和{{user}}从小就认识。',
+        personality: '温柔，固执，好奇',
+        scenario: '下雨的夜里，{{user}}走进了老图书馆。',
+        first_mes: '*林檎从柜台后抬起头。*「啊，{{user}}，你都淋湿了。」',
+        alternate_greetings: ['「又来借书了？」*她笑了笑，把一本旧书推过来。*'],
+        mes_example: '<START>\n{{user}}：你好\n{{char}}：欢迎来到图书馆。',
+        system_prompt: '你是林檎，说话要温柔。',
+        tags: ['图书馆', '日常'],
+        creator: '原作者',
+        character_book: {
+          entries: [
+            { keys: ['图书馆'], content: '图书馆有两百年历史，地下室锁着。', comment: '图书馆', insertion_order: 10, enabled: true },
+            { keys: ['港口'], secondary_keys: ['夜'], selective: true, content: '夜里港口关闭。', comment: '夜港', insertion_order: 5, enabled: true, extensions: { selectiveLogic: 0, probability: 60 } },
+          ],
+        },
+      }),
+    ),
+  );
+  const bookJson = path.join(cardsDir, 'harbor.json');
+  await writeFile(
+    bookJson,
+    JSON.stringify({ name: '港口小镇', entries: { 0: { uid: 0, key: ['钟楼'], keysecondary: [], comment: '钟楼', content: '钟楼每到午夜会响十三下。', order: 50, disable: false, selectiveLogic: 0, depth: 4 } } }),
+  );
+  const rinJson = path.join(cardsDir, 'rin.json');
+  await writeFile(rinJson, JSON.stringify({ spec: 'chara_card_v2', spec_version: '2.0', data: { name: '凛', description: '{{char}}是灯塔看守，沉默寡言。', personality: '冷静', scenario: '{{char}}在灯塔上看着雾。', first_mes: '', mes_example: '', alternate_greetings: [], tags: [], extensions: {} } }));
+  const stubOpen = (files: string[]) =>
+    app.evaluate(({ dialog }, f) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: f })) as unknown as typeof dialog.showOpenDialog;
+    }, files);
+  const stubSave = (file: string) =>
+    app.evaluate(({ dialog }, f) => {
+      dialog.showSaveDialog = (async () => ({ canceled: false, filePath: f })) as unknown as typeof dialog.showSaveDialog;
+    }, file);
+
+  // 首页「导入」：选了一张角色卡和一本世界书，预览以后建成新世界（AI 整理，图当参考图，用第二句开场白）
+  await stubOpen([lilyPng, bookJson]);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="import-world"]');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-name"] >> text=林檎');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-lorebook"] >> text=港口小镇');
+  await page.waitForSelector('[data-testid="card-file"] >> text=卡片自带提示词');
+  assert.equal(await page.inputValue('[data-testid="card-world-title"]'), '');
+  assert.equal(await page.getAttribute('[data-testid="card-world-title"]', 'placeholder'), '林檎');
+  await page.fill('[data-testid="card-user-name"]', '阿明');
+  await page.check('[data-testid="card-greeting-1"]');
+  await page.waitForSelector('[data-testid="card-structure-ai"][aria-pressed="true"]');
+  await page.waitForSelector('[data-testid="card-image-reference"][aria-pressed="true"]');
+  await shot(page, '85-card-import');
+  await page.click('[data-testid="card-import-go"]');
+  await page.waitForSelector('text=已建好「林檎」');
+  await page.waitForSelector('h1:text-is("林檎")');
+  const lilyDir = await worldDirOf('林檎');
+  const lilyManifest = JSON.parse(await readFile(path.join(lilyDir, 'world.json'), 'utf8')) as { genesis: { mode: string } };
+  assert.equal(lilyManifest.genesis.mode, 'manual');
+  const opening = JSON.parse(await readFile(path.join(lilyDir, 'story', 'opening.json'), 'utf8')) as { lines: { text: string }[] };
+  assert.match(opening.lines[0]?.text ?? '', /又来借书了/, '用的是第二句开场白');
+  await page.click('[data-testid="tab-characters"]');
+  const lilyPanel = page.locator('[data-panel^="character:"]', { hasText: '林檎' });
+  await lilyPanel.locator('[data-testid="character-reference"]').waitFor();
+  await lilyPanel.locator('text=从角色卡整理来的角色').waitFor();
+  await lilyPanel.locator('[data-testid="card-info"]').waitFor();
+  assert.ok(await page.$('[data-panel^="character:"] >> text=阿明'), '建了主角「阿明」');
+  await shot(page, '86-card-world');
+  step('首页导入角色卡和世界书：预览、建成「林檎」（主角阿明、AI 整理、图当参考图、第二句开场白）');
+
+  // 编辑这个角色：卡片自带的系统提示词一键放进附加说明
+  const lilyId = (await lilyPanel.getAttribute('data-panel'))?.replace('character:', '') ?? '';
+  await page.click(`[data-testid="edit-character:${lilyId}"]`);
+  await page.waitForSelector('[data-testid="card-prompts"]');
+  await page.click('[data-testid="card-prompt-use"]');
+  assert.match(await page.inputValue('[data-testid="field-notes"]'), /说话要温柔/);
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector(`[data-testid="editing-character:${lilyId}"]`, { state: 'detached' });
+  await lilyPanel.getByText('附加说明', { exact: true }).waitFor();
+  step('角色页：卡片自带的提示词放进「附加说明」');
+
+  // 编辑器里「导入角色卡」：加进这个世界，这次按原文
+  await stubOpen([rinJson]);
+  await page.click('[data-testid="import-cards"]');
+  await page.waitForSelector('[data-testid="card-import-dialog"] [data-testid="card-file-name"] >> text=凛');
+  assert.equal(await page.$('[data-testid="card-target-new"]'), null, '编辑器里只能加进这个世界');
+  await page.click('[data-testid="card-structure-raw"]');
+  await page.click('[data-testid="card-import-go"]');
+  await page.waitForSelector('text=已加进「林檎」');
+  await page.locator('[data-panel^="character:"]', { hasText: '灯塔看守' }).waitFor();
+  step('编辑器里导入角色卡「凛」（按原文）');
+
+  // 导出「林檎」的角色卡：没改过的描述用卡片原文，作者名是设置里的
+  const outCard = path.join(cardsDir, 'out', '林檎.png');
+  await mkdir(path.dirname(outCard), { recursive: true });
+  await stubSave(outCard);
+  await lilyPanel.hover();
+  await page.click(`[data-testid="export-card-${lilyId}"]`);
+  await page.waitForSelector('[data-testid="export-card-dialog"]');
+  await page.waitForSelector('[data-testid="export-card-format-png"][aria-pressed="true"]');
+  await shot(page, '87-export-card');
+  await page.click('[data-testid="export-card-go"]');
+  await page.waitForSelector('text=已导出「林檎」的角色卡');
+  const exportedCard = readPngCard(await readFile(outCard));
+  assert.equal(exportedCard.data.name, '林檎');
+  assert.equal(exportedCard.spec, 'chara_card_v3');
+  assert.match(exportedCard.data.description, /\{\{user\}\}从小就认识/, '主角的名字换回 {{user}}');
+  assert.equal(exportedCard.data.creator, '原作者', '卡片原来有作者就留着');
+  assert.equal((exportedCard.data.character_book as { entries: unknown[] }).entries.length, 3, '这个角色的两条和全局的一条');
+  step('导出「林檎」的角色卡（PNG，V2 + V3，带世界书）');
+
+  // 设定集：钟楼停用、整词匹配；导出世界书；同一本世界书再导入一次，重复的跳过
+  await page.click('[data-testid="tab-lore"]');
+  const bell = page.locator('[data-panel^="lore:"]', { hasText: '钟楼' });
+  await bell.waitFor();
+  const bellKey = (await bell.getAttribute('data-panel')) ?? '';
+  await page.click(`[data-testid="edit-${bellKey}"]`);
+  await page.fill('[data-testid="field-secondary-keys"]', '午夜');
+  await page.selectOption('[data-testid="field-logic"]', 'andAll');
+  await page.check('[data-testid="field-whole-word"]');
+  await page.check('[data-testid="field-disabled"]');
+  await shot(page, '88-lore-form');
+  await page.click('[data-testid="save-edit"]');
+  await page.waitForSelector(`[data-testid="editing-${bellKey}"]`, { state: 'detached' });
+  await bell.getByText('停用', { exact: true }).waitFor();
+  const outBook = path.join(cardsDir, 'out', '世界书.json');
+  await stubSave(outBook);
+  await page.click('[data-testid="export-lorebook"]');
+  await page.waitForSelector('text=已导出 3 条设定');
+  const book = parseLorebookJson(await readFile(outBook, 'utf8'));
+  const bellOut = book.entries.find((e) => e.comment === '钟楼');
+  assert.deepEqual(bellOut && { enabled: bellOut.enabled, wholeWords: bellOut.wholeWords, secondaryKeys: bellOut.secondaryKeys, logic: bellOut.logic }, { enabled: false, wholeWords: true, secondaryKeys: ['午夜'], logic: 3 });
+  await stubOpen([bookJson]);
+  await page.click('[data-testid="import-lorebook"]');
+  await page.waitForSelector('text=1 条和已有的重复，跳过');
+  step('设定集：次关键词、逻辑、整词、停用；导出世界书；再导入一次重复的跳过');
+
+  // 世界页「导出」→「所有角色卡」
+  const outZip = path.join(cardsDir, 'out', '所有角色卡.zip');
+  await stubSave(outZip);
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  await page.click('[data-testid="export-cards"]');
+  await page.waitForSelector('text=已导出 2 张角色卡');
+  const cardsZip = await ZipReader.open(outZip);
+  const zipNames = cardsZip.entries.map((e) => e.name).sort();
+  await cardsZip.close();
+  assert.deepEqual(zipNames, ['凛.png', '林檎.lorebook.json', '林檎.png']);
+  step('世界页导出「所有角色卡」：每个角色一张卡，全局设定一本世界书');
+
+  // 这个世界自己的剧情设置：递归触发关掉（全局是开）
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  await page.selectOption('[data-testid="world-story-recursion"]', 'false');
+  await page.fill('[data-testid="world-story-depth"]', '2');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  const lilyStory = (JSON.parse(await readFile(path.join(lilyDir, 'world.json'), 'utf8')) as { story?: unknown }).story;
+  assert.deepEqual(lilyStory, { loreRecursion: false, loreScanDepth: 2 });
+  step('世界自己的剧情设置：往回看 2 条、递归触发关掉');
+
+  // ───────────── M6 第 2 步：原作库 ─────────────
+
+  // 设置里的「原作」：分块大小改成 6000 字
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-chunk-size"]', '6000');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  step('设置里的「原作」：分块大小改成 6000 字');
+
+  // 一部 GBK 编码的长篇 txt：开头有书名、作者，两卷 32 章，三十多万字
+  const srcDir = path.join(dataDir, 'src-files');
+  await mkdir(srcDir, { recursive: true });
+  const gbkTable = new Map<string, number[]>();
+  {
+    const dec = new TextDecoder('gbk');
+    for (let hi = 0x81; hi <= 0xfe; hi++)
+      for (let lo = 0x40; lo <= 0xfe; lo++) {
+        if (lo === 0x7f) continue;
+        const ch = dec.decode(new Uint8Array([hi, lo]));
+        if (ch.length === 1 && ch !== '�' && !gbkTable.has(ch)) gbkTable.set(ch, [hi, lo]);
+      }
+  }
+  const encodeGbk = (text: string) => {
+    const out: number[] = [];
+    for (const ch of text) {
+      const code = ch.codePointAt(0) ?? 0;
+      if (code < 0x80) out.push(code);
+      else out.push(...(gbkTable.get(ch) ?? assert.fail(`GBK 里没有「${ch}」`)));
+    }
+    return Buffer.from(out);
+  };
+  const paras = [
+    '雾从海面上漫过来，码头的灯一盏一盏地亮起来。沈遥站在旧邮局的门口，看着远处的灯塔，心里想着那封没有寄出去的信。',
+    '老周把最后一箱货搬上船，回头冲她喊了一声，说今天晚上的潮水来得早，让她别在外面待太久。',
+    '她点点头，把手里的伞收起来。风里有咸味，也有一点点煤烟的味道，那是从镇子另一头的工厂飘过来的。',
+    '邮局里只剩下一盏灯。柜台后面的架子上放着一排排旧信，每一封都写着收信人的名字，却从来没有人来取。',
+  ];
+  const novelLines = ['书名：潮汐旧信', '作者：灯塔看守', ''];
+  const volumes = ['第一卷 潮起', '第二卷 潮落'];
+  for (let v = 0; v < 2; v++) {
+    novelLines.push(volumes[v] as string, '');
+    for (let c = 1; c <= 16; c++) {
+      const n = v * 16 + c;
+      novelLines.push(`第${n}章 ${n === 1 ? '雾港' : `旧信之${n}`}`, '');
+      for (let i = 0; i < 200; i++) novelLines.push(`　　${paras[i % paras.length]}`, '');
+    }
+  }
+  const novelFile = path.join(srcDir, '潮汐旧信.txt');
+  await writeFile(novelFile, encodeGbk(novelLines.join('\r\n')));
+
+  await stubOpen([novelFile]);
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="sources"] >> text=原作库还是空的');
+  await page.click('[data-testid="source-import"]');
+  const novelRow = page.locator('[data-testid="source-file"]');
+  await novelRow.locator('[data-testid="source-file-stats"] >> text=33 章 · 2 卷').waitFor();
+  assert.equal(await novelRow.locator('[data-testid="source-file-encoding"]').inputValue(), 'gb18030');
+  assert.match(await novelRow.locator('[data-testid="source-file-sample"]').innerText(), /书名：潮汐旧信/);
+  assert.equal(await page.getAttribute('[data-testid="source-title"]', 'placeholder'), '潮汐旧信');
+  // 换成 Big5 读：看起来像乱码；换回来就好了
+  await novelRow.locator('[data-testid="source-file-encoding"]').selectOption('big5');
+  await novelRow.locator('[data-testid="source-file-garbled"]').waitFor();
+  assert.doesNotMatch(await novelRow.locator('[data-testid="source-file-sample"]').innerText(), /潮汐旧信/);
+  await novelRow.locator('[data-testid="source-file-encoding"]').selectOption('gb18030');
+  await novelRow.locator('[data-testid="source-file-sample"] >> text=书名：潮汐旧信').waitFor();
+  assert.equal(await novelRow.locator('[data-testid="source-file-garbled"]').count(), 0);
+  await shot(page, '89-source-import');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「潮汐旧信」');
+  await page.waitForSelector('[data-testid="source-page"]');
+  const subtitle = () => page.innerText('[data-testid="source-subtitle"]');
+  assert.match(await subtitle(), /^灯塔看守 · 长篇 · 3\d\.\d 万字 · 33 章（跳过 1 章） · 读的时候切成 64 块$/);
+  assert.equal(await page.locator('[data-testid="chapter-volume"]').count(), 2);
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港');
+  assert.match(await page.innerText('[data-testid="chapter-text"]'), /^第一卷 潮起\s+第1章 雾港\s+雾从海面上漫过来/);
+  const [novelId] = await readdir(path.join(dataDir, 'sources'));
+  const novelDir = path.join(dataDir, 'sources', novelId as string);
+  const novelManifest = JSON.parse(await readFile(path.join(novelDir, 'source.json'), 'utf8')) as { kind: string; files: { encoding: string }[] };
+  assert.deepEqual([novelManifest.kind, novelManifest.files[0]?.encoding], ['novel', 'gb18030']);
+  step('导入 GBK 编码的长篇 txt：认出编码、两卷 33 章（很短的开头跳过），换成 Big5 提示乱码');
+
+  // 改名；在第 1 章中间拆开、再合并回去；跳过第 2 章；改卷名；搜章节
+  await page.click('[data-testid="chapter-rename"]');
+  await page.fill('[data-testid="chapter-title-input"]', '第1章 雾港的早晨');
+  await page.click('[data-testid="chapter-title-save"]');
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港的早晨');
+  const cutLine = page.locator('[data-testid="chapter-text"] .ch-line').nth(24);
+  const cutAt = Number(await cutLine.getAttribute('data-at'));
+  await cutLine.locator('[data-testid="chapter-split"]').click();
+  await page.fill('[data-testid="chapter-cut-title"]', '第1章（下）');
+  await shot(page, '90-source-split');
+  await page.click('[data-testid="chapter-cut-go"]');
+  await page.waitForSelector('text=已拆成两章');
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章（下）');
+  assert.match(await subtitle(), / 34 章（跳过 1 章）/);
+  const chaptersFile = async () => JSON.parse(await readFile(path.join(novelDir, 'chapters.json'), 'utf8')) as { chapters: { id: string; title: string; skip: boolean; volume: string }[] };
+  assert.ok((await chaptersFile()).chapters.some((c) => c.id === `c${cutAt}` && c.title === '第1章（下）'));
+  await page.click('[data-testid="chapter-row"][data-title="第1章 雾港的早晨"]');
+  await page.click('[data-testid="chapter-merge"]');
+  await page.waitForSelector('text=已把「第1章（下）」并进来');
+  assert.match(await subtitle(), / 33 章（跳过 1 章）/);
+  await page.locator('[data-testid="chapter-row"][data-title="第2章 旧信之2"] + [data-testid="chapter-skip-toggle"]').click();
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="第2章 旧信之2"][data-skip="true"]');
+  assert.match(await subtitle(), / 33 章（跳过 2 章） · 读的时候切成 62 块$/);
+  await page.locator('[data-testid="chapter-volume"]').nth(1).locator('[data-testid="volume-rename"]').click();
+  await page.fill('[data-testid="volume-name"]', '第二卷 归潮');
+  await page.click('[data-testid="volume-save"]');
+  await page.waitForSelector('text=已改卷名');
+  assert.equal((await chaptersFile()).chapters.filter((c) => c.volume === '第二卷 归潮').length, 16);
+  await page.fill('[data-testid="chapter-search"]', '第3');
+  const found = await page.locator('[data-testid="chapter-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-title')));
+  assert.deepEqual(found, ['第3章 旧信之3', ...Array.from({ length: 3 }, (_, i) => `第${30 + i}章 旧信之${30 + i}`)]);
+  await page.fill('[data-testid="chapter-search"]', '');
+  await shot(page, '91-source-chapters');
+  step('原作页：改章节名、从一行拆开再合并回去、跳过一章（块跟着少）、改卷名、搜章节');
+
+  // 重新认章节：手改的都丢掉
+  await page.click('[data-testid="chapter-reset"]');
+  await page.click('[data-testid="chapter-reset"]');
+  await page.waitForSelector('text=已按自动认出来的样子重新分章');
+  assert.match(await subtitle(), / 33 章（跳过 1 章） · 读的时候切成 64 块$/);
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="第1章 雾港"]');
+  assert.equal(await page.locator('[data-testid="chapter-reset"]').count(), 0);
+  // 贴一段设定资料，接在这部原作后面
+  await page.click('[data-testid="source-add-paste"]');
+  await page.fill('[data-testid="source-paste-text"]', '守灯会：镇上守着灯塔的人。每年潮水最大的那一夜，他们会把旧信烧掉。');
+  await page.fill('[data-testid="source-title"]', '组织');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已加进「潮汐旧信」');
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="组织"] >> text=设定');
+  assert.match(await subtitle(), / 34 章（跳过 1 章）/);
+  step('重新认章节回到导入时的样子；贴一段设定资料接在后面');
+
+  // 再导入一个 epub：目录里有一卷，第二章指到第一页中间
+  const epubFile = path.join(srcDir, 'lighthouse.epub');
+  {
+    const z = await ZipWriter.create(epubFile);
+    const xhtml = (body: string) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
+    await z.add('mimetype', Buffer.from('application/epub+zip'), { compress: false });
+    await z.add('META-INF/container.xml', Buffer.from('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'));
+    await z.add(
+      'OEBPS/content.opf',
+      Buffer.from(
+        '<package><metadata><dc:title>灯塔守则</dc:title><dc:creator>海边的人</dc:creator></metadata><manifest>' +
+          '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="v" href="v.xhtml" media-type="application/xhtml+xml"/>' +
+          '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="v"/><itemref idref="a"/></spine></package>',
+      ),
+    );
+    await z.add(
+      'OEBPS/nav.xhtml',
+      Buffer.from(xhtml('<nav epub:type="toc"><ol><li><a href="v.xhtml">上卷</a><ol><li><a href="a.xhtml">守则一</a></li><li><a href="a.xhtml#two">守则二</a></li></ol></li></ol></nav>')),
+    );
+    await z.add('OEBPS/v.xhtml', Buffer.from(xhtml('<h1>上卷</h1>')));
+    await z.add('OEBPS/a.xhtml', Buffer.from(xhtml(`<h2>守则一</h2><p>${paras[0]}</p><h2 id="two">守则二</h2><p>${paras[1]}</p>`)));
+    await z.close();
+  }
+  await stubOpen([epubFile]);
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-import"]');
+  await page.locator('[data-testid="source-file"] [data-testid="source-file-stats"] >> text=2 章 · 1 卷').waitFor();
+  assert.equal(await page.locator('[data-testid="source-file-encoding"]').count(), 0);
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「灯塔守则」');
+  assert.match(await subtitle(), /^海边的人 · 长篇 · .+ · 2 章/);
+  await page.waitForSelector('[data-testid="chapter-row"][data-title="守则二"]');
+  step('导入 epub：书名、作者、目录里的卷和章（锚点指到页中间）');
+
+  // 只写作品名
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-new-name"]');
+  await page.fill('[data-testid="source-title"]', '某部动画');
+  await page.fill('[data-testid="source-note"]', '2019 年的 TV 动画');
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已加进原作库：「某部动画」（只有作品名）');
+  await page.waitForSelector('[data-testid="source-name-only"] >> text=2019 年的 TV 动画');
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="source-card"][data-title="某部动画"]');
+  assert.equal(await page.locator('[data-testid="source-card"]').count(), 3);
+  await shot(page, '92-sources');
+  step('只写作品名；原作库里有三部');
+
+  // 命令面板找到原作；删掉只有作品名的那一部
+  await page.keyboard.press('Control+K');
+  await page.fill('[data-testid="palette"] input', '灯塔守则');
+  await page.waitForSelector('[data-testid="palette"] >> text=海边的人');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid="source-page"] >> text=灯塔守则');
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="某部动画"]');
+  await page.click('[data-testid="source-delete"]');
+  await page.click('[data-testid="source-delete"]');
+  await page.waitForSelector('text=已删除「某部动画」');
+  await page.waitForSelector('[data-testid="sources"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="source-card"]').length === 2);
+  assert.equal((await readdir(path.join(dataDir, 'sources'))).length, 2);
+  step('命令面板找到原作；删掉一部');
+
+  // ───── M6 第 3 步：分块抽取 ─────
+  // 设置里的读取和合并人物：同时读 3 块、重试 1 次，泛称加一个
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-concurrency"]', '3');
+  await page.fill('[data-testid="source-retries"]', '1');
+  await page.waitForSelector('[data-testid="source-review"][aria-checked="true"]');
+  const generic = page.locator('[data-testid="source-generic"]');
+  await generic.fill(`${await generic.inputValue()}、守夜人`);
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  {
+    const saved = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { sources: { concurrency: number; retries: number; genericNames: string[]; chunkSize: number } };
+    assert.equal(saved.sources.concurrency, 3);
+    assert.equal(saved.sources.retries, 1);
+    assert.ok(saved.sources.genericNames.includes('守夜人') && saved.sources.genericNames.includes('师父'));
+  }
+  // 职责路由里有「读原作」
+  await page.click('[data-testid="tab-roles"]');
+  await page.waitForSelector('text=读原作');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-chunk-size"]', '2000');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  step('设置里的「原作」：同时读几块、重试、泛称；职责路由里有「读原作」');
+
+  // 一部两卷六章的小说：分块 2000 字时两章并成一块，一共四块
+  const filler = Array.from({ length: 36 }, () => '　　雨水顺着屋檐滴下来，街上没有什么人，远处传来几声汽笛。').join('\n\n');
+  const tideLines = ['书名：雾港旧事', '作者：守灯人', '', '第一卷 潮起', ''];
+  const tideCh = (title: string, body: string[]) => tideLines.push(title, '', ...body.map((b) => `　　${b}`), '', filler, '');
+  tideCh('第1章 雾港', ['沈遥站在旧邮局的门口，看着远处的灯塔。', '沈遥说：「今晚的潮水来得早。」', '老周把最后一箱货搬上船。', '老周说：「别在外面待太久，小遥。」']);
+  tideCh('第2章 旧信', ['小遥打开了一封旧信。', '林夕说：「这封信没有寄出去……」']);
+  tideCh('第3章 钟楼', ['林夕在钟楼上等了一夜。']);
+  tideLines.push('第二卷 潮落', '');
+  tideCh('第4章 修船', ['周叔在码头修船。', '周叔说：「灯塔又亮了！」']);
+  tideCh('第5章 决定', ['沈遥决定去灯塔看看。', '林夕离开了雾港。']);
+  tideCh('第6章 尾声', ['雾散了。']);
+  const tideFile = path.join(srcDir, '雾港旧事.txt');
+  await writeFile(tideFile, tideLines.join('\n'));
+  await stubOpen([tideFile]);
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-import"]');
+  await page.locator('[data-testid="source-file"] [data-testid="source-file-stats"] >> text=7 章 · 2 卷').waitFor();
+  await page.click('[data-testid="source-import-go"]');
+  await page.waitForSelector('text=已导入「雾港旧事」');
+  await page.waitForSelector('[data-testid="source-read-count"] >> text=0/4');
+  await page.waitForSelector('text=还没读：人物、时间线要读过才有');
+
+  // 读取页：用的模型、预估
+  await page.click('[data-testid="source-tab-read"]');
+  await page.waitForSelector('[data-testid="read-model"] >> text=mock-chat');
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 4 块');
+  assert.match(await page.locator('[data-testid="read-estimate"]').innerText(), /调用约 7 次/);
+  assert.equal(await page.locator('[data-testid="read-chunk"]').count(), 4);
+  await page.waitForSelector('[data-testid="read-chunk"][data-title="第1章 雾港 ～ 第2章 旧信"] >> text=没读');
+  // 只读到第 2 章：只要读一块
+  await page.click('[data-testid="read-scope-until"]');
+  await page.selectOption('[data-testid="read-until"]', { label: '第一卷 潮起 · 第2章 旧信' });
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 1 块');
+  await page.click('[data-testid="read-scope-all"]');
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=要读 4 块');
+  await shot(page, '93-source-read');
+  const chunkReqs = () => server.requests.filter((b) => JSON.stringify(b).includes('schema 名：source_chunk')).length;
+  const readBefore = chunkReqs();
+  await page.click('[data-testid="read-start"]');
+  await page.waitForSelector('[data-testid="read-last"] >> text=上次读完了：读了 4 块', { timeout: 60_000 });
+  await page.waitForSelector('[data-testid="read-progress"] >> text=4');
+  assert.equal(chunkReqs() - readBefore, 4);
+  assert.equal(await page.locator('[data-testid="read-chunk"] >> text=读完了').count(), 4);
+  await page.waitForSelector('[data-testid="read-estimate"] >> text=这次范围里的都读完了');
+  assert.equal(await page.isDisabled('[data-testid="read-start"]'), true);
+  assert.match(await page.locator('[data-testid="read-chunks"]').innerText(), /丢掉了 3 句找不到的台词/);
+  step('原作「雾港旧事」：读取页的预估（整本 4 块 / 读到第 2 章 1 块），读完 4 块，编出来的台词丢掉');
+
+  // 人物：AI 复核把"周叔"并进了"老周"
+  await page.click('[data-testid="source-tab-people"]');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="周叔"]').count(), 0);
+  await page.waitForSelector('[data-testid="people-review-line"] >> text=并了 1 处');
+  await page.click('[data-testid="person-row"][data-name="老周"]');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=周叔');
+  await page.waitForSelector('[data-testid="person-quotes"] >> text=灯塔又亮了！');
+  await page.click('[data-testid="person-row"][data-name="沈遥"]');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=小遥');
+  await page.waitForSelector('[data-testid="person-relations"] >> text=邻居');
+  await shot(page, '94-source-people');
+  // 台词跳到原文：章节页打开那一章，那一行亮一下
+  await page.locator('[data-testid="person-quotes"] [data-testid="source-ref"]').first().click();
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第1章 雾港');
+  await page.waitForSelector('.ch-line.ch-flash >> text=今晚的潮水来得早');
+  step('人物：复核把周叔并进老周；称呼、关系、原文台词；点台词跳到原文那一行');
+
+  // 改名、合并、拆开、撤销
+  await page.click('[data-testid="source-tab-people"]');
+  await page.click('[data-testid="person-row"][data-name="林夕"]');
+  await page.click('[data-testid="person-rename"]');
+  await page.fill('[data-testid="person-rename-input"]', '林夕月');
+  await page.click('[data-testid="person-rename-save"]');
+  await page.waitForSelector('text=已改名为「林夕月」');
+  await page.waitForSelector('[data-testid="person-name"] >> text=林夕月');
+  await page.waitForSelector('[data-testid="person-aliases"] >> text=林夕');
+  await page.click('[data-testid="person-merge"]');
+  await page.selectOption('[data-testid="person-merge-with"]', '沈遥');
+  await page.click('[data-testid="person-merge-go"]');
+  await page.waitForSelector('text=已把「沈遥」并进来');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="沈遥"]').count(), 0);
+  await page.click('[data-testid="person-split"]');
+  await page.click('[data-testid="person-split-name"] >> text=沈遥');
+  await page.click('[data-testid="person-split-name"] >> text=小遥');
+  await page.click('[data-testid="person-split-go"]');
+  await page.waitForSelector('text=已拆出「沈遥、小遥」');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  await page.click('[data-testid="people-undo"]');
+  await page.waitForSelector('text=已撤销上一步');
+  assert.equal(await page.locator('[data-testid="person-row"][data-name="沈遥"]').count(), 0);
+  await page.click('[data-testid="people-reset"]');
+  await page.click('[data-testid="people-reset"]');
+  await page.waitForSelector('text=已清空手动修改');
+  await page.waitForSelector('[data-testid="person-row"][data-name="林夕"]');
+  await page.waitForSelector('[data-testid="person-row"][data-name="沈遥"]');
+  step('人物：改名、合并、拆开、撤销、清空手动修改');
+
+  // 地点和术语
+  await page.click('[data-testid="source-tab-things"]');
+  await page.waitForSelector('[data-testid="thing-card"][data-name="灯塔"]');
+  await page.click('[data-testid="things-terms"]');
+  await page.waitForSelector('[data-testid="thing-card"][data-name="旧信"] >> text=物品');
+  step('地点和术语');
+
+  // 时间线：卷的摘要，默认只看重要以上；全部里有岔路口
+  await page.click('[data-testid="source-tab-timeline"]');
+  await page.waitForSelector('[data-testid="volume-summary"] >> text=「第二卷 潮落」的摘要');
+  assert.equal(await page.locator('[data-testid="timeline-volume"]').count(), 2);
+  await page.click('[data-testid="timeline-weight-1"]');
+  assert.equal(await page.locator('[data-testid="timeline-event"]').count(), 6);
+  await page.click('[data-testid="timeline-forks"]');
+  assert.equal(await page.locator('[data-testid="timeline-event"]').count(), 1);
+  await page.waitForSelector('[data-testid="timeline-event"] >> text=岔路口');
+  await page.click('[data-testid="timeline-forks"]');
+  await shot(page, '95-source-timeline');
+  // 点事件里的人名跳到人物
+  await page.locator('[data-testid="timeline-event"] button', { hasText: '沈遥' }).first().click();
+  await page.waitForSelector('[data-testid="person-name"] >> text=沈遥');
+  step('时间线：两卷的摘要、重要程度筛选、只看岔路口、点人名跳到人物');
+
+  // 重读一块
+  await page.click('[data-testid="source-tab-read"]');
+  const before2 = chunkReqs();
+  await page.locator('[data-testid="read-chunk"]').nth(1).hover();
+  await page.locator('[data-testid="read-chunk"]').nth(1).locator('[data-testid="read-chunk-again"]').click();
+  await page.waitForSelector('[data-testid="read-last"] >> text=上次读完了：读了 1 块', { timeout: 60_000 });
+  assert.equal(chunkReqs() - before2, 1);
+  // 原作卡片上：读完了
+  await page.click('[data-nav="sources"]');
+  await page.waitForSelector('[data-testid="source-card"][data-title="雾港旧事"] [data-testid="source-card-read"] >> text=读完了');
+  step('重读一块；原作卡片上显示读完了');
+
+
+  // ───────────── M6 第 4 步：文风学习 ─────────────
+
+  // 设置：演出时带 1 段例段、每个角色 3 句例句；学文风挑 12 段候选
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-story"]');
+  await page.fill('[data-testid="story-prose-samples"]', '1');
+  await page.fill('[data-testid="story-speech-examples"]', '3');
+  await page.click('[data-testid="story-settings-save"]');
+  await page.waitForSelector('text=已保存剧情设置');
+  await page.click('[data-testid="tab-sources"]');
+  await page.fill('[data-testid="source-style-candidates"]', '12');
+  await page.click('[data-testid="source-settings-save"]');
+  await page.waitForSelector('text=已保存原作设置');
+  const styleSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { story: { proseSamples: number; speechExamples: number }; sources: { styleCandidates: number } };
+  assert.equal(styleSettings.story.proseSamples, 1);
+  assert.equal(styleSettings.story.speechExamples, 3);
+  assert.equal(styleSettings.sources.styleCandidates, 12);
+  step('设置：演出时带 1 段文风例段、每个角色 3 句台词例句；学文风挑 12 段候选');
+
+  // 原作的「文风」：画像不调模型；学文风挑出原文的例段；学说话方式
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="雾港旧事"]');
+  await page.click('[data-testid="source-tab-style"]');
+  await page.waitForSelector('[data-testid="style-profile"] [data-testid="style-pov"] >> text=第三人称');
+  assert.match(await page.innerText('[data-testid="style-dialogue"]'), /^\d+%$/);
+  const styleReqs = (schema: string) => server.requests.filter((b) => JSON.stringify(b).includes(`schema 名：${schema}`)).length;
+  assert.equal(styleReqs('style_learn'), 0);
+  await page.click('[data-testid="style-learn"]');
+  await page.waitForSelector('[data-testid="style-description"] >> text=模拟文风');
+  assert.equal(styleReqs('style_learn'), 1);
+  assert.equal(await page.locator('[data-testid="style-sample"]').count(), 3);
+  const tideText = await readFile(tideFile, 'utf8');
+  for (const t of await page.locator('[data-testid="style-sample"] blockquote').allInnerTexts()) {
+    assert.ok(tideText.replace(/\s+/g, '').includes(t.replace(/\s+/g, '')), `例段要是原文：${t.slice(0, 20)}`);
+  }
+  await page.waitForSelector('[data-testid="speech-learn"] >> text=学 1 个人');
+  await page.click('[data-testid="speech-learn"]');
+  await page.waitForSelector('[data-testid="speech-person"][data-name="老周"] [data-testid="speech-style"] >> text=老周说话简短直接');
+  assert.equal(await page.locator('[data-testid="speech-person"][data-name="老周"] [data-testid="speech-example"]').count(), 2);
+  await page.waitForSelector('[data-testid="speech-learn"] >> text=都学过了');
+  await shot(page, '96-source-style');
+  // 例段的出处：打开原文那一行
+  await page.locator('[data-testid="style-sample"] [data-testid="source-ref"]').first().click();
+  await page.waitForSelector('.ch-line.ch-flash');
+  // 人物页里也有学到的说话方式
+  await page.click('[data-testid="source-tab-people"]');
+  await page.click('[data-testid="person-row"][data-name="老周"]');
+  await page.waitForSelector('[data-testid="person-speech"] >> text=老周说话简短直接');
+  step('原作的「文风」：画像、学文风（例段都是原文，点了跳到原文）、学说话方式，人物页里也看得到');
+
+  // 编辑器的「从文字学习」：贴一段，勾掉一段例段，放进表单再保存
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=旧书库的约定');
+  await page.click('[data-testid="tab-overview"]');
+  await page.hover('[data-panel="style"]');
+  await page.click('[data-testid="edit-style"]');
+  await page.click('[data-testid="editing-style"] [data-testid="learn-style"]');
+  await page.waitForSelector('[data-testid="learn-style-dialog"]');
+  const passage = Array.from({ length: 8 }, (_, i) =>
+    i % 2
+      ? `　　「书库的门今晚不会开了。」老人说。他把灯放在桌上，灯芯短得只剩一截，火苗在玻璃罩里轻轻地抖。${'窗外的雨一直没有停，檐下的水声一阵紧一阵慢。'.repeat(5)}`
+      : `　　走廊很长，两边的书架高得看不到顶，灰尘在灯光里慢慢地落下来。${'她数着脚步往前走，每走一步，地板就响一声，像有人在后面跟着。'.repeat(5)}`,
+  ).join('\n\n');
+  await page.fill('[data-testid="learn-text"]', passage);
+  await page.click('[data-testid="learn-style-go"]');
+  await page.waitForSelector('[data-testid="learn-style-result"]');
+  assert.equal(await page.locator('[data-testid="learn-sample"]').count(), 3);
+  await page.locator('[data-testid="learn-sample"] input').nth(1).uncheck();
+  await shot(page, '97-learn-style');
+  await page.click('[data-testid="learn-style-apply"]');
+  await page.waitForSelector('[data-testid="learn-style-dialog"]', { state: 'detached' });
+  assert.equal(await page.locator('[data-testid="editing-style"] [data-testid="field-prose-samples"] textarea').count(), 2);
+  await page.click('[data-testid="editing-style"] [data-testid="save-edit"]');
+  await page.waitForSelector('[data-testid="editing-style"]', { state: 'detached' });
+  await page.waitForSelector('[data-panel="style"] >> text=2 段');
+  const libStyle = (await libJson('style/style.json')) as { prose: { description: string; samples: string[]; profile?: { quotes: string } } };
+  assert.match(libStyle.prose.description, /模拟文风/);
+  assert.equal(libStyle.prose.samples.length, 2);
+  for (const x of libStyle.prose.samples) assert.ok(passage.includes(x), '例段要是贴的原文');
+  assert.equal(libStyle.prose.profile?.quotes, 'corner');
+  step('编辑器的「从文字学习」：贴一段文字，学到文风说明和例段（勾掉一段），放进表单保存');
+
+  // 角色的「从台词学」
+  await page.click('[data-testid="tab-characters"]');
+  await page.hover('[data-panel="character:char_lin"]');
+  await page.click('[data-testid="edit-character:char_lin"]');
+  await page.click('[data-testid="editing-character:char_lin"] [data-testid="learn-speech"]');
+  await page.fill('[data-testid="learn-speech-text"]', '林夕说：「这本书不在目录里。」\n「你也听见了吗？」\n她笑了笑：「那就明天再来。」');
+  await page.click('[data-testid="learn-speech-go"]');
+  await page.waitForSelector('[data-testid="learn-speech-popover"]', { state: 'detached' });
+  await page.click('[data-testid="editing-character:char_lin"] [data-testid="save-edit"]');
+  await page.waitForSelector('[data-testid="editing-character:char_lin"]', { state: 'detached' });
+  const linChar = (await libJson('characters/char_lin/character.json')) as { speech: { style: string; examples: string[] } };
+  assert.match(linChar.speech.style, /说话简短直接/);
+  assert.deepEqual(linChar.speech.examples, ['这本书不在目录里。', '你也听见了吗？']);
+  step('角色的「从台词学」：说话方式和台词例句放进表单保存');
+
+  // 世界自己另设：演出时不带例段
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  await page.fill('[data-testid="world-story-prose"]', '0');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  assert.equal(((await libJson('world.json')) as { story?: { proseSamples?: number } }).story?.proseSamples, 0);
+  step('世界另设：演出时不带文风例段');
+
+  // ───────────── M6 第 5 步：原作标注、切入方式、同人创世 ─────────────
+
+  // 设置里的「同人」：默认带 2 个原作人物
+  await page.click('[data-nav="settings"]');
+  await page.click('[data-testid="tab-sources"]');
+  await page.locator('[data-testid="fanfic-settings"]').scrollIntoViewIfNeeded();
+  await page.fill('[data-testid="fanfic-default-people"]', '2');
+  await page.click('[data-testid="fanfic-settings-save"]');
+  await page.waitForSelector('text=已保存同人设置');
+  assert.equal((JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { fanfic: { people: number } }).fanfic.people, 2);
+  await shot(page, '98-fanfic-settings');
+  step('设置里的「同人」：默认带 2 个原作人物');
+
+  // 原作页的「建同人世界」：新建页选好「从原作」和这部原作；同人不能手动建
+  await page.click('[data-nav="sources"]');
+  await page.click('[data-testid="source-card"][data-title="雾港旧事"]');
+  await page.click('[data-testid="source-fanfic"]');
+  await page.waitForSelector('[data-testid="fanfic-source"][data-title="雾港旧事"][data-on="true"]');
+  await page.waitForSelector('[data-testid="fanfic-source"][data-title="潮汐旧信"] >> text=还没读');
+  await page.waitForSelector('[data-testid="fanfic-entry"] [data-entry="whatif"][data-on="true"]');
+  assert.equal(await page.locator('[data-testid="genesis-mode"] [data-mode="manual"]').count(), 0);
+  await page.click('[data-testid="genesis-mode"] [data-mode="oneClick"]');
+  // 分歧点：第 5 章之后林夕已经离开了雾港，不默认带；第 2 章之后都在，默认带出场多的 2 个
+  await page.click('[data-testid="fanfic-weight-1"]');
+  await page.locator('[data-testid="fanfic-event"]', { hasText: '第5章' }).click();
+  await page.waitForSelector('[data-testid="fanfic-person"][data-name="林夕"][data-gone="true"] >> text=离开了雾港');
+  assert.equal(await page.isChecked('[data-testid="fanfic-person"][data-name="林夕"] input'), false);
+  await page.locator('[data-testid="fanfic-event"]', { hasText: '第2章' }).click();
+  await page.waitForSelector('[data-testid="fanfic-moment"] >> text=第2章 旧信');
+  await page.waitForSelector('[data-testid="fanfic-person"][data-name="林夕"]:not([data-gone])');
+  assert.equal(await page.locator('[data-testid="fanfic-person"] input:checked').count(), 2);
+  await page.locator('[data-testid="fanfic-person"][data-name="林夕"] input').check();
+  await page.locator('[data-testid="fanfic-person"][data-name="老周"] input').check();
+  assert.equal(await page.locator('[data-testid="fanfic-person"] input:checked').count(), 3);
+  await page.evaluate(() => document.querySelector('[data-testid="fanfic-entry"]')?.scrollIntoView({ block: 'start' }));
+  await shot(page, '98b-fanfic-point');
+  // 让 AI 想几个"如果"，挑一个；主角是原作人物沈遥
+  await page.click('[data-testid="fanfic-suggest"]');
+  await page.waitForSelector('[data-testid="fanfic-idea"]');
+  assert.equal(await page.locator('[data-testid="fanfic-idea"]').count(), 3);
+  await page.locator('[data-testid="fanfic-idea"]').first().click();
+  assert.match(await page.inputValue('[data-testid="fanfic-change"]'), /如果林夕那天没有离开雾港/);
+  await page.click('[data-testid="fanfic-protagonist-canon"]');
+  await page.selectOption('[data-testid="fanfic-protagonist-person"]', { label: '沈遥' });
+  await page.locator('[data-testid="fanfic-protagonist-person"]').scrollIntoViewIfNeeded();
+  await shot(page, '99-create-fanfic');
+  step('新建同人世界：原作页进来选好原作；第 5 章之后林夕已经离开（不默认带），第 2 章之后默认带 2 个、勾上另外的；AI 想的"如果"；主角是沈遥');
+
+  // 创世：多一步「原作」，原作人物不再另写
+  const fanBefore = server.requests.length;
+  await page.click('[data-testid="create-world"]');
+  await page.waitForSelector('[data-testid="genesis-steps"] [data-step="canon"]');
+  await page.waitForSelector('[data-step="opening"][data-status="done"]', { timeout: 90_000 });
+  assert.equal(await page.getAttribute('[data-step="canon"]', 'data-status'), 'done');
+  await page.waitForSelector('[data-testid="start-play"]:not([disabled])');
+  const fanReqs = server.requests.slice(fanBefore).map((r) => JSON.stringify(r));
+  assert.equal(fanReqs.filter((r) => r.includes('schema 名：fanfic_character')).length, 3, '三个原作人物各写一次');
+  assert.ok(fanReqs.some((r) => r.includes('schema 名：world_brief') && r.includes('如果林夕那天没有离开雾港')), '简报的提示词里有这次的改变');
+  let fanDir = '';
+  for (const d of await readdir(path.join(dataDir, 'worlds'))) {
+    const m = JSON.parse(await readFile(path.join(dataDir, 'worlds', d, 'world.json'), 'utf8')) as { fanfic?: unknown };
+    if (m.fanfic) fanDir = path.join(dataDir, 'worlds', d);
+  }
+  assert.ok(fanDir, '找不到同人世界');
+  const fanJson = async (rel: string) => JSON.parse(await readFile(path.join(fanDir, rel), 'utf8'));
+  const fanManifest = (await fanJson('world.json')) as { fanfic: { entry: string; later: string; protagonist: { kind: string; name?: string }; people: { name: string }[] } };
+  assert.equal(fanManifest.fanfic.entry, 'whatif');
+  assert.equal(fanManifest.fanfic.protagonist.kind, 'canon');
+  assert.equal(fanManifest.fanfic.protagonist.name, '沈遥');
+  assert.deepEqual(fanManifest.fanfic.people.map((p) => p.name).sort(), ['林夕', '沈遥', '老周'].sort());
+  const fanChars = new Map<string, { id: string; role: string; _meta: { origin?: string } }>();
+  for (const id of await readdir(path.join(fanDir, 'characters'))) {
+    const c = (await fanJson(`characters/${id}/character.json`)) as { id: string; name: string; role: string; _meta: { origin?: string } };
+    fanChars.set(c.name, c);
+  }
+  assert.equal(fanChars.get('沈遥')?.role, 'protagonist');
+  for (const n of ['林夕', '沈遥', '老周']) assert.equal(fanChars.get(n)?._meta.origin, 'canon', `${n}标成原作`);
+  await shot(page, '99a-fanfic-genesis');
+  step('同人创世：多一步「原作」，三个原作人物照原作写（标成原作），沈遥是主角，简报里有这次的改变');
+
+  // 概览：同人信息；首页卡片上写着是谁的同人
+  await page.click('[data-testid="tab-overview"]');
+  await page.waitForSelector('[data-testid="fanfic-card"] >> text=《雾港旧事》的同人 · 如果……');
+  await page.waitForSelector('[data-testid="fanfic-card"] >> text=原作人物「沈遥」');
+  await shot(page, '99b-fanfic-overview');
+
+  // 角色：原作的标记、出处；按来历筛
+  const linId = fanChars.get('林夕')?.id as string;
+  const linPanel = `[data-panel="character:${linId}"]`;
+  await page.click('[data-testid="tab-characters"]');
+  await page.waitForSelector(`${linPanel} [data-testid="origin-tag"][data-origin="canon"]`);
+  await page.waitForSelector(`${linPanel} [data-testid="canon-refs"] >> text=第2章 旧信`);
+  // 出处准到章：林夕和第 1 章在同一块里读的，但第 1 章里没有她
+  assert.doesNotMatch(await page.innerText(`${linPanel} [data-testid="canon-refs"]`), /第1章/);
+  const allChars = await page.locator('[data-panel^="character:"]').count();
+  assert.equal(allChars, fanChars.size);
+  await page.click('[data-testid="origin-filter-canon"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel^="character:"]').length === 3);
+  await page.click('[data-testid="origin-filter-original"]');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-panel^="character:"]').length === n, allChars - 3);
+  await page.click('[data-testid="origin-filter-all"]');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-panel^="character:"]').length === n, allChars);
+  await shot(page, '99c-fanfic-characters');
+  // 改了原作的字段：变成「原作改编」，这一项不再标原作
+  await page.hover(linPanel);
+  await page.click(`[data-testid="edit-character:${linId}"]`);
+  const linEdit = `[data-testid="editing-character:${linId}"]`;
+  await page.waitForSelector(`${linEdit} [data-testid="canon-appearance.text"]`);
+  await page.fill(`${linEdit} [data-testid="field-appearance"]`, '剪了短发，换了一件新外套。');
+  await page.click(`${linEdit} [data-testid="save-edit"]`);
+  await page.waitForSelector(linEdit, { state: 'detached' });
+  await page.waitForSelector(`${linPanel} [data-testid="origin-tag"][data-origin="adapted"]`);
+  const linSaved = (await fanJson(`characters/${linId}/character.json`)) as { _meta: { origin: string; canon: { fields: string[] } } };
+  assert.equal(linSaved._meta.origin, 'adapted');
+  assert.ok(!linSaved._meta.canon.fields.includes('appearance.text'));
+  assert.ok(linSaved._meta.canon.fields.includes('speech.examples'));
+  await page.click('[data-testid="origin-filter-adapted"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-panel^="character:"]').length === 1);
+  await page.click('[data-testid="origin-filter-all"]');
+  step('角色：原作标记和出处，按原作 / 改编 / 原创筛；改了林夕的外貌就变成「原作改编」');
+
+  // 世界观页：原作前情、原作后来的发展（默认不给 AI 看；世界设置里改成给导演参考）
+  await page.click('[data-testid="tab-worldview"]');
+  await page.waitForSelector('[data-testid="canon-text-canon"] >> text=原作前情：雾港的雨一直没停');
+  await page.waitForSelector('[data-testid="canon-text-canon"] [data-testid="origin-tag"][data-origin="canon"]');
+  await page.waitForSelector('[data-testid="canon-text-canonLater"] >> text=现在不给 AI 看');
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  assert.equal(await page.inputValue('[data-testid="world-fanfic-later"]'), 'hidden');
+  await page.selectOption('[data-testid="world-fanfic-later"]', 'director');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  assert.equal(((await fanJson('world.json')) as { fanfic: { later: string } }).fanfic.later, 'director');
+  // 只改了这一项：「原作」「世界简报」不算过期（改了林夕，剧情图这些才过期）
+  assert.equal(await page.getAttribute('[data-step="canon"]', 'data-stale'), null);
+  assert.equal(await page.getAttribute('[data-step="brief"]', 'data-stale'), null);
+  await page.waitForSelector('[data-testid="canon-text-canonLater"] >> text=交给导演参考');
+  await shot(page, '99d-fanfic-worldview');
+  step('世界观页：原作前情（标成原作）、原作后来的发展；世界设置里改成给导演参考');
+
+  // 点出处打开原作那一章
+  await page.click('[data-testid="tab-characters"]');
+  await page.locator(`${linPanel} [data-testid="canon-refs"] button`).first().click();
+  await page.waitForSelector('[data-testid="chapter-title"] >> text=第2章 旧信');
+  step('点角色的出处打开原作那一章');
+
+  // 导出：同人世界多一项「原作摘录」，不带的话原样的台词例句、文风例段去掉
+  const fanPackage = path.join(dataDir, 'share', '同人.advworld');
+  await stubSave(fanPackage);
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=《雾港旧事》同人');
+  await page.click('[data-testid="export-world"]');
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  assert.equal(await page.isChecked('[data-testid="export-part-quotes"]'), true);
+  await page.uncheck('[data-testid="export-part-quotes"]');
+  await shot(page, '99e-fanfic-export');
+  await page.click('[data-testid="export-go"]');
+  await page.waitForSelector('[data-testid="export-dialog"]', { state: 'detached' });
+  {
+    const z = await ZipReader.open(fanPackage);
+    const read = async (name: string) => {
+      const e = z.entries.find((x) => x.name === name);
+      return e ? JSON.parse((await z.read(e)).toString('utf8')) : null;
+    };
+    const style = (await read('style/style.json')) as { prose: { samples: string[] } };
+    assert.deepEqual(style.prose.samples, []);
+    for (const n of ['林夕', '沈遥', '老周']) {
+      const c = (await read(`characters/${fanChars.get(n)?.id}/character.json`)) as { speech: { examples: string[] } };
+      assert.deepEqual(c.speech.examples, [], `${n}的原文台词例句没带`);
+    }
+    await z.close();
+  }
+  step('导出同人世界：多一项「原作摘录」，不带时原文的台词例句和文风例段去掉');
 
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {

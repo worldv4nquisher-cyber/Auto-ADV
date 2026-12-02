@@ -3,6 +3,7 @@ import { ENDPOINT_PRESETS, PROBE_STEP_LABELS, type ProbeStep } from '@auto-adv/p
 import {
   type AssetSettings,
   type Capabilities,
+  CompatSettings,
   ComfySettings,
   comfyUsesModel,
   type CustomApi,
@@ -21,12 +22,17 @@ import {
   type RoleId,
   type RoleRoute,
   ShareSettings,
+  SourceSettings,
+  FANFIC_ENTRY_LABELS,
+  type FanficEntry,
+  FanficSettings,
+  StorySettings,
   type VoiceDef,
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
 import { PresetsSettings } from '../components/presets.tsx';
-import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, Toggle, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
 import type { SettingsTab } from '../lib/router.tsx';
 import { useSettings } from '../lib/settings.tsx';
@@ -55,6 +61,9 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
               { value: 'genesis', label: '创世' },
               { value: 'presets', label: '预设' },
               { value: 'editor', label: '编辑器' },
+              { value: 'story', label: '剧情' },
+              { value: 'cards', label: '角色卡' },
+              { value: 'sources', label: '原作' },
               { value: 'appearance', label: '外观' },
               { value: 'share', label: '分享' },
               { value: 'about', label: '关于' },
@@ -69,6 +78,9 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
         {tab === 'genesis' && <GenesisSettingsTab />}
         {tab === 'presets' && <PresetsTab />}
         {tab === 'editor' && <EditorSettingsTab />}
+        {tab === 'story' && <StorySettingsTab />}
+        {tab === 'cards' && <CompatSettingsTab />}
+        {tab === 'sources' && <SourceSettingsTab />}
         {tab === 'appearance' && <AppearanceTab />}
         {tab === 'share' && <ShareSettingsTab />}
         {tab === 'about' && <AboutTab />}
@@ -1120,7 +1132,7 @@ function ShareSettingsTab() {
   return (
     <div className="mx-auto max-w-4xl space-y-3">
       <p className="text-sm text-muted">
-        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入世界」，或者把文件拖进窗口、双击打开。
+        世界可以导出成一个 .advworld 文件发给别人（世界页上的「导出」），对方在首页「导入」，或者把文件拖进窗口、双击打开。
       </p>
       <Card className="space-y-5 p-5" data-testid="share-settings">
         <div>
@@ -1358,6 +1370,533 @@ function EditorSettingsTab() {
             恢复默认
           </Button>
           <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="editor-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const STORY_DEFAULTS = StorySettings.parse({});
+
+/** 剧情（23.8）：游玩时拼提示词的几项。每个世界可以另设（世界页「设置」）。 */
+function StorySettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<StorySettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.story);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: StorySettings) => {
+    try {
+      await engine.call('saveStorySettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存剧情设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.story);
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">游玩时（自由对话、剧情 ADV、观察模式）给模型带哪些资料。每个世界可以另设：世界页「设置」。</p>
+      <Card className="space-y-5 p-5" data-testid="story-settings">
+        <div className="text-xs font-medium text-muted">设定集</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">往回看几条记录找关键词</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              最近这几条对话里出现了哪条设定的关键词，就把那条设定带给模型。看得多，前面提过的东西不容易忘，但带的设定也多，占的上下文多。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              className="w-20"
+              value={draft.loreScanDepth}
+              onChange={(e) => setDraft({ ...draft, loreScanDepth: Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))) })}
+              data-testid="story-scan-depth"
+            />
+            条
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">递归触发</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              带上的设定正文里又出现了别的设定的关键词，把那条也带上（最多三层）。设定之间引用多的世界（比如从 SillyTavern 导入的世界书）打开更完整。
+            </p>
+          </div>
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.loreRecursion} onChange={(e) => setDraft({ ...draft, loreRecursion: e.target.checked })} data-testid="story-recursion" />
+            打开
+          </label>
+        </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">文风和台词</div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">带几段文风例段</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              世界的风格里有例段时（「从文字学习」学来的，或者自己贴的），演出时给模型看几段，让它照着写法写。0 就是只给文风说明。段数多更像，但每次都要多带几百字。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={0}
+              max={6}
+              className="w-20"
+              value={draft.proseSamples}
+              onChange={(e) => setDraft({ ...draft, proseSamples: Math.max(0, Math.min(6, Math.round(Number(e.target.value) || 0))) })}
+              data-testid="story-prose-samples"
+            />
+            段
+          </div>
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium">每个角色带几句台词例句</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">角色的台词例句演出时带前几句，让模型学说话的口气。SillyTavern 角色卡导进来的例句可能很多，这里管着上限。</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">
+            <Input
+              type="number"
+              min={0}
+              max={20}
+              className="w-20"
+              value={draft.speechExamples}
+              onChange={(e) => setDraft({ ...draft, speechExamples: Math.max(0, Math.min(20, Math.round(Number(e.target.value) || 0))) })}
+              data-testid="story-speech-examples"
+            />
+            句
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(STORY_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(STORY_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="story-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const SOURCE_DEFAULTS = SourceSettings.parse({});
+
+/** 原作（23.8）：导入的上限、分块大小、读取、合并人物、文风；下面一张卡是同人的默认值。 */
+function SourceSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<SourceSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.sources);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: SourceSettings) => {
+    try {
+      await engine.call('saveSourceSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存原作设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.sources);
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
+  const row = (title: string, hint: string, input: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">{input}</div>
+    </div>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">同人用的原作（侧栏「原作」）：导入时整理、分章，读的时候切块。原作库是整个应用共用的，没有世界一层。</p>
+      <Card className="space-y-5 p-5" data-testid="source-settings">
+        <div className="text-xs font-medium text-muted">导入</div>
+        {row(
+          '一部原作最多多少字',
+          '超过就不导入。长篇连载动辄几百万字，读一遍要花不少钱，可以先只导入要用的几卷。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={5000}
+              className="w-24"
+              value={Math.round(draft.maxChars / 10_000)}
+              onChange={(e) => setDraft({ ...draft, maxChars: clamp(e.target.value, 1, 5000) * 10_000 })}
+              data-testid="source-max-chars"
+            />
+            万字
+          </>,
+        )}
+        {row(
+          '一个文件最大多少',
+          '太大的文件多半不是小说（比如带了很多图的 epub）。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={2048}
+              className="w-24"
+              value={draft.maxFileMB}
+              onChange={(e) => setDraft({ ...draft, maxFileMB: clamp(e.target.value, 1, 2048) })}
+              data-testid="source-max-file"
+            />
+            MB
+          </>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">读取</div>
+        {row(
+          '分块大小',
+          '读原作时每次交给模型多少字。块大，调用次数少，但每块里的细节容易漏；块小反过来。改了以后只重读内容变了的块。',
+          <>
+            <Input
+              type="number"
+              min={2000}
+              max={50000}
+              step={1000}
+              className="w-24"
+              value={draft.chunkSize}
+              onChange={(e) => setDraft({ ...draft, chunkSize: clamp(e.target.value, 2000, 50_000) })}
+              data-testid="source-chunk-size"
+            />
+            字
+          </>,
+        )}
+        {row(
+          '同时读几块',
+          '块和块之间互不依赖，可以几块一起读，读得快；接口限流严的话调小。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={16}
+              className="w-24"
+              value={draft.concurrency}
+              onChange={(e) => setDraft({ ...draft, concurrency: clamp(e.target.value, 1, 16) })}
+              data-testid="source-concurrency"
+            />
+            块
+          </>,
+        )}
+        {row(
+          '一块失败了重试几次',
+          '还是失败就标出来，读取页上能单独重读这一块。',
+          <>
+            <Input
+              type="number"
+              min={0}
+              max={10}
+              className="w-24"
+              value={draft.retries}
+              onChange={(e) => setDraft({ ...draft, retries: clamp(e.target.value, 0, 10) })}
+              data-testid="source-retries"
+            />
+            次
+          </>,
+        )}
+        {row(
+          '读一次最多用多少',
+          '到了就停，之后可以接着读。token 算输入加输出；钱按「读原作」那个模型在接入点里填的单价和币种算，没填单价时只看 token。0 是不限。开始读之前也能单独改这一次的。',
+          <>
+            <Input
+              type="number"
+              min={0}
+              step={10}
+              className="w-24"
+              value={Math.round(draft.budgetTokens / 10_000)}
+              onChange={(e) => setDraft({ ...draft, budgetTokens: Math.max(0, Math.round(Number(e.target.value) || 0)) * 10_000 })}
+              data-testid="source-budget-tokens"
+            />
+            万 token，钱
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              className="w-24"
+              value={draft.budgetMoney}
+              onChange={(e) => setDraft({ ...draft, budgetMoney: Math.max(0, Number(e.target.value) || 0) })}
+              data-testid="source-budget-money"
+            />
+          </>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">合并人物</div>
+        {row(
+          '读完以后让 AI 复核人物',
+          '引擎按名字和称呼把同一个人并在一起；复核时把人物名单交给模型（一次调用），问哪些其实是同一个人、哪些被错并了。原作的人物页上也能手动合并、拆开。',
+          <Toggle checked={draft.review} onChange={(v) => setDraft({ ...draft, review: v })} label="读完以后让 AI 复核人物" testId="source-review" />,
+        )}
+        <div>
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <div className="text-sm font-medium">不参与合并的泛称</div>
+              <p className="mt-1 text-xs leading-relaxed text-faint">两个人都被叫"师父""大哥"，不能因此算成同一个人。用顿号、逗号或者换行隔开。</p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={JSON.stringify(draft.genericNames) === JSON.stringify(SOURCE_DEFAULTS.genericNames)}
+              onClick={() => setDraft({ ...draft, genericNames: SOURCE_DEFAULTS.genericNames })}
+            >
+              恢复默认
+            </Button>
+          </div>
+          <GenericNames value={draft.genericNames} onChange={(genericNames) => setDraft({ ...draft, genericNames })} />
+        </div>
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">文风</div>
+        {row(
+          '学文风时挑多少段候选',
+          '从全文里均匀地挑这么多段（每段 150～500 字），交给模型挑出最有代表性的几段当例段，再写文风说明。挑得多，模型看得全，但这一次调用的输入也多。',
+          <>
+            <Input
+              type="number"
+              min={6}
+              max={80}
+              className="w-24"
+              value={draft.styleCandidates}
+              onChange={(e) => setDraft({ ...draft, styleCandidates: clamp(e.target.value, 6, 80) })}
+              data-testid="source-style-candidates"
+            />
+            段
+          </>,
+        )}
+        {row(
+          '学说话方式时每人挑几句',
+          '从这个人核对过的原文台词里挑最有特点的几句当台词例句。演出时带几句在「剧情」里另设。',
+          <>
+            <Input
+              type="number"
+              min={1}
+              max={12}
+              className="w-24"
+              value={draft.speechPicks}
+              onChange={(e) => setDraft({ ...draft, speechPicks: clamp(e.target.value, 1, 12) })}
+              data-testid="source-speech-picks"
+            />
+            句
+          </>,
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(SOURCE_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(SOURCE_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="source-settings-save">
+            保存
+          </Button>
+        </div>
+      </Card>
+      <FanficSettingsCard />
+    </div>
+  );
+}
+
+const FANFIC_DEFAULTS = FanficSettings.parse({});
+
+/** 同人（23.8）：新建同人世界的默认值。原作后面的剧情给不给看，每个世界在世界设置里另设。 */
+function FanficSettingsCard() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<FanficSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.fanfic);
+  }, [settings]);
+  if (!settings || !draft) return null;
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.fanfic);
+  const save = async () => {
+    try {
+      await engine.call('saveFanficSettings', { settings: draft });
+      await refresh();
+      toast('ok', '已保存同人设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const clamp = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+  const row = (title: string, hint: string, input: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted">{input}</div>
+    </div>
+  );
+  return (
+    <Card className="space-y-5 p-5" data-testid="fanfic-settings">
+      <div className="text-xs font-medium text-muted">同人</div>
+      {row(
+        '默认的切入方式',
+        '新建世界选「从原作」时先选上哪种。',
+        <Select className="w-40" value={draft.entry} onChange={(e) => setDraft({ ...draft, entry: e.target.value as FanficEntry })} data-testid="fanfic-default-entry">
+          {(Object.keys(FANFIC_ENTRY_LABELS) as FanficEntry[]).map((k) => (
+            <option key={k} value={k}>
+              {FANFIC_ENTRY_LABELS[k].name}
+            </option>
+          ))}
+        </Select>,
+      )}
+      {row(
+        '默认带几个原作人物',
+        '按到分歧点为止出场的章数，取前几个（已经不在了的不算）。新建时可以再勾选。每个人物「原作」那一步调用一次模型。',
+        <>
+          <Input type="number" min={1} max={30} className="w-24" value={draft.people} onChange={(e) => setDraft({ ...draft, people: clamp(e.target.value, 1, 30) })} data-testid="fanfic-default-people" />
+          个
+        </>,
+      )}
+      {row(
+        '没带进世界的原作人物写进设定集',
+        '出场两章以上的写成设定集的「人物」条目（名字是触发词），故事里提到时 AI 知道是谁。不调模型。0 是不写。',
+        <>
+          最多
+          <Input type="number" min={0} max={100} className="w-24" value={draft.lorePeople} onChange={(e) => setDraft({ ...draft, lorePeople: clamp(e.target.value, 0, 100) })} data-testid="fanfic-lore-people" />
+          个
+        </>,
+      )}
+      {row(
+        '原作内容写进世界时锁住',
+        '锁住的字段重抽时不会被冲掉。不锁的话，重抽角色、地点这几步时原作来的照样留着（归「原作」那一步管），重抽「原作」才会按原作重写。',
+        <Toggle checked={draft.lock} onChange={(v) => setDraft({ ...draft, lock: v })} label="原作内容写进世界时锁住" testId="fanfic-lock" />,
+      )}
+      {row(
+        '原作后面的剧情默认给导演参考',
+        '"如果……"和平行世界：导演知道原作后来怎么发展，可以借伏笔和人物；演员永远看不到。每个世界在世界设置里能另改。',
+        <Toggle checked={draft.later === 'director'} onChange={(v) => setDraft({ ...draft, later: v ? 'director' : 'hidden' })} label="原作后面的剧情默认给导演参考" testId="fanfic-default-later" />,
+      )}
+      <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <Button variant="ghost" onClick={() => setDraft(FANFIC_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(FANFIC_DEFAULTS)}>
+          恢复默认
+        </Button>
+        <Button variant="primary" disabled={!changed} onClick={() => void save()} data-testid="fanfic-settings-save">
+          保存
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** 泛称的表：自己记着正在打的字，打完一个词再拆成列表。 */
+function GenericNames({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(value.join('、'));
+  const joined = value.join('、');
+  const parse = (t: string) => [...new Set(t.split(/[、，,;；\s]+/).map((x) => x.trim()).filter(Boolean))];
+  // 外面换了（恢复默认）就跟着换
+  useEffect(() => {
+    setText((cur) => (parse(cur).join('、') === joined ? cur : joined));
+  }, [joined]);
+  return (
+    <Textarea
+      className="mt-2 min-h-24 text-xs leading-relaxed"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parse(e.target.value));
+      }}
+      data-testid="source-generic"
+    />
+  );
+}
+
+const COMPAT_DEFAULTS = CompatSettings.parse({});
+
+/** 角色卡（23.7）：导入时怎么整理、卡片的图怎么用，导出时的默认。 */
+function CompatSettingsTab() {
+  const { settings, refresh } = useSettings();
+  const toast = useToast();
+  const [draft, setDraft] = useState<CompatSettings | null>(null);
+  useEffect(() => {
+    if (settings) setDraft(settings.compat);
+  }, [settings]);
+  if (!settings || !draft) return <Spinner />;
+  const save = async (v: CompatSettings) => {
+    try {
+      await engine.call('saveCompatSettings', { settings: v });
+      await refresh();
+      toast('ok', '已保存角色卡设置');
+    } catch (err) {
+      toast('err', errorMessage(err));
+    }
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings.compat);
+  const row = (title: string, hint: string, control: ReactNode) => (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs leading-relaxed text-faint">{hint}</p>
+      </div>
+      {control}
+    </div>
+  );
+  return (
+    <div className="mx-auto max-w-4xl space-y-3">
+      <p className="text-sm text-muted">
+        SillyTavern 的角色卡（PNG、JSON、CharX）和世界书：首页「导入」或者拖进窗口，编辑器的角色页「导入角色卡」、设定集「导入世界书」；角色页「导出卡片」，世界页「导出」里有「所有角色卡」。导入、导出时还能临时改。
+      </p>
+      <Card className="space-y-5 p-5" data-testid="compat-settings">
+        <div className="text-xs font-medium text-muted">导入</div>
+        {row(
+          '整理成字段',
+          '用 AI 把卡片的描述拆进外貌、性格、经历、目标、关系，画图用的外貌提示词也写好（每张卡用一次文本模型，没配模型时按原文）。按原文：描述放进经历，性格按逗号拆成特点。',
+          <Select className="w-44 shrink-0" value={draft.structure} onChange={(e) => setDraft({ ...draft, structure: e.target.value as CompatSettings['structure'] })} data-testid="compat-structure">
+            <option value="ai">有文本模型时整理</option>
+            <option value="raw">按原文</option>
+          </Select>,
+        )}
+        {row(
+          '卡片的图',
+          '当参考图：画基础立绘时拿它当参考，长相衣着跟卡片一致、画风跟世界走。直接当立绘：本来就是透明背景的立绘选这个，不是透明的先抠图。',
+          <Select className="w-44 shrink-0" value={draft.image} onChange={(e) => setDraft({ ...draft, image: e.target.value as CompatSettings['image'] })} data-testid="compat-image">
+            <option value="reference">当参考图</option>
+            <option value="sprite">直接当立绘</option>
+            <option value="none">不用</option>
+          </Select>,
+        )}
+        <div className="border-t border-line pt-4 text-xs font-medium text-muted">导出</div>
+        {row(
+          '格式',
+          'PNG：图和卡片在一起，V2 和 V3 两种都写，老版本的 SillyTavern 也能读。JSON：只有卡片（V3）。',
+          <Select className="w-44 shrink-0" value={draft.exportFormat} onChange={(e) => setDraft({ ...draft, exportFormat: e.target.value as CompatSettings['exportFormat'] })} data-testid="compat-format">
+            <option value="png">PNG</option>
+            <option value="json">JSON</option>
+          </Select>,
+        )}
+        {row(
+          '卡片里带哪些设定',
+          '设定集里的条目写成卡片内嵌的世界书。「所有角色卡」每张卡只带这个角色的，全局的另存一本世界书。',
+          <Select className="w-44 shrink-0" value={draft.exportLore} onChange={(e) => setDraft({ ...draft, exportLore: e.target.value as CompatSettings['exportLore'] })} data-testid="compat-lore">
+            <option value="all">这个角色的和全局的</option>
+            <option value="character">只带这个角色的</option>
+            <option value="none">不带</option>
+          </Select>,
+        )}
+        {row(
+          '作者名',
+          '写进卡片的 creator。',
+          <Input className="w-44 shrink-0" value={draft.creator} maxLength={100} placeholder="不写" onChange={(e) => setDraft({ ...draft, creator: e.target.value })} data-testid="compat-creator" />,
+        )}
+        {row(
+          '没有开场白时让 AI 写一段',
+          '卡片原来有开场白、或者开场里这个角色有台词时不写。会用一次文本模型。',
+          <label className="flex h-9 shrink-0 items-center gap-2 text-sm">
+            <input type="checkbox" checked={draft.exportGreeting} onChange={(e) => setDraft({ ...draft, exportGreeting: e.target.checked })} data-testid="compat-greeting" />
+            写
+          </label>,
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="ghost" onClick={() => setDraft(COMPAT_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(COMPAT_DEFAULTS)}>
+            恢复默认
+          </Button>
+          <Button variant="primary" disabled={!changed} onClick={() => void save(draft)} data-testid="compat-settings-save">
             保存
           </Button>
         </div>

@@ -1,6 +1,6 @@
 import type { PingResult, UsageSummary, WorldSummary } from '@auto-adv/engine/api';
-import { GENESIS_STEPS } from '@auto-adv/schema';
-import { ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Search, Settings2, Square, WandSparkles, X } from 'lucide-react';
+import { genesisSteps } from '@auto-adv/schema';
+import { BookOpenText, ChevronRight, Copy, FlaskConical, LibraryBig, type LucideIcon, Minus, ScrollText, Search, Settings2, Square, WandSparkles, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandPalette, MOD_KEY } from './components/palette.tsx';
 import { cx } from './components/ui.tsx';
@@ -18,13 +18,15 @@ import { LogsPage } from './pages/Logs.tsx';
 import { PlayPage } from './pages/Play.tsx';
 import { PlaygroundPage } from './pages/Playground.tsx';
 import { SettingsPage } from './pages/Settings.tsx';
+import { SourcePage, SourcesPage } from './pages/Sources.tsx';
 import { WorldPage } from './pages/World.tsx';
 
 /** 侧栏上的一级页面。 */
-export type PageId = 'home' | 'playground' | 'logs' | 'settings';
+export type PageId = 'home' | 'sources' | 'playground' | 'logs' | 'settings';
 
 const NAV: { id: PageId; label: string; icon: LucideIcon }[] = [
   { id: 'home', label: '世界', icon: LibraryBig },
+  { id: 'sources', label: '原作', icon: BookOpenText },
   { id: 'playground', label: '调试台', icon: FlaskConical },
   { id: 'logs', label: '调用日志', icon: ScrollText },
   { id: 'settings', label: '设置', icon: Settings2 },
@@ -35,6 +37,8 @@ const SECTION: Record<Route['page'], string> = {
   create: '新建世界',
   world: '世界',
   play: '正在玩',
+  sources: '原作',
+  source: '原作',
   playground: '调试台',
   logs: '调用日志',
   settings: '设置',
@@ -47,7 +51,7 @@ const SECTION: Record<Route['page'], string> = {
 export function App() {
   const { route, navigate } = useRouter();
   // 世界相关的页面都算在「世界」下面
-  const page: PageId = ['create', 'world', 'play'].includes(route.page) ? 'home' : (route.page as PageId);
+  const page: PageId = ['create', 'world', 'play'].includes(route.page) ? 'home' : route.page === 'source' ? 'sources' : (route.page as PageId);
   const setPage = (p: PageId) => navigate({ page: p });
   const [ping, setPing] = useState<PingResult | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -113,7 +117,7 @@ export function App() {
           <Sidebar page={page} onPage={setPage} worlds={worlds} />
           <main className="relative min-w-0 overflow-hidden">
             {route.page === 'home' && <HomePage />}
-            {route.page === 'create' && <CreateWorldPage initialSeed={route.seed} initialGenre={route.genre} />}
+            {route.page === 'create' && <CreateWorldPage key={route.source ?? ''} initialSeed={route.seed} initialGenre={route.genre} initialSource={route.source} />}
             {route.page === 'world' && (
               <WorldPage
                 key={`${route.worldId}:${route.tab ?? ''}:${route.scene ?? ''}:${route.focus ?? ''}:${route.reload ?? ''}`}
@@ -124,6 +128,8 @@ export function App() {
               />
             )}
             {route.page === 'play' && <PlayPage key={route.playthroughId} worldId={route.worldId} playthroughId={route.playthroughId} />}
+            {route.page === 'sources' && <SourcesPage />}
+            {route.page === 'source' && <SourcePage key={`${route.sourceId}:${route.chapter ?? ''}`} sourceId={route.sourceId} initialChapter={route.chapter} />}
             {route.page === 'playground' && <PlaygroundPage onNavigate={setPage} />}
             {route.page === 'logs' && <LogsPage />}
             {route.page === 'settings' && <SettingsPage key={route.tab ?? ''} initialTab={route.tab} />}
@@ -321,19 +327,21 @@ function StatusBar({
         {connected === false ? '引擎未连接' : ping ? `引擎 v${ping.engineVersion}` : '连接中…'}
       </span>
       {running.slice(0, 2).map((j) => {
-        const done = GENESIS_STEPS.filter((s) => j.steps[s.id]?.status === 'done').length;
-        const cur = GENESIS_STEPS.find((s) => j.steps[s.id]?.status === 'running');
-        const title = worlds.find((w) => w.id === j.worldId)?.title ?? '新世界';
+        const w = worlds.find((x) => x.id === j.worldId);
+        const all = genesisSteps(j.fanfic || !!w?.fanfic);
+        const done = all.filter((s) => j.steps[s.id]?.status === 'done').length;
+        const cur = all.find((s) => j.steps[s.id]?.status === 'running');
+        const title = w?.title ?? '新世界';
         return (
           <span key={j.worldId} className="flex min-w-0 items-center gap-2 text-muted">
             <WandSparkles className="size-3.5 shrink-0" strokeWidth={1.7} />
             <span className="truncate">
-              正在生成「{title}」{cur ? ` · ${cur.name}` : ''} {done}/{GENESIS_STEPS.length}
+              正在生成「{title}」{cur ? ` · ${cur.name}` : ''} {done}/{all.length}
             </span>
             <span className="relative h-[3px] w-20 shrink-0 overflow-hidden rounded-full bg-white/10">
               <i
                 className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-iri-1 to-iri-3 shadow-[0_0_8px_var(--color-iri-2)] transition-[width] duration-700"
-                style={{ width: `${Math.max(4, (done / GENESIS_STEPS.length) * 100)}%` }}
+                style={{ width: `${Math.max(4, (done / all.length) * 100)}%` }}
               />
             </span>
           </span>

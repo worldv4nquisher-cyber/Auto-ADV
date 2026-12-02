@@ -97,10 +97,21 @@ export function ModelPicker({
 
 // ───────────── 向导停在哪几步 ─────────────
 
-export function StopsPicker({ value, onChange, testId = 'wizard-stops' }: { value: WizardStopId[]; onChange: (v: WizardStopId[]) => void; testId?: string }) {
+/** fanfic：false 不列「原作」（不是同人世界），不给全列（设置里的默认，同人世界才用得上「原作」）。 */
+export function StopsPicker({
+  value,
+  onChange,
+  testId = 'wizard-stops',
+  fanfic,
+}: {
+  value: WizardStopId[];
+  onChange: (v: WizardStopId[]) => void;
+  testId?: string;
+  fanfic?: boolean;
+}) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid={testId}>
-      {WIZARD_STOPS.map((s) => (
+      {WIZARD_STOPS.filter((s) => fanfic !== false || s.id !== 'canon').map((s) => (
         <label key={s.id} className="flex items-center gap-1.5 text-sm text-muted">
           <input
             type="checkbox"
@@ -109,6 +120,7 @@ export function StopsPicker({ value, onChange, testId = 'wizard-stops' }: { valu
             onChange={(e) => onChange(WIZARD_STOPS.map((x) => x.id).filter((id) => (id === s.id ? e.target.checked : value.includes(id))))}
           />
           {s.name}
+          {s.id === 'canon' && fanfic === undefined && <span className="text-[11px] text-faint">（同人世界）</span>}
         </label>
       ))}
     </div>
@@ -518,6 +530,7 @@ export function StepExtrasTable({
   notes,
   onChange,
   layer,
+  fanfic,
 }: {
   settings: SettingsView | null;
   models: GenesisOptions['models'];
@@ -525,12 +538,16 @@ export function StepExtrasTable({
   onChange: (models: GenesisOptions['models'], notes: GenesisOptions['notes']) => void;
   /** settings：设置里的默认（没选用「创世」职责）；world：世界里的（没选用设置里的默认）。 */
   layer: 'settings' | 'world';
+  /** 世界一层：是不是同人世界（不是就不列「原作」）。 */
+  fanfic?: boolean;
 }) {
   return (
     <div className="space-y-2" data-testid={`step-extras-${layer}`}>
-      {GENESIS_STEPS.map((s) => (
+      {GENESIS_STEPS.filter((s) => fanfic !== false || s.id !== 'canon').map((s) => (
         <div key={s.id} className={cx('grid grid-cols-[90px_220px_1fr] items-center gap-3')}>
-          <span className="text-sm">{stepName(s.id)}</span>
+          <span className="text-sm" title={s.id === 'canon' ? '只有同人世界有这一步' : undefined}>
+            {stepName(s.id)}
+          </span>
           <ModelPicker
             settings={settings}
             value={models[s.id]}

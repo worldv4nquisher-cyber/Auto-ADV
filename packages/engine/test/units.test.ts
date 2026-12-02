@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { castSpec, openingSpec } from '../src/genesis/specs.ts';
 import { extractJson } from '../src/llm/structured.ts';
 import { selectLore } from '../src/play/context.ts';
+import { checkWorld } from '../src/world/edit.ts';
+import type { WorldData } from '../src/world/store.ts';
 import { parseScript, ScriptStream, segmentsToText } from '../src/play/script.ts';
 
 const cast = [
@@ -113,6 +115,11 @@ describe('设定集触发', () => {
     content: '内容'.repeat(10),
     category: 'general',
     keys,
+    secondaryKeys: [],
+    logic: 'andAny',
+    caseSensitive: false,
+    wholeWord: false,
+    enabled: true,
     activation: 'keyword',
     scope: 'global',
     priority: 50,
@@ -130,5 +137,61 @@ describe('设定集触发', () => {
     ];
     expect(selectLore(lore, '我们去灯塔看看 lamp').map((e) => e.id)).toEqual(['c', 'a', 'd']);
     expect(selectLore(lore, '灯塔', 30).map((e) => e.id)).toEqual(['c']);
+  });
+
+  it('次关键词的四种逻辑（23.7）', () => {
+    const sec = (logic: LoreEntry['logic']) => entry(logic, ['灯塔'], { secondaryKeys: ['夜', '雾'], logic });
+    const lore = (['andAny', 'andAll', 'notAny', 'notAll'] as const).map(sec);
+    const ids = (text: string) => selectLore(lore, text).map((e) => e.id).sort();
+    expect(ids('灯塔')).toEqual(['notAll', 'notAny']);
+    expect(ids('夜里的灯塔')).toEqual(['andAny', 'notAll']);
+    expect(ids('雾夜的灯塔')).toEqual(['andAll', 'andAny']);
+    // 主关键词没出现，次关键词再多也不触发
+    expect(ids('雾夜')).toEqual([]);
+  });
+
+  it('区分大小写、整词、正则、停用', () => {
+    const lore = [
+      entry('case', ['Lamp'], { caseSensitive: true }),
+      entry('word', ['cat'], { wholeWord: true }),
+      entry('re', ['/灯.?塔/']),
+      entry('off', ['灯塔'], { enabled: false }),
+      entry('bad', ['/(a+)+$/']),
+      entry('broken', ['/[/']),
+    ];
+    const ids = (text: string) => selectLore(lore, text).map((e) => e.id).sort();
+    expect(ids('lamp concatenate 灯之塔')).toEqual(['re']);
+    expect(ids('Lamp, a cat.')).toEqual(['case', 'word']);
+    expect(ids('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!')).toEqual([]);
+  });
+
+  it('世界检查：写错的、可能跑很久的正则关键词提醒一下', () => {
+    const lore = [entry('ok', ['/灯.?塔/i']), entry('bad', ['灯塔'], { secondaryKeys: ['/(a+)+$/'] }), entry('broken', ['/[/'])];
+    const world = { characters: [], locations: [], lore, opening: null } as unknown as WorldData;
+    const issues = checkWorld(world).filter((i) => i.message.includes('正则'));
+    expect(issues.map((i) => [i.key, i.field])).toEqual([
+      ['lore:bad', 'secondaryKeys'],
+      ['lore:broken', 'keys'],
+    ]);
+  });
+
+  it('范围：只对某个角色、某个地点的条目', () => {
+    const lore = [entry('lin', ['书'], { scope: 'character:char_lin' }), entry('lib', ['书'], { scope: 'location:loc_lib' }), entry('all', ['书'])];
+    const ids = (scene: { locationId: string | null; presentCharacterIds: string[] }) =>
+      selectLore(lore, { text: '一本书', scene }).map((e) => e.id).sort();
+    expect(ids({ locationId: null, presentCharacterIds: [] })).toEqual(['all']);
+    expect(ids({ locationId: 'loc_lib', presentCharacterIds: ['char_lin'] })).toEqual(['all', 'lib', 'lin']);
+    // 不给场景就不看范围
+    expect(selectLore(lore, '一本书').length).toBe(3);
+  });
+
+  it('递归触发：带上的条目正文里有别的条目的关键词', () => {
+    const lore = [
+      entry('a', ['灯塔'], { content: '灯塔由守灯人看管' }),
+      entry('b', ['守灯人'], { content: '守灯人住在潮汐镇' }),
+      entry('c', ['潮汐镇'], { content: '一个小镇' }),
+    ];
+    expect(selectLore(lore, '灯塔').map((e) => e.id)).toEqual(['a']);
+    expect(selectLore(lore, { text: '灯塔', recursion: true }).map((e) => e.id).sort()).toEqual(['a', 'b', 'c']);
   });
 });

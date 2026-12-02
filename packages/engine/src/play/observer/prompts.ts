@@ -6,9 +6,9 @@ import { GRAPH_RULES, renderScenes } from '../../genesis/graph.ts';
 import { castIds } from '../../genesis/prompts.ts';
 import { bool, list, required, text } from '../../genesis/specs.ts';
 import type { JsonSpec } from '../../llm/structured.ts';
-import { clip, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../../world/render.ts';
+import { clip, renderBrief, renderCharacter, renderFanfic, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../../world/render.ts';
 import type { WorldData } from '../../world/store.ts';
-import { BUDGET, selectLore, transcriptOf } from '../context.ts';
+import { BUDGET, loreFor, transcriptOf } from '../context.ts';
 import { CgProposal, cgSection } from '../cg.ts';
 import { actorFormat, speechRule } from '../expressions.ts';
 import { moodSection } from '../moods.ts';
@@ -135,7 +135,8 @@ export function directorPrompt(p: DirectorInput): string {
   const parts = [
     `# 世界\n${world.brief ? renderBrief(world.manifest, world.brief, world.style) : world.manifest.title}`,
     `# 世界观（节选）\n${clip(world.worldview.trim(), 1500)}`,
-    `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c)).join('\n\n')}`,
+    renderFanfic(world, true),
+    `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n')}`,
     `# 角色关系\n${renderRelationships(world.characters) || '（无）'}`,
     `# 地点\n${world.locations.map((l) => renderLocation(l)).join('\n')}`,
     state.plot?.scene ? plotSection(world, state.plot, 'observer') : '# 剧情图\n（没有剧情图，自由发展）',
@@ -191,9 +192,13 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
 - 角色只能说出他们知道的事；秘密要藏在言行的细节里，导演没安排揭开就不要说破。
 - 不要重复之前说过的话，不要写任何说明、标题或括号外的旁注。`,
   ];
-  if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, world.style)}`);
+  const prose = renderProse(world);
+  if (world.brief) parts.push(`# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}`);
+  if (prose) parts.push(prose);
   if (world.worldview.trim()) parts.push(`# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}`);
-  parts.push(`# 在场角色\n${present.map((c) => renderCharacter(c)).join('\n\n') || '（无）'}`);
+  const fanfic = renderFanfic(world);
+  if (fanfic) parts.push(fanfic);
+  parts.push(`# 在场角色\n${present.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n') || '（无）'}`);
   if (absent.length) parts.push(`# 其他角色（不在场）\n${absent.map((c) => renderCharacter(c, 'short')).join('\n')}`);
   const rel = renderRelationships(world.characters);
   if (rel) parts.push(`# 角色关系\n${rel}`);
@@ -226,7 +231,7 @@ export function writerMessages(
   pName: string,
   expressions?: readonly ExpressionDef[],
 ): ChatMessage[] {
-  const lore = selectLore(world.lore, `${transcriptOf(world, recent.slice(-4), pName)}\n${instruction}`);
+  const lore = loreFor(world, recent, pName, state.scene, instruction);
   const user = [
     `［最近发生的事］\n${transcriptOf(world, recent, pName) || '（刚刚开场）'}`,
     lore.length ? `［相关设定，供参考］\n${lore.map((e) => `- ${e.title}：${e.content}`).join('\n')}` : '',
@@ -245,10 +250,11 @@ export function writerMessages(
 
 export function narratorMessages(world: WorldData, state: StoryState, plan: DirectorOut, card: string | null, recent: string) {
   const location = world.locations.find((l) => l.id === state.scene.locationId);
+  const prose = renderProse(world);
   const system = `你是互动故事的旁白。用第三人称写这一拍开头的叙述：环境、氛围、人物的动作和神态。
 - 1～2 段，60～180 字。不写任何台词（台词由演员负责）。
-- 文风：${world.style?.prose.description || '简洁、有画面感'}
-- 只输出叙述正文。`;
+- ${prose ? '照下面「文风」一节写' : '文风：简洁、有画面感'}
+- 只输出叙述正文。${prose ? `\n\n${prose}` : ''}`;
   const user = [
     `［地点］${location ? `${location.name}：${location.description}` : '未指定'}${state.time ? `\n［时间］${state.time}` : ''}`,
     `［最近发生的事］\n${recent || '（刚刚开场）'}`,
@@ -291,7 +297,7 @@ ${actorFormat(p.expressions)}
 - 1～3 句，符合${me.name}的性格和说话方式；可以撒谎、隐瞒、试探，但不要说出${me.name}不可能知道的事。
 - 不要替别人说话，不要写旁白，不要加名字前缀。`,
     world.brief ? `# 世界\n${renderBrief(world.manifest, world.brief, world.style)}` : '',
-    `# 你扮演的角色\n${renderCharacter(me)}`,
+    `# 你扮演的角色\n${renderCharacter(me, 'full', speechExamplesOf(world))}`,
     myRel ? `# 你和别人的关系\n${myRel}` : '',
     `# 你认识的人（只知道表面）\n${others.map((c) => `- ${c.name}：${c.summary}`).join('\n')}`,
     p.knownSecrets.length ? `# 别人的秘密（你已经知道了）\n${p.knownSecrets.map((s) => `- ${s}`).join('\n')}` : '',

@@ -377,7 +377,7 @@
       box-shadow 0.3s,
       transform 0.5s var(--ease-spring);
   }
-  .choice-card:hover:not(:disabled) {
+  .choice-card:hover:not(:disabled, [data-on='true']) {
     background: rgb(255 255 255 / 0.055);
   }
   .choice-card[data-on='true'] {
@@ -2209,5 +2209,470 @@ html[data-motion='reduced'] *::after {
     box-shadow:
       var(--edge-sm),
       0 0 26px -10px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+  }
+}
+
+/* 原作库（M6 第 2 步）：书脊、原作卡片、章节列表、原文 */
+@layer components {
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    color: var(--color-muted);
+    transition:
+      background-color 0.2s,
+      color 0.2s;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--color-fg);
+  }
+  .icon-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  /* 书脊：颜色跟着书名走；左边一道暗的装订折痕，顶上很淡的一层光，底下往暗处平滑地过渡 */
+  .source-spine {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 46px;
+    height: 64px;
+    border-radius: 5px 9px 9px 5px;
+    background:
+      linear-gradient(90deg, rgb(0 0 0 / 0.26) 0 5px, rgb(0 0 0 / 0.08) 5px 7px, transparent 7px),
+      linear-gradient(165deg, oklch(0.66 0.11 var(--spine-h)), oklch(0.36 0.08 calc(var(--spine-h) + 40)));
+    box-shadow:
+      inset 0 12px 16px -12px rgb(255 255 255 / 0.3),
+      inset 0 -16px 20px -16px rgb(0 0 0 / 0.45),
+      0 8px 18px -10px rgb(0 0 0 / 0.7),
+      0 0 26px -10px oklch(0.62 0.12 var(--spine-h) / calc(0.8 * var(--glow)));
+  }
+  .source-spine span {
+    padding-left: 5px;
+    font: 600 19px/1 var(--font-serif);
+    color: rgb(255 255 255 / 0.88);
+    text-shadow: 0 1px 6px rgb(0 0 0 / 0.35);
+  }
+  /* 只有作品名：没有书，只有一个淡淡的影子 */
+  .source-spine-ghost {
+    background: radial-gradient(130% 90% at 30% 12%, oklch(0.72 0.09 var(--spine-h) / 0.22), oklch(0.6 0.08 var(--spine-h) / 0.05) 72%);
+    box-shadow:
+      inset 0 12px 16px -12px rgb(255 255 255 / 0.12),
+      inset 0 -16px 20px -16px oklch(0.6 0.1 var(--spine-h) / 0.35);
+  }
+  .source-spine-ghost span {
+    padding-left: 0;
+    color: oklch(0.82 0.07 var(--spine-h));
+  }
+
+  .source-card {
+    display: flex;
+    gap: 14px;
+    padding: 14px;
+    border-radius: 18px;
+    text-align: left;
+    background: rgb(255 255 255 / 0.035);
+    box-shadow: var(--edge-sm);
+    transition:
+      background-color 0.2s,
+      box-shadow 0.3s;
+  }
+  .source-card:hover {
+    background: rgb(255 255 255 / 0.06);
+    box-shadow:
+      var(--edge-sm),
+      0 0 30px -12px color-mix(in oklab, var(--g1) calc(60% * var(--glow)), transparent);
+  }
+
+  /* 章节列表的一行；选中的带强调色的光，跳过的变淡 */
+  .ch-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 5px 8px 5px 10px;
+    border-radius: 10px;
+    text-align: left;
+    transition: background-color 0.15s;
+  }
+  .ch-row:hover {
+    background: rgb(255 255 255 / 0.045);
+  }
+  .ch-row[data-on='true'] {
+    background: color-mix(in oklab, var(--color-accent) 14%, rgb(255 255 255 / 0.04));
+    box-shadow: inset 0 -12px 18px -14px color-mix(in oklab, var(--color-accent) 60%, transparent);
+  }
+  .ch-row[data-skip='true'] .ch-title {
+    color: var(--color-faint);
+    text-decoration: line-through;
+    text-decoration-color: rgb(255 255 255 / 0.25);
+  }
+  .ch-volume {
+    min-height: 34px;
+    padding: 10px 6px 2px 12px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: var(--color-faint);
+  }
+
+  /* 原文：每一行左边悬停时出现"从这里拆开" */
+  .ch-text {
+    font: 15px/1.95 var(--font-serif);
+    color: rgb(255 255 255 / 0.84);
+  }
+  .ch-line {
+    position: relative;
+    padding: 1px 0 1px 36px;
+    border-radius: 6px;
+  }
+  .ch-line-gap {
+    height: 0.8em;
+  }
+  .ch-split {
+    position: absolute;
+    top: 50%;
+    left: 4px;
+    translate: 0 -50%;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .ch-line:hover {
+    background: rgb(255 255 255 / 0.025);
+  }
+  .ch-line:hover .ch-split,
+  .ch-split:focus-visible {
+    opacity: 1;
+  }
+  .ch-cut {
+    margin: 8px 0 8px 36px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--color-accent) 10%, rgb(255 255 255 / 0.03));
+    box-shadow: var(--edge-sm);
+    font-family: var(--font-sans);
+  }
+}
+
+/* 读原作（M6 第 3 步）：进度条、按块看的一行、出处链接、人物的事实和台词、地点卡片、时间线 */
+@layer components {
+  /* 进度条：凹下去的槽，读完的部分是一段从左往右变亮的强调色，在读时上面慢慢流过一道光 */
+  .read-bar {
+    position: relative;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: rgb(0 0 0 / 0.28);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+  .read-bar span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in oklab, var(--color-accent) 55%, transparent), var(--color-accent));
+    box-shadow: 0 0 14px -2px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
+    transition: width 0.6s var(--ease-soft);
+  }
+  .read-bar span[data-running]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent);
+    background-size: 40% 100%;
+    background-repeat: no-repeat;
+    animation: read-sheen 1.8s linear infinite;
+  }
+
+  .chunk-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    transition: background-color 0.15s;
+  }
+  .chunk-row:hover {
+    background: rgb(255 255 255 / 0.04);
+  }
+  .chunk-row[data-status='reading'] {
+    background: color-mix(in oklab, var(--color-accent) 9%, transparent);
+  }
+  .chunk-row[data-status='out'] {
+    opacity: 0.5;
+  }
+
+  /* 出自哪一章：很淡的小字，悬停时变成强调色 */
+  .src-ref {
+    flex-shrink: 0;
+    max-width: 14em;
+    overflow: hidden;
+    padding: 0 6px;
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-faint);
+    background: rgb(255 255 255 / 0.035);
+    transition:
+      color 0.15s,
+      background-color 0.15s;
+  }
+  .src-ref:hover {
+    color: var(--color-accent-strong);
+    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  }
+  .src-line {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 13.5px;
+    line-height: 1.7;
+  }
+  .src-line::before {
+    content: '';
+    flex-shrink: 0;
+    width: 4px;
+    height: 4px;
+    translate: 0 -3px;
+    border-radius: 9999px;
+    background: var(--color-faint);
+  }
+  .src-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 9999px;
+    font-size: 12px;
+    color: var(--color-muted);
+    background: rgb(255 255 255 / 0.045);
+    box-shadow: var(--edge-sm);
+    transition: background-color 0.15s;
+  }
+  .src-chip:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.08);
+  }
+  .src-chip[data-on] {
+    color: var(--color-fg);
+    background: color-mix(in oklab, var(--color-accent) 22%, rgb(255 255 255 / 0.04));
+    box-shadow:
+      var(--edge-sm),
+      0 0 16px -8px color-mix(in oklab, var(--color-accent) calc(80% * var(--glow)), transparent);
+  }
+  .src-edit {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--color-accent) 8%, rgb(255 255 255 / 0.025));
+    box-shadow: var(--edge-sm);
+  }
+  /* 原文台词：衬线体，左边一道从强调色往透明过渡的竖光 */
+  .src-quote {
+    position: relative;
+    padding: 8px 12px 8px 18px;
+    border-radius: 12px;
+    background: rgb(255 255 255 / 0.025);
+  }
+  .src-quote::before {
+    content: '';
+    position: absolute;
+    top: 10px;
+    bottom: 10px;
+    left: 7px;
+    width: 2px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, color-mix(in oklab, var(--color-accent) 80%, transparent), transparent);
+  }
+  .src-quote blockquote {
+    font: 15px/1.8 var(--font-serif);
+    color: rgb(255 255 255 / 0.88);
+  }
+  .src-quote figcaption {
+    margin-top: 2px;
+  }
+  .src-thing {
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: rgb(255 255 255 / 0.035);
+    box-shadow: var(--edge-sm);
+  }
+
+  /* 时间线：每一章是一段，左边一根细线串起事件；重要程度越高，点越亮 */
+  .tl-chapter {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+    padding: 12px 16px 14px;
+    border-radius: 16px;
+    background: rgb(255 255 255 / 0.025);
+    box-shadow: var(--edge-sm);
+  }
+  .tl-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-fg);
+    transition: color 0.15s;
+  }
+  .tl-title:hover {
+    color: var(--color-accent-strong);
+  }
+  .tl-event {
+    position: relative;
+    display: flex;
+    gap: 12px;
+    padding-left: 4px;
+  }
+  .tl-event + .tl-event::after {
+    content: '';
+    position: absolute;
+    top: -12px;
+    left: 7.5px;
+    width: 1px;
+    height: 14px;
+    background: rgb(255 255 255 / 0.08);
+  }
+  .tl-dot {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    margin-top: 7px;
+    border-radius: 9999px;
+    background: rgb(255 255 255 / 0.22);
+  }
+  .tl-event[data-weight='2'] .tl-dot {
+    background: color-mix(in oklab, var(--color-accent) 70%, rgb(255 255 255 / 0.2));
+  }
+  .tl-event[data-weight='3'] .tl-dot {
+    background: var(--color-accent-strong);
+    box-shadow: 0 0 10px 1px color-mix(in oklab, var(--color-accent) calc(75% * var(--glow)), transparent);
+  }
+  .tl-event[data-weight='3'] > div > span:first-child {
+    font-weight: 600;
+  }
+
+  /* 新建同人世界：选分歧点（时间线上的一件事）、那一刻要带的人物 */
+  .fp-pick {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 5px 10px 6px 8px;
+    border-radius: 11px;
+    text-align: left;
+    transition:
+      background-color 0.18s,
+      box-shadow 0.3s;
+  }
+  .fp-pick .tl-dot {
+    margin-top: 7px;
+  }
+  .fp-pick[data-weight='2'] .tl-dot {
+    background: color-mix(in oklab, var(--color-accent) 70%, rgb(255 255 255 / 0.2));
+  }
+  .fp-pick[data-weight='3'] .tl-dot {
+    background: var(--color-accent-strong);
+  }
+  .fp-pick:hover:not([data-on='true']) {
+    background: rgb(255 255 255 / 0.045);
+  }
+  .fp-pick[data-on='true'] {
+    background: color-mix(in oklab, var(--color-accent) 16%, rgb(255 255 255 / 0.035));
+    box-shadow:
+      inset 0 -12px 18px -14px color-mix(in oklab, var(--color-accent) 75%, transparent),
+      0 0 22px -10px color-mix(in oklab, var(--color-accent) calc(70% * var(--glow)), transparent);
+  }
+  .fp-pick[data-on='true'] .tl-dot {
+    background: var(--color-accent-strong);
+    box-shadow: 0 0 10px 1px color-mix(in oklab, var(--color-accent) calc(75% * var(--glow)), transparent);
+  }
+  .fp-person {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background-color 0.18s;
+  }
+  .fp-person input {
+    margin-top: 3px;
+  }
+  .fp-person:hover {
+    background: rgb(255 255 255 / 0.04);
+  }
+
+  /* 从人物、时间线跳到原文的那一行：亮一下再淡掉 */
+  .ch-flash {
+    animation: ch-flash 2.2s var(--ease-soft);
+  }
+
+  /* 文风（M6 第 4 步）：画像的数字、对话占比的条、文风说明 */
+  .sty-stat {
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgb(255 255 255 / 0.035);
+    box-shadow: var(--edge-sm);
+  }
+  .sty-stat b {
+    display: block;
+    margin-top: 2px;
+    font: 600 18px / 1.3 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-fg);
+  }
+  .sty-stat b small {
+    margin-left: 2px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--color-faint);
+  }
+  .sty-meter {
+    position: relative;
+    height: 6px;
+    margin-top: 8px;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: rgb(255 255 255 / 0.06);
+  }
+  .sty-meter > span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in oklab, var(--g1) 70%, transparent), color-mix(in oklab, var(--g2) 85%, transparent));
+    box-shadow: 0 0 12px -2px color-mix(in oklab, var(--g2) calc(60% * var(--glow)), transparent);
+    transition: width 0.6s var(--ease-soft);
+  }
+  .sty-desc {
+    font: 15px/1.9 var(--font-serif);
+    color: rgb(255 255 255 / 0.86);
+  }
+  .sty-person + .sty-person {
+    border-top: 1px solid var(--color-line);
+  }
+}
+
+@keyframes read-sheen {
+  from {
+    background-position: -40% 0;
+  }
+  to {
+    background-position: 140% 0;
+  }
+}
+@keyframes ch-flash {
+  0%,
+  30% {
+    background: color-mix(in oklab, var(--color-accent) 22%, transparent);
+  }
+  100% {
+    background: transparent;
   }
 }

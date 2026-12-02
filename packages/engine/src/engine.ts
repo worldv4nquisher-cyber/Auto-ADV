@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   ComfyImageClient,
   encodeRgbaPng,
@@ -24,6 +25,13 @@ import {
   ExportParts,
   ShareSettings,
   AppearanceSettings,
+  CompatSettings,
+  SourceSettings,
+  StorySettings,
+  StorySettingsPatch,
+  FanficLater,
+  FanficSettings,
+  mergeStorySettings,
   GENESIS_STEPS,
   GenesisOptions,
   type GenesisOptionsInput,
@@ -53,11 +61,21 @@ import type {
   EndpointView,
   GenesisChunk,
   ObserverChunk,
+  SourceReadView,
+  SourceStyleView,
+  LearnedSpeech,
+  WhatIfIdeas,
+  LearnedStyle,
+  LearnProgress,
   WorldDetail,
   WorldSummary,
   EngineContract,
+  ExportCardParams,
   ExportWorldParams,
   ExportWorldResult,
+  ImportCardsChunk,
+  ImportCardsParams,
+  ImportCardsResult,
   FetchModelsParams,
   ImportWorldPackageParams,
   ImportWorldPackageResult,
@@ -74,9 +92,13 @@ import type {
   WorldUsage,
 } from './api.ts';
 import { AssetService } from './assets/service.ts';
+import { CardService } from './compat/cards.ts';
+import { SourceReader } from './sources/reader.ts';
+import { SourceService } from './sources/service.ts';
+import { SourceStore } from './sources/store.ts';
 import { VoiceService } from './voice/service.ts';
 import { estimateAssets } from './assets/estimate.ts';
-import { estimateGenesisText, type StepModel } from './genesis/estimate.ts';
+import { estimateGenesisText, type FanficEstimate, type StepModel } from './genesis/estimate.ts';
 import {
   BUILTIN_MUSIC_TEMPLATE,
   BUILTIN_TEMPLATES,
@@ -113,9 +135,12 @@ import {
   revOf,
   withoutReferences,
 } from './world/edit.ts';
+import { editCanon, editCanonPart } from './world/canon.ts';
 import type { CallContext, Handlers } from './rpc/index.ts';
 import { endpointKeyId, type SecretStore } from './secrets.ts';
 import { SettingsStore } from './settings-store.ts';
+import { StyleService } from './style/service.ts';
+import { FanficService } from './fanfic/service.ts';
 import { fromCallback, SerialQueue, shortId } from './util.ts';
 
 export const ENGINE_VERSION = '0.1.0';
@@ -143,6 +168,8 @@ export interface EngineOptions {
   timeoutMs?: number;
   /** 素材生成失败后重试的基础等待时间，默认 2 秒（测试里调小）。 */
   assetRetryBaseMs?: number;
+  /** 读原作时一块失败后重试的基础等待时间，默认 1.5 秒（测试里调小）。 */
+  sourceRetryBaseMs?: number;
   /** 内置曲库的文件夹（里面有 manifest.json，18.7）。不给就没有内置曲库。 */
   builtinBgmDir?: string;
 }
@@ -161,6 +188,11 @@ export class Engine {
   readonly play: PlayService;
   readonly assets: AssetService;
   readonly voice: VoiceService;
+  readonly cards: CardService;
+  readonly sources: SourceService;
+  readonly reader: SourceReader;
+  readonly style: StyleService;
+  readonly fanfic: FanficService;
   /** 导入世界包一个一个来。 */
   private readonly importQueue = new SerialQueue();
 
@@ -180,8 +212,9 @@ export class Engine {
     });
     this.worlds = new WorldStore(path.join(opts.dataDir, 'worlds'), {
       historyLimit: () => this.settings.peek()?.editor.historyLimit ?? 20,
+      story: async () => (await this.settings.get()).story,
     });
-    this.genesis = new GenesisRunner(this.worlds, this.gateway, () => this.settings.get());
+    this.genesis = new GenesisRunner(this.worlds, this.gateway, () => this.settings.get(), () => this.fanfic);
     this.play = new PlayService(this.worlds, this.gateway);
     this.assets = new AssetService(this.worlds, this.settings, this.gateway, {
       retryBaseMs: opts.assetRetryBaseMs,
@@ -189,6 +222,30 @@ export class Engine {
       builtinBgmDir: opts.builtinBgmDir,
     });
     this.voice = new VoiceService(this.worlds, this.gateway, this.assets);
+    this.cards = new CardService({
+      store: this.worlds,
+      gateway: this.gateway,
+      settings: () => this.settings.get(),
+      uploadSprite: async (worldId, characterId, file) => {
+        await this.assets.refresh(worldId);
+        await this.assets.uploadSprite(worldId, `sprite/${characterId}/neutral`, file);
+      },
+    });
+    const sourceStore = new SourceStore(path.join(opts.dataDir, 'sources'));
+    this.reader = new SourceReader({
+      store: sourceStore,
+      gateway: this.gateway,
+      settings: this.settings,
+      calls: this.calls,
+      retryBaseMs: opts.sourceRetryBaseMs,
+    });
+    this.sources = new SourceService({
+      store: sourceStore,
+      settings: async () => (await this.settings.get()).sources,
+      reader: this.reader,
+    });
+    this.style = new StyleService({ store: sourceStore, reader: this.reader, gateway: this.gateway, settings: this.settings });
+    this.fanfic = new FanficService({ sources: sourceStore, reader: this.reader, style: this.style, gateway: this.gateway, settings: this.settings, worlds: this.worlds });
     this.assets.onRefresh = (worldId) => this.voice.invalidate(worldId);
     this.play.onView = (worldId, v) => {
       void this.assets
@@ -221,6 +278,7 @@ export class Engine {
     this.genesis.abortAll();
     this.assets.dispose();
     this.play.dispose();
+    this.reader.dispose();
     this.calls.close();
   }
 
@@ -239,6 +297,10 @@ export class Engine {
       presets: listPresets(s.presets),
       share: s.share,
       appearance: s.appearance,
+      story: s.story,
+      compat: s.compat,
+      sources: s.sources,
+      fanfic: s.fanfic,
       assetDefaults: {
         templates: BUILTIN_TEMPLATES,
         artStyle: DEFAULT_ART_STYLE,
@@ -392,6 +454,21 @@ export class Engine {
   /** 外观（22.6）：只给要改的项也行。 */
   async saveAppearance(settings: Partial<AppearanceSettings>): Promise<void> {
     await this.settings.update((s) => ({ ...s, appearance: AppearanceSettings.parse({ ...s.appearance, ...settings }) }));
+  }
+
+  /** 剧情设置（23.8）：只给要改的项也行。 */
+  async saveStorySettings(settings: Partial<StorySettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, story: StorySettings.parse({ ...s.story, ...settings }) }));
+  }
+
+  /** 角色卡设置（23.7）：只给要改的项也行。 */
+  async saveCompatSettings(settings: Partial<CompatSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, compat: CompatSettings.parse({ ...s.compat, ...settings }) }));
+  }
+
+  /** 原作设置（23.8）：只给要改的项也行。 */
+  async saveSourceSettings(settings: Partial<SourceSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, sources: SourceSettings.parse({ ...s.sources, ...settings }) }));
   }
 
   /** 画一张小图试试图像职责。 */
@@ -556,6 +633,7 @@ export class Engine {
       cover: coverOf(d, index),
       cast: [...lead, ...chars.filter((c) => c.role !== 'protagonist')].slice(0, 6).map((c) => ({ id: c.id, name: c.name, sprite: fileOf(`sprite/${c.id}/neutral`) })),
       lastPlay: last && { id: last.id, title: last.title, mode: last.mode, updatedAt: last.updatedAt, preview: last.preview },
+      fanfic: m.fanfic ? { source: m.fanfic.source.title, entry: m.fanfic.entry } : null,
     };
   }
 
@@ -579,6 +657,8 @@ export class Engine {
       stale: staleSteps(world),
       options: migrateGenesisOptions(world.manifest.genesis.options),
       editor: mergeEditorSettings(settings.editor, world.manifest.editor),
+      story: mergeStorySettings(settings.story, world.manifest.story),
+      storyOverride: storyOverrideOf(world.manifest.story),
     };
   }
 
@@ -594,8 +674,14 @@ export class Engine {
     models?: unknown;
     notes?: unknown;
     stops?: string[];
+    story?: StorySettingsPatch | null;
+    later?: FanficLater;
   }): Promise<WorldDetail> {
     assertWorldId(p.worldId);
+    const story =
+      p.story === undefined || p.story === null
+        ? p.story
+        : Object.fromEntries(Object.entries(StorySettingsPatch.parse(p.story)).filter(([k, v]) => k in (p.story as object) && v !== undefined));
     // 只收给了的项（解析时会补默认值，补出来的不算你设的）
     const editor =
       p.editor === undefined || p.editor === null
@@ -619,17 +705,32 @@ export class Engine {
         if (Object.keys(clean).length) next.editor = clean;
         else delete next.editor;
       }
+      if (story === null) delete next.story;
+      else if (story) {
+        const merged = { ...storyOverrideOf(m.story), ...story };
+        if (Object.keys(merged).length) next.story = merged;
+        else delete next.story;
+      }
       if (models !== undefined || notes !== undefined || stops !== undefined) {
         const options = migrateGenesisOptions(m.genesis.options);
+        const merged = { ...options, ...(models !== undefined ? { models } : {}), ...(notes !== undefined ? { notes } : {}) };
         next.genesis = {
           ...m.genesis,
-          options: { ...options, ...(models !== undefined ? { models } : {}), ...(notes !== undefined ? { notes } : {}) },
+          // 模型和附加要求没改就不动选项：选项是「世界选项」这块输入，重写一遍可能让步骤平白算成过期
+          options: isDeepStrictEqual(merged, options) ? m.genesis.options : merged,
           ...(stops !== undefined ? { stops } : {}),
         };
       }
+      // 原作后面的剧情给不给导演看（同人世界，23.5）
+      if (p.later && next.fanfic) next.fanfic = { ...next.fanfic, later: FanficLater.parse(p.later) };
       return next;
     });
     return this.getWorld(p.worldId);
+  }
+
+  /** 同人设置（23.8）：只给要改的项也行。 */
+  async saveFanficSettings(settings: Partial<FanficSettings>): Promise<void> {
+    await this.settings.update((s) => ({ ...s, fanfic: FanficSettings.parse({ ...s.fanfic, ...settings }) }));
   }
 
   /** 让 AI 加一个角色、地点或设定条目（20.3"手动"）。 */
@@ -824,9 +925,10 @@ export class Engine {
     ): T => {
       const changed = changedPaths(before ?? defaultsOf(part, (next as { id?: string }).id), next);
       const locked = autoLock ? mergeLocks(next._meta.locked, changed.filter((x) => !unlocked.has(x))) : next._meta.locked;
+      // 原作来的：改过的字段不再算原作的，改了任何一个就变成改编（23.4）
       return {
         ...next,
-        _meta: { ...next._meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: now } : {}) },
+        _meta: editCanon({ ...next._meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: now } : {}) }, changed),
       };
     };
     /** 没有 _meta 的几块：锁记在 world.json 的 locked 里。 */
@@ -874,7 +976,22 @@ export class Engine {
         check(key);
         const text = String(p.data ?? '');
         await this.worlds.writeWorldview(p.worldId, text, 'edit');
-        await lockPart('worldview', text.trim() !== world.worldview.trim());
+        const edited = text.trim() !== world.worldview.trim();
+        await lockPart('worldview', edited);
+        if (edited) await this.worlds.updateManifest(p.worldId, (m) => editCanonPart(m, 'worldview'));
+        break;
+      }
+      case 'canon':
+      case 'canonLater': {
+        key = p.part;
+        check(key);
+        if (!world.manifest.fanfic) throw Object.assign(new Error('只有同人世界有原作前情'), { code: 'invalid' });
+        const text = String(p.data ?? '');
+        const old = (p.part === 'canon' ? world.canon : world.canonLater) ?? '';
+        await this.worlds.writeCanonText(p.worldId, p.part, text, 'edit');
+        const edited = text.trim() !== old.trim();
+        await lockPart(p.part, edited);
+        if (edited && p.part === 'canon') await this.worlds.updateManifest(p.worldId, (m) => editCanonPart(m, 'canon'));
         break;
       }
       case 'variables': {
@@ -981,9 +1098,10 @@ export class Engine {
       if ((world.scripts[s.id] ?? '') !== (scripts[s.id] ?? '')) changed.push('script');
       const meta = s._meta ?? { locked: [] };
       const locked = o.autoLock ? mergeLocks(meta.locked, changed.filter((x) => !o.unlocked.has(`${s.id}:${x}`))) : meta.locked;
-      const next = { ...meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: o.now } : {}) };
+      // 按原作排的幕（沿原作走）：改了就变成改编（23.4）
+      const next = editCanon({ ...meta, locked, ...(changed.length ? { generatedBy: 'user', updatedAt: o.now } : {}) }, changed);
       const { _meta: _drop, ...rest } = s;
-      return next.locked.length || next.generatedBy ? { ...rest, _meta: next } : rest;
+      return next.locked.length || next.generatedBy || next.origin ? { ...rest, _meta: next } : rest;
     });
     await this.worlds.writePlot(worldId, { ...raw, scenes }, 'edit');
     // 剧本：变了的写进去，原来有、现在没有（幕删了或者剧本清空了）的删掉
@@ -1057,6 +1175,31 @@ export class Engine {
     const r = schema?.safeParse(raw);
     if (!r?.success) return { text, data: null };
     return { text, data: kind === 'variables' ? (r.data as VariablesFile).variables : r.data };
+  }
+
+  // ───────────── 角色卡和世界书（23.7） ─────────────
+
+  /** 导入角色卡：新建世界，或者加进一个世界（这个世界正在生成时不行）。 */
+  importCards(p: ImportCardsParams, ctx: CallContext) {
+    return fromCallback<ImportCardsChunk, ImportCardsResult>(async (emit) => {
+      if (p.worldId) await this.baseline(await this.editableWorld(p.worldId));
+      const r = await this.importQueue.run(() => this.cards.importCards(p, emit, ctx.signal));
+      void this.assets.refresh(r.worldId).catch(() => {});
+      return { ...r, world: await this.summarize(await this.worlds.load(r.worldId)) };
+    });
+  }
+
+  async importLorebook(p: { worldId: string; file: string }): Promise<{ added: number; skipped: number; world: WorldDetail }> {
+    await this.baseline(await this.editableWorld(p.worldId));
+    const r = await this.importQueue.run(() => this.cards.importLorebook(p.file, p.worldId));
+    return { ...r, world: await this.getWorld(p.worldId) };
+  }
+
+  exportCard(p: ExportCardParams, ctx: CallContext) {
+    return fromCallback<never, { file: string }>(async () => {
+      assertWorldId(p.worldId);
+      return this.cards.exportCard(p, ctx.signal);
+    });
   }
 
   /** 从文件夹导入世界。 */
@@ -1201,7 +1344,7 @@ export class Engine {
   }
 
   /** 新建世界前的用量估算（6.5、18.3、20.8）：素材，再加上创世每一步的文本（设置里可以不算文本）。 */
-  async estimateGenesis(options: GenesisOptionsInput): Promise<GenesisEstimate> {
+  async estimateGenesis(options: GenesisOptionsInput, fanfic?: FanficEstimate): Promise<GenesisEstimate> {
     const [s, image, music, voice] = await Promise.all([
       this.settings.get(),
       this.gateway.imageRoute(),
@@ -1226,7 +1369,7 @@ export class Engine {
         return [id, model];
       }),
     ) as Record<GenesisStepId, StepModel | null>;
-    return { ...assets, text: estimateGenesisText(o, models) };
+    return { ...assets, text: estimateGenesisText(o, models, fanfic) };
   }
 
   /** 这个世界一共花了多少（20.8"创建后"）：创世和编辑、素材、游玩分开；图、音乐、语音按估算单价折成钱。 */
@@ -1312,6 +1455,9 @@ export class Engine {
       saveGenesisSettings: (p) => this.saveGenesisSettings(p.settings),
       saveShareSettings: (p) => this.saveShareSettings(p.settings),
       saveAppearance: (p) => this.saveAppearance(p.settings),
+      saveStorySettings: (p) => this.saveStorySettings(p.settings),
+      saveCompatSettings: (p) => this.saveCompatSettings(p.settings),
+      saveSourceSettings: (p) => this.saveSourceSettings(p.settings),
       savePreset: (p) => savePreset(this.settings, p),
       deletePreset: (p) => deletePreset(this.settings, p.id),
       exportPresets: (p) => exportPresets(this.settings, p.ids, p.file),
@@ -1341,13 +1487,48 @@ export class Engine {
       exportWorld: (p) => this.exportWorld(p),
       inspectWorldPackage: (p) => this.inspectWorldPackage(p.path),
       importWorldPackage: (p) => this.importWorldPackage(p),
+      inspectCardFile: (p) => this.cards.inspect(p.file),
+      importCards: (p, ctx) => this.importCards(p, ctx),
+      importLorebook: (p) => this.importLorebook(p),
+      exportCard: (p, ctx) => this.exportCard(p, ctx),
+      exportLorebook: (p) => (assertWorldId(p.worldId), this.cards.exportLorebook(p)),
+      exportCards: (p) => (assertWorldId(p.worldId), this.cards.exportCards(p)),
+      listSources: () => this.sources.list(),
+      inspectSourceFiles: (p) => this.sources.inspect(p.files, p.encodings),
+      importSource: (p) => this.sources.import(p),
+      getSource: (p) => this.sources.get(p.id),
+      getSourceChapter: (p) => this.sources.chapter(p.id, p.chapterId),
+      editSourceChapters: (p) => this.sources.edit(p.id, p.op),
+      updateSource: (p) => this.sources.update(p.id, p),
+      deleteSource: async (p) => {
+        const r = await this.sources.delete(p.id);
+        this.style.forget(p.id);
+        return r;
+      },
+      getSourceRead: (p) => this.reader.view(p.sourceId),
+      estimateSourceRead: (p) => this.reader.estimate(p),
+      startSourceRead: (p) => this.reader.start(p),
+      stopSourceRead: (p) => this.reader.stop(p.sourceId),
+      watchSourceRead: (p, ctx) =>
+        fromCallback<{ type: 'view'; view: SourceReadView }, void>((emit) => this.reader.watch(p.sourceId, (view) => emit({ type: 'view', view }), ctx.signal)),
+      getSourceIndex: (p) => this.reader.indexView(p.sourceId),
+      getSourcePerson: (p) => this.reader.person(p.sourceId, p.personId),
+      editSourcePeople: (p) => this.reader.editPeople(p.sourceId, p.edit),
+      reviewSourcePeople: (p) => this.reader.review(p.sourceId),
+      getSourceStyle: (p) => this.style.view(p.sourceId),
+      learnSourceStyle: (p, ctx) => fromCallback<LearnProgress, SourceStyleView>((emit) => this.style.learnSource(p, emit, ctx.signal)),
+      learnStyle: (p, ctx) => fromCallback<LearnProgress, LearnedStyle>((emit) => this.style.learnStyle(p.from, emit, ctx.signal)),
+      learnSpeech: (p, ctx) => fromCallback<LearnProgress, LearnedSpeech>((emit) => this.style.learnSpeech(p, emit, ctx.signal)),
+      getSourceMoment: (p) => this.fanfic.moment(p),
+      suggestWhatIfs: (p, ctx) => fromCallback<LearnProgress, WhatIfIdeas>((emit) => this.fanfic.whatIfs(p, (chars) => emit({ chars }), ctx.signal)),
+      saveFanficSettings: (p) => this.saveFanficSettings(p.settings),
       saveWorldPart: (p) => this.saveWorldPart(p),
       deleteWorldPart: (p) => this.deleteWorldPart(p),
       worldReferences: (p) => this.worldReferences(p),
       worldHistory: (p) => (assertWorldId(p.worldId), this.worlds.listHistory(p.worldId, p.key)),
       worldHistoryRead: (p) => this.worldHistoryRead(p),
       createWorld: (p, ctx) => this.createWorld(p, ctx),
-      estimateAssets: (p) => this.estimateGenesis(p.options),
+      estimateAssets: (p) => this.estimateGenesis(p.options, p.fanfic),
       runGenesis: (p, ctx) =>
         this.runGenesis(
           p.worldId,
@@ -1414,6 +1595,20 @@ export class Engine {
       takeover: (p) => this.play.takeover(p, p.characterId),
     };
   }
+}
+
+/** world.json 里另设的剧情设置（只留认得、合法的项）。 */
+function storyOverrideOf(raw: unknown): StorySettingsPatch {
+  if (!raw || typeof raw !== 'object') return {};
+  const shape = StorySettings.shape;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const field = shape[k as keyof typeof shape];
+    if (!field) continue;
+    const r = field.safeParse(v);
+    if (r.success && v !== undefined) out[k] = r.data;
+  }
+  return out as StorySettingsPatch;
 }
 
 /** 抠图测试用的示例图：256×256 白底，中间一个橙色的圆。 */

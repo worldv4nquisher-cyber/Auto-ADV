@@ -49,6 +49,8 @@ export const SceneOut = z.object({
   exits: z.array(ExitOut).catch([]).default([]),
   default: text.default(''),
   ending: EndingOut.nullable().catch(null).default(null),
+  /** 沿原作走（23.5）：这一幕对应的原作事件编号（"E3"）；AI 写的支线没有。 */
+  canon: list,
 });
 
 const VariableOut = z.object({

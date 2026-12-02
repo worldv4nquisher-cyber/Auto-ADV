@@ -26,9 +26,15 @@ importers:
       '@auto-adv/providers':
         specifier: workspace:*
         version: link:../../packages/providers
+      '@auto-adv/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
 
   apps/desktop:
     devDependencies:
+      '@auto-adv/compat':
+        specifier: workspace:*
+        version: link:../../packages/compat
       '@auto-adv/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -84,8 +90,20 @@ importers:
         specifier: 8.3.5
         version: 8.3.5(@types/node@24.19.2)(jiti@2.7.0)
 
+  packages/compat:
+    dependencies:
+      '@auto-adv/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/engine:
     dependencies:
+      '@auto-adv/compat':
+        specifier: workspace:*
+        version: link:../compat
       '@auto-adv/providers':
         specifier: workspace:*
         version: link:../providers

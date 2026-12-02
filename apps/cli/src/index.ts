@@ -10,10 +10,14 @@ import { parseArgs } from 'node:util';
 import {
   analyzeRun,
   Engine,
+  type SourceIndexView,
+  type LearnedStyle,
   MemorySecretStore,
   type PathEvent,
   type PlayRef,
   runTranscript,
+  type SourceDetail,
+  type SourceStyleView,
   totalCost,
 } from '@auto-adv/engine';
 import {
@@ -23,6 +27,7 @@ import {
   probeCapabilities,
 } from '@auto-adv/providers';
 import { type MockServer, startMockServer } from '@auto-adv/providers/testing';
+import { FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
 import { advCommand, checkPlotCommand } from './plot.ts';
 
 const HELP = `Auto-ADV 命令行工具
@@ -38,6 +43,15 @@ const HELP = `Auto-ADV 命令行工具
   chat <消息>              流式对话，结束后打印用量
   genesis [灵感]           不开界面跑一遍一键创世，打印结果（调提示词用）
       --preset <题材>      random / romance / fantasy / mystery / horror / cyberpunk / wuxia / scifi / slice，或者设置里你自己的题材预设的 id
+      --source <原作 id>   建同人世界：从 --data-dir 原作库里这部（读过的）原作分出来
+      --entry <方式>       whatif 如果……（默认）、follow 沿原作走、parallel 平行世界
+      --point <事件 id>    分歧点（source timeline 里方括号中的 id），不给是读到的最后（沿原作走是开头）
+      --before             在这件事之前分出来，默认之后
+      --change <一句话>    如果……：改变了什么
+      --setting <一句话>   平行世界：新的世界设定
+      --protagonist <谁>   原作人物的名字、none（没有固定主角，默认）或者"原创:名字:一句话"
+      --people <名字,...>  带进世界的原作人物，不给按出场次数取前几个
+      --later              原作后面的剧情给导演看（演员看不到），默认不给
       --probe              先做能力探测（支持 json_schema 的模型会用上）
       --data-dir <目录>    世界写到哪里，默认系统临时目录下的 auto-adv-cli
   observe [灵感]           无人值守跑观察模式，打印质量报告并写出全文记录（调导演和演员的提示词用）
@@ -64,6 +78,43 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
   import <文件>            把 .advworld 导入到 --data-dir
       --conflict <方式>    已经有这个世界时：new 另存为新世界，overwrite 覆盖原来的；不给按设置里的
       --title <名字>       另存为新世界时用的名字，默认在原来的后面加（2）
+
+  card import <文件...>    把 SillyTavern 角色卡（PNG / JSON / CharX，可以几张，可以夹着世界书 JSON）导入到 --data-dir
+      --world <世界 id>    加进这个世界；不给就新建一个世界
+      --title <名字>       新世界的名字，默认用卡片的名字
+      --user <名字>        新世界里你的名字（卡片里的 {{user}}），默认"你"
+      --greeting <N>       新世界的开场用第几句开场白，默认 1
+      --image <方式>       卡片的图：reference 当参考图（默认）、sprite 直接当立绘、none 不用
+                           加 --mock 或者 --base-url / --model 时用 AI 把卡片整理成字段，不加就按原文导入
+  card export <世界> <角色>  把一个角色导出成角色卡（<角色> 是角色 id 或者名字）
+      --out <文件>         默认 ./<角色名>.png
+      --format <格式>      png（V2 + V3，默认）或者 json
+      --lore <范围>        卡片里带哪些设定：all 这个角色的和全局的（默认）、character 只带这个角色的、none 不带
+  lorebook import <文件>   把世界书 JSON（或者角色卡里内嵌的世界书）并进 --world 那个世界的设定集
+  lorebook export <世界>   设定集导出成 SillyTavern 的世界书 JSON
+      --out <文件>         默认 ./<世界 id>.lorebook.json
+
+  source import <文件...>  把原作（txt / epub / Markdown / HTML，几个文件按顺序接起来）导入 --data-dir 的原作库
+      --title <书名>       默认从第一个文件猜
+      --author <作者>
+      --encoding <编码>    txt 等文本文件的编码：utf-8、gb18030、big5、utf-16le、utf-16be；不给自动认
+      --reference          这几个文件是设定资料（不是正文）
+      --source <原作 id>   接在这部原作后面，不新建
+  source name <作品名>     只有作品名的原作（--note 写一句是哪一部、什么版本）
+  source list              列出原作库
+  source show <原作 id>    看一部原作的章节和切块
+  source read <原作 id>    读原作：逐块抽人物、地点、术语、事件和台词（要 --mock 或者 --base-url / --model）
+      --until <章节>       读到这一章为止（章节名或 id），不给是整本
+      --budget-tokens <n>  这一次最多用多少 token，到了就停（之后再跑一次接着读）
+      --reread             用别的模型读过的块也重读
+  source people <原作 id>  读完以后的人物表
+  source timeline <原作 id> 读完以后的时间线（重要和关键的事），方括号里是事件 id
+  source moment <原作 id>  分歧点那一刻：谁在场、谁已经不在了、主要的关系（--entry / --point / --before 同 genesis）
+  source whatif <原作 id>  让 AI 想几个"如果"（--point / --before 同 genesis；要 --mock 或者 --base-url / --model）
+  source style <原作 id>   文风画像（不调模型）和学到的文风、说话方式
+      --learn              学文风：挑例段、写文风说明（要 --mock 或者 --base-url / --model）
+      --speech             学各人的说话方式（读过才能学）
+  style <文件>             从一段文字（txt、epub、Markdown、HTML）学文风，打印画像、说明和例段（要 --mock 或者 --base-url / --model）
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
@@ -100,6 +151,28 @@ const { positionals, values } = parseArgs({
     parts: { type: 'string' },
     conflict: { type: 'string' },
     title: { type: 'string' },
+    user: { type: 'string' },
+    greeting: { type: 'string' },
+    image: { type: 'string' },
+    format: { type: 'string' },
+    lore: { type: 'string' },
+    author: { type: 'string' },
+    encoding: { type: 'string' },
+    reference: { type: 'boolean' },
+    source: { type: 'string' },
+    until: { type: 'string' },
+    reread: { type: 'boolean' },
+    learn: { type: 'boolean' },
+    speech: { type: 'boolean' },
+    note: { type: 'string' },
+    entry: { type: 'string' },
+    point: { type: 'string' },
+    before: { type: 'boolean' },
+    change: { type: 'string' },
+    setting: { type: 'string' },
+    protagonist: { type: 'string' },
+    people: { type: 'string' },
+    later: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -200,6 +273,22 @@ async function main() {
       await importCommand();
       return;
     }
+    case 'card': {
+      await cardCommand();
+      return;
+    }
+    case 'lorebook': {
+      await lorebookCommand();
+      return;
+    }
+    case 'style': {
+      await styleFromFile(rest[0] ?? fail('缺少文件'));
+      return;
+    }
+    case 'source': {
+      await sourceCommand();
+      return;
+    }
     default:
       fail(`未知命令：${command}\n\n${HELP}`);
   }
@@ -268,6 +357,304 @@ async function importCommand() {
   }
 }
 
+// ───────────── 角色卡和世界书（23.7） ─────────────
+
+const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[], flag: string): T | undefined => {
+  if (v === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(v)) fail(`${flag} 只能是 ${allowed.join(' / ')}`);
+  return v as T;
+};
+
+async function cardCommand() {
+  const [sub, ...args] = rest;
+  if (sub === 'import') {
+    if (!args.length) fail('缺少要导入的角色卡文件');
+    const files = args.map((f) => path.resolve(f));
+    const image = oneOf(values.image, ['reference', 'sprite', 'none'] as const, '--image');
+    const greeting = values.greeting === undefined ? 0 : Number(values.greeting) - 1;
+    if (!Number.isInteger(greeting) || greeting < 0) fail('--greeting 是从 1 开始的数字');
+    const ai = !!(values.mock || values['base-url']);
+    const env = ai ? await makeEngine() : { engine: plainEngine(), close: async () => {} };
+    try {
+      for (const f of files) {
+        const info = await env.engine.cards.inspect(f);
+        if (info.kind === 'card') {
+          console.log(`角色卡「${info.name}」（${info.format}，${info.spec}）：${info.greetings.length} 句开场白，世界书 ${info.lore} 条${info.image ? '，带图' : ''}`);
+          if (info.hasPrompt) console.log('  卡片自带系统提示词：不会自动用，角色页上可以放进「附加说明」');
+        } else console.log(`世界书「${info.name}」：${info.entries} 条`);
+      }
+      const gen = env.engine.importCards(
+        {
+          files,
+          ...(values.world ? { worldId: values.world } : {}),
+          ...(values.title ? { title: values.title } : {}),
+          ...(values.user ? { userName: values.user } : {}),
+          greeting,
+          structure: ai ? 'ai' : 'raw',
+          ...(image ? { image } : {}),
+        },
+        { signal: new AbortController().signal },
+      );
+      let n = await gen.next();
+      for (; !n.done; n = await gen.next()) if (n.value.name) console.log(`… ${n.value.name}${ai ? '（AI 整理中）' : ''}`);
+      const r = n.value;
+      console.log(`${r.created ? '新建了世界' : '加进了世界'}「${r.world.title}」（id：${r.worldId}）：${r.characterIds.length} 个角色，设定 ${r.lore} 条${r.skipped ? `（${r.skipped} 条重复，跳过）` : ''}${r.structured ? `，AI 整理了 ${r.structured} 张` : ''}`);
+      for (const note of r.notes) console.log(`  ! ${note}`);
+    } finally {
+      await env.close();
+    }
+    return;
+  }
+  if (sub === 'export') {
+    const worldId = args[0] ?? fail('缺少世界 id');
+    const who = args[1] ?? fail('缺少角色（id 或者名字）');
+    const format = oneOf(values.format, ['png', 'json'] as const, '--format');
+    const lore = oneOf(values.lore, ['all', 'character', 'none'] as const, '--lore');
+    const engine = plainEngine();
+    try {
+      const w = await engine.getWorld(worldId);
+      const c = w.characters.find((x) => x.id === who) ?? w.characters.find((x) => x.name === who) ?? fail(`世界里没有「${who}」`);
+      const out = path.resolve(values.out ?? `${c.name}.${format ?? (await engine.getSettingsView()).compat.exportFormat}`);
+      const r = await engine.cards.exportCard({ worldId, characterId: c.id, file: out, ...(format ? { format } : {}), ...(lore ? { lore } : {}), greeting: false }, new AbortController().signal);
+      console.log(`已导出：${r.file}`);
+    } finally {
+      engine.close();
+    }
+    return;
+  }
+  fail('用法：card import <文件...> 或者 card export <世界> <角色>');
+}
+
+async function lorebookCommand() {
+  const [sub, arg] = rest;
+  const engine = plainEngine();
+  try {
+    if (sub === 'import') {
+      const file = path.resolve(arg ?? fail('缺少要导入的世界书文件'));
+      const worldId = values.world ?? fail('缺少 --world（并进哪个世界）');
+      const r = await engine.importLorebook({ worldId, file });
+      console.log(`并进了「${r.world.manifest.title}」：新加 ${r.added} 条${r.skipped ? `，${r.skipped} 条重复，跳过` : ''}`);
+      return;
+    }
+    if (sub === 'export') {
+      const worldId = arg ?? fail('缺少世界 id');
+      const r = await engine.cards.exportLorebook({ worldId, file: path.resolve(values.out ?? `${worldId}.lorebook.json`) });
+      console.log(`已导出：${r.file}（${r.entries} 条）`);
+      return;
+    }
+    fail('用法：lorebook import <文件> --world <世界 id> 或者 lorebook export <世界>');
+  } finally {
+    engine.close();
+  }
+}
+
+const TEXT_ENCODINGS = ['utf-8', 'gb18030', 'big5', 'utf-16le', 'utf-16be'] as const;
+const SOURCE_KINDS = { novel: '长篇', reference: '设定资料', name: '只有作品名' } as const;
+
+async function sourceCommand() {
+  const [sub, ...args] = rest;
+  if (sub === 'read') {
+    await sourceRead(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
+  if (sub === 'whatif') {
+    await whatIfs(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
+  if (sub === 'style' && (values.learn || values.speech)) {
+    await styleLearn(args[0] ?? fail('缺少原作 id'));
+    return;
+  }
+  const engine = plainEngine();
+  const show = (d: SourceDetail) => {
+    const s = d.summary;
+    console.log(`「${s.title}」${s.author ? ` ${s.author}` : ''}（id：${s.id}）：${SOURCE_KINDS[s.kind]}，${s.chars} 字，${s.chapters} 章${s.skipped ? `（跳过 ${s.skipped} 章）` : ''}，切成 ${d.chunks.count} 块`);
+  };
+  try {
+    if (sub === 'import') {
+      if (!args.length) fail('缺少要导入的文件');
+      const encoding = oneOf(values.encoding, TEXT_ENCODINGS, '--encoding');
+      const files = args.map((f) => path.resolve(f));
+      for (const info of await engine.sources.inspect(files, encoding ? Object.fromEntries(files.map((f) => [f, encoding])) : {})) {
+        if (info.error) fail(`「${info.name}」：${info.error}`);
+        console.log(
+          `${info.name}：${info.format}${info.encoding ? `，${info.encoding}` : ''}，${info.chars} 字，${info.chapters} 章${info.volumes ? `、${info.volumes} 卷` : ''}${info.garbled ? '（看起来像乱码，用 --encoding 换个编码试试）' : ''}`,
+        );
+      }
+      const role = values.reference ? 'reference' : 'story';
+      const d = await engine.sources.import({
+        ...(values.source ? { sourceId: values.source } : {}),
+        ...(values.title ? { title: values.title } : {}),
+        ...(values.author ? { author: values.author } : {}),
+        ...(values.note ? { note: values.note } : {}),
+        files: files.map((file) => ({ file, role, ...(encoding ? { encoding } : {}) })),
+      });
+      show(d);
+      return;
+    }
+    if (sub === 'name') {
+      const title = args.join(' ').trim() || fail('缺少作品名');
+      show(await engine.sources.import({ title, ...(values.author ? { author: values.author } : {}), ...(values.note ? { note: values.note } : {}) }));
+      return;
+    }
+    if (sub === 'list') {
+      const list = await engine.sources.list();
+      if (!list.length) console.log('原作库是空的');
+      for (const s of list) console.log(`${s.id}  「${s.title}」${s.author ? ` ${s.author}` : ''}  ${SOURCE_KINDS[s.kind]}  ${s.chars} 字  ${s.chapters} 章`);
+      return;
+    }
+    if (sub === 'show') {
+      const d = await engine.sources.get(args[0] ?? fail('缺少原作 id'));
+      show(d);
+      let volume = '';
+      for (const c of d.chapters) {
+        if (c.volume && c.volume !== volume) console.log(`  ${(volume = c.volume)}`);
+        console.log(`    ${c.skip ? '（跳过）' : ''}${c.title}  ${c.end - c.start} 字${c.role === 'reference' ? '  设定资料' : ''}`);
+      }
+      return;
+    }
+    if (sub === 'people') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const idx = await engine.reader.indexView(id);
+      if (!idx.people.length) console.log('还没有人物（先 source read 读一遍）');
+      const title = new Map(idx.chapters.map((c) => [c.id, c.title]));
+      for (const p of idx.people) {
+        console.log(`${p.name}${p.aliases.length ? `（${p.aliases.join('、')}）` : ''}  出现 ${p.mentions} 块${p.first.chapter ? `  从「${title.get(p.first.chapter) ?? ''}」起` : ''}${p.edited ? '  改过' : ''}`);
+        if (p.line) console.log(`    ${p.line}`);
+      }
+      if (idx.review) console.log(`AI 复核：并了 ${idx.review.merges} 处、拆了 ${idx.review.splits} 处${idx.review.stale ? '（人物名单变了，该再复核）' : ''}`);
+      return;
+    }
+    if (sub === 'timeline') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const idx = await engine.reader.indexView(id);
+      const names = new Map(idx.people.map((p) => [p.id, p.name]));
+      const title = new Map(idx.chapters.map((c) => [c.id, c.title]));
+      let chapter = '';
+      for (const e of idx.events.filter((x) => x.weight >= 2)) {
+        if (e.chapter !== chapter) console.log(`  ${title.get((chapter = e.chapter)) ?? ''}`);
+        const who = e.who.map((w) => names.get(w)).filter(Boolean).join('、');
+        console.log(`    ${e.weight === 3 ? '★' : '·'} [${e.id}] ${e.text}${who ? `（${who}）` : ''}${e.fork ? '  ← 岔路口' : ''}`);
+      }
+      return;
+    }
+    if (sub === 'style') {
+      printSourceStyle(await engine.style.view(args[0] ?? fail('缺少原作 id')));
+      return;
+    }
+    if (sub === 'moment') {
+      const id = args[0] ?? fail('缺少原作 id');
+      const entry = entryOf();
+      const m = await engine.fanfic.moment({ sourceId: id, entry, ...pointOf() });
+      const at = m.event ? `「${m.chapter?.title ?? ''}」${m.side === 'before' ? '这件事之前' : '这件事之后'}：${m.event.text}` : entry === 'follow' ? '从开头' : '读到的最后';
+      console.log(`${FANFIC_ENTRY_LABELS[entry].name} · ${at}${m.memory ? '（凭 AI 的记忆读的，可能不准）' : ''}`);
+      console.log(`之前有 ${m.eventsBefore} 件事、${m.chaptersBefore} 章`);
+      for (const p of m.people) {
+        const mark = m.defaults.includes(p.id) ? '●' : '○';
+        console.log(`  ${mark} ${p.name}  出场 ${p.presence} 章${p.here ? '  在场' : ''}${p.gone ? `  不在了：${p.gone}` : ''}`);
+      }
+      for (const r of m.relations) console.log(`  ${r.from} → ${r.to}：${r.relation}`);
+      console.log('● 是默认带进世界的人物');
+      return;
+    }
+    fail('用法：source import <文件...>、source name <作品名>、source list、source show / read / people / timeline / moment / whatif / style <原作 id>');
+  } finally {
+    engine.close();
+  }
+}
+
+function printProfile(p: LearnedStyle['profile']) {
+  const QUOTES = { corner: '「」', curly: '“”', straight: '""', mixed: '混着用', none: '几乎没有对话' } as const;
+  const POV = { first: '第一人称', second: '第二人称', third: '第三人称' } as const;
+  console.log(`文风画像（数了 ${p.chars} 字）：平均句长 ${p.sentence} 字，平均段长 ${p.paragraph} 字，对话占 ${Math.round(p.dialogue * 100)}%，看起来是${POV[p.pov]}，引号 ${QUOTES[p.quotes]}`);
+  console.log(`  每千字：省略号 ${p.marks.ellipsis}、破折号 ${p.marks.dash}、感叹号 ${p.marks.exclaim}、问号 ${p.marks.question}${p.verbs.length ? `；说话动词：${p.verbs.join('、')}` : ''}`);
+}
+
+function printSourceStyle(v: SourceStyleView) {
+  if (v.profile) printProfile(v.profile);
+  else console.log('没有正文，没有文风画像');
+  if (v.style) {
+    console.log(`学到的文风${v.style.stale ? '（原文变了，学的是改之前的）' : ''}：${v.style.description}`);
+    for (const [i, s] of v.style.samples.entries()) console.log(`  〔例 ${i + 1}〕${s.text.replace(/\s+/g, ' ').slice(0, 80)}……`);
+  } else console.log('还没学文风（source style <id> --learn）');
+  const learned = v.people.filter((p) => p.learned);
+  for (const p of learned) console.log(`${p.name}${p.stale ? '（台词变了）' : ''}：${p.style}\n  ${p.examples.map((e) => `「${e.text}」`).join(' ')}`);
+  if (v.people.length > learned.length) console.log(`还有 ${v.people.length - learned.length} 个人没学说话方式（source style <id> --speech）`);
+}
+
+/** 学原作的文风或者说话方式（23.6）。 */
+async function styleLearn(id: string) {
+  const env = await makeEngine();
+  try {
+    const signal = new AbortController().signal;
+    const progress = (p: { done?: number; total?: number }) => {
+      if (p.total) process.stdout.write(`\r  第 ${p.done ?? 0}/${p.total} 批`);
+    };
+    if (values.learn) await env.engine.style.learnSource({ sourceId: id, what: 'style' }, progress, signal);
+    if (values.speech) {
+      await env.engine.style.learnSource({ sourceId: id, what: 'speech' }, progress, signal);
+      process.stdout.write('\n');
+    }
+    printSourceStyle(await env.engine.style.view(id));
+  } finally {
+    await env.close();
+  }
+}
+
+/** 从一个文件学文风，只打印，不存。 */
+async function styleFromFile(file: string) {
+  const env = await makeEngine();
+  try {
+    const r = await env.engine.style.learnStyle({ kind: 'file', path: path.resolve(file) }, () => {}, new AbortController().signal);
+    printProfile(r.profile);
+    console.log(`文风（${r.pov}）：${r.description}`);
+    for (const [i, s] of r.samples.entries()) console.log(`〔例 ${i + 1}〕\n${s}`);
+  } finally {
+    await env.close();
+  }
+}
+
+/** 读原作（23.3）：先估一下，然后读，打印进度。 */
+async function sourceRead(id: string) {
+  const env = await makeEngine();
+  const { engine } = env;
+  try {
+    const d = await engine.sources.get(id);
+    const ch = values.until ? (d.chapters.find((c) => c.id === values.until || c.title === values.until) ?? fail(`没有这一章：${values.until}`)) : null;
+    const params = {
+      sourceId: id,
+      ...(ch ? { until: ch.id } : {}),
+      ...(values.reread ? { rereadOtherModel: true } : {}),
+      ...(values['budget-tokens'] ? { budgetTokens: Number(values['budget-tokens']) } : {}),
+    };
+    const est = await engine.reader.estimate(params);
+    const range = (r: [number, number]) => `${r[0]}～${r[1]}`;
+    console.log(`要读 ${est.chunks} 块（${est.chars} 字），调用约 ${est.calls} 次，输入约 ${range(est.input)} token，输出约 ${range(est.output)} token`);
+    const started = Date.now();
+    await engine.reader.start(params);
+    let shown = -1;
+    for (;;) {
+      const v = await engine.reader.view(id);
+      if (v.run && v.run.done !== shown) {
+        shown = v.run.done;
+        console.log(`  读了 ${v.run.done}/${v.run.total} 块，用了 ${v.run.input + v.run.output} token`);
+      }
+      if (v.state === 'idle') {
+        const last = v.last;
+        const END = { done: '读完了', paused: '暂停了', budget: '到了预算，停下了', failed: '读完了，有块没读成', error: '出错停下了' } as const;
+        console.log(`${last ? END[last.end] : '读完了'}：一共 ${v.done}/${v.total} 块，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒${last?.message ? `；${last.message}` : ''}`);
+        for (const c of v.chunks.filter((x) => x.status === 'failed')) console.log(`  ! ${c.title}：${c.error ?? ''}`);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const idx = await engine.reader.indexView(id);
+    console.log(`人物 ${idx.people.length} 个，地点 ${idx.places.length} 个，术语 ${idx.terms.length} 个，事件 ${idx.events.length} 件`);
+  } finally {
+    await env.close();
+  }
+}
+
 /** 起一个引擎并配好接入点（--mock 时连内置模拟服务）。 */
 async function makeEngine() {
   let mock: MockServer | null = null;
@@ -309,13 +696,68 @@ async function makeEngine() {
   };
 }
 
+function entryOf(): FanficEntry {
+  const r = FanficEntry.safeParse(values.entry ?? 'whatif');
+  return r.success ? r.data : fail('--entry 只能是 whatif、follow、parallel');
+}
+
+function pointOf(): { point?: FanficPoint } {
+  if (!values.point) return {};
+  return { point: { event: values.point, side: values.before ? 'before' : 'after', text: '', chapter: '', chapterTitle: '', at: -1 } };
+}
+
+/** --protagonist：原作人物的名字、none，或者"原创:名字:一句话"。 */
+function protagonistOf(idx: SourceIndexView): FanficProtagonist {
+  const v = values.protagonist?.trim() ?? 'none';
+  if (v === 'none' || !v) return { kind: 'none' };
+  const original = /^(?:原创|new)[:：](.*)$/.exec(v);
+  if (original) {
+    const [name = '', ...desc] = (original[1] ?? '').split(/[:：]/);
+    return { kind: 'original', name: name.trim(), description: desc.join('：').trim() };
+  }
+  const p = idx.people.find((x) => x.name === v || x.aliases.includes(v)) ?? fail(`原作的人物表里没有「${v}」`);
+  return { kind: 'canon', person: p.id, name: p.name };
+}
+
+/** 命令行参数 → 同人世界的选项（给了 --source 才有）。 */
+async function fanficOf(engine: Engine): Promise<FanficInput | undefined> {
+  if (!values.source) return undefined;
+  const idx = await engine.reader.indexView(values.source);
+  const people = values.people
+    ? values.people.split(/[,，、]/).map((n) => n.trim()).filter(Boolean).map((n) => (idx.people.find((x) => x.name === n || x.aliases.includes(n)) ?? fail(`原作的人物表里没有「${n}」`)).id)
+    : undefined;
+  return {
+    sourceId: values.source,
+    entry: entryOf(),
+    ...pointOf(),
+    change: values.change ?? '',
+    setting: values.setting ?? '',
+    protagonist: protagonistOf(idx),
+    ...(people ? { people } : {}),
+    ...(values.later ? { later: 'director' as const } : {}),
+  };
+}
+
+/** 让 AI 想几个"如果"（23.5）。 */
+async function whatIfs(id: string) {
+  const env = await makeEngine();
+  try {
+    const r = await env.engine.fanfic.whatIfs({ sourceId: id, ...pointOf() }, (n) => process.stdout.write(`\r  收到 ${n} 字`), new AbortController().signal);
+    process.stdout.write('\n');
+    for (const x of r.ideas) console.log(`· ${x.text}${x.why ? `\n    ${x.why}` : ''}`);
+  } finally {
+    await env.close();
+  }
+}
+
 async function createWorld(engine: Engine, seed: string): Promise<string> {
   const started = Date.now();
   // 命令行里不停下来等人看：总是一键。题材预设（内置的或设置里你自己的）填的选项先合进来，和新建世界页一样
   const preset = values.preset ? (await engine.getSettingsView()).presets.find((p) => p.id === values.preset && p.kind === 'genre') : undefined;
   if (values.preset && !preset) throw new Error(`没有这个题材预设：${values.preset}`);
+  const fanfic = await fanficOf(engine);
   const gen = engine.createWorld(
-    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick' },
+    { seed, ...(preset ? { preset: preset.id, options: preset.options } : { options: {} }), mode: 'oneClick', ...(fanfic ? { fanfic } : {}) },
     { signal: new AbortController().signal },
   );
   let worldId = '';
@@ -338,7 +780,10 @@ async function genesis() {
     const worldId = await createWorld(engine, rest.join(' '));
     const w = await engine.getWorld(worldId);
     console.log(`\n《${w.manifest.title}》${w.manifest.logline}`);
-    for (const c of w.characters) console.log(`  · ${c.name}（${c.role}）${c.summary}`);
+    const f = w.manifest.fanfic;
+    if (f) console.log(`  《${f.source.title}》的同人 · ${FANFIC_ENTRY_LABELS[f.entry].name}${f.point ? ` · ${f.point.text}` : ''}`);
+    const tag = (m: { origin?: string }) => (m.origin === 'canon' ? '［原作］' : m.origin === 'adapted' ? '［改编］' : '');
+    for (const c of w.characters) console.log(`  · ${tag(c._meta)}${c.name}（${c.role}）${c.summary}`);
     console.log(`  地点：${w.locations.map((l) => l.name).join('、')}`);
     console.log(`  设定集：${w.lore.map((l) => l.title).join('、')}`);
     if (w.graph) {

@@ -3,7 +3,7 @@
  * 向导停在哪几步。没另设的跟着全局走（全局改了这里也跟着变）。素材的世界设置在「素材」标签里。
  */
 import type { WorldDetail } from '@auto-adv/engine/api';
-import type { EditorSettings, GenesisOptions, WizardStopId } from '@auto-adv/schema';
+import type { EditorSettings, FanficLater, GenesisOptions, StorySettingsPatch, WizardStopId } from '@auto-adv/schema';
 import { useState } from 'react';
 import { StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
 import { Button, Input, Select, useToast } from '../components/ui.tsx';
@@ -33,6 +33,10 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
   const [notes, setNotes] = useState<GenesisOptions['notes']>(world.options.notes);
   const wizardOpen = world.summary.mode === 'wizard' && world.summary.status !== 'ready';
   const [stops, setStops] = useState<WizardStopId[]>((world.manifest.genesis.stops ?? []) as WizardStopId[]);
+  const [story, setStory] = useState<StorySettingsPatch>(world.storyOverride);
+  const fanfic = world.manifest.fanfic;
+  const [later, setLater] = useState<FanficLater>(fanfic?.later ?? 'hidden');
+  const globalStory = settings?.story;
   const [saving, setSaving] = useState(false);
   const nameOf = (key: keyof Patch, v: unknown) => CHOICES.find((c) => c.key === key)?.options.find(([k]) => k === show(v))?.[1] ?? show(v);
 
@@ -57,6 +61,8 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         models,
         notes,
         ...(wizardOpen ? { stops } : {}),
+        story: Object.keys(story).length ? story : null,
+        ...(fanfic ? { later } : {}),
       });
       onSaved(w);
       toast('ok', '已保存这个世界的设置');
@@ -71,6 +77,22 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
     <Modal onClose={onClose} testId="world-settings" wide>
       <div className="mb-1 text-base font-semibold">这个世界的设置</div>
       <p className="text-xs leading-relaxed text-faint">没另设的跟着设置里的走（那边改了这里也跟着变）。素材的设置在「素材」标签里。</p>
+
+      {fanfic && fanfic.entry !== 'follow' && (
+        <>
+          <div className="mt-4 text-xs font-medium text-muted">同人：《{fanfic.source.title}》</div>
+          <div className="mt-2 grid grid-cols-[1fr_200px] items-center gap-3">
+            <div>
+              <div className="text-sm">原作后面的剧情</div>
+              <div className="text-xs text-faint">给导演参考时，导演能借后面的伏笔和人物，演员永远看不到；走向还是按这次的改变来</div>
+            </div>
+            <Select value={later} onChange={(e) => setLater(e.target.value as FanficLater)} data-testid="world-fanfic-later">
+              <option value="hidden">不给 AI 看</option>
+              <option value="director">给导演参考</option>
+            </Select>
+          </div>
+        </>
+      )}
 
       <div className="mt-4 text-xs font-medium text-muted">编辑器</div>
       <div className="mt-2 space-y-2">
@@ -101,6 +123,75 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         </div>
       </div>
 
+      <div className="mt-5 text-xs font-medium text-muted">剧情：设定集、文风和台词</div>
+      <div className="mt-2 space-y-2">
+        <div className="grid grid-cols-[1fr_200px] items-center gap-3">
+          <div>
+            <div className="text-sm">往回看几条记录找关键词</div>
+            <div className="text-xs text-faint">看得多前面提过的不容易忘，但带的设定也多</div>
+          </div>
+          <div className="flex items-center gap-1.5 text-sm text-muted">
+            <Input
+              className="w-20"
+              value={story.loreScanDepth ?? ''}
+              placeholder={String(globalStory?.loreScanDepth ?? '')}
+              onChange={(e) => {
+                const { loreScanDepth: _d, ...rest } = story;
+                const raw = e.target.value.trim();
+                setStory(raw ? { ...rest, loreScanDepth: Math.max(1, Math.min(50, Math.round(Number(raw) || 1))) } : rest);
+              }}
+              data-testid="world-story-depth"
+            />
+            条
+          </div>
+        </div>
+        <div className="grid grid-cols-[1fr_200px] items-center gap-3">
+          <div>
+            <div className="text-sm">递归触发</div>
+            <div className="text-xs text-faint">带上的设定里又提到别的设定，把那条也带上</div>
+          </div>
+          <Select
+            value={story.loreRecursion === undefined ? '' : String(story.loreRecursion)}
+            onChange={(e) => {
+              const { loreRecursion: _r, ...rest } = story;
+              setStory(e.target.value === '' ? rest : { ...rest, loreRecursion: e.target.value === 'true' });
+            }}
+            data-testid="world-story-recursion"
+          >
+            <option value="">跟设置（{globalStory ? (globalStory.loreRecursion ? '打开' : '关') : '…'}）</option>
+            <option value="true">打开</option>
+            <option value="false">关</option>
+          </Select>
+        </div>
+        {(
+          [
+            ['proseSamples', '带几段文风例段', '风格里的例段演出时给模型看几段，0 就是只给文风说明', 0, 6, '段', 'world-story-prose'],
+            ['speechExamples', '每个角色带几句台词例句', '演出时角色的台词例句带前几句', 0, 20, '句', 'world-story-speech'],
+          ] as const
+        ).map(([key, label, hint, min, max, unit, testId]) => (
+          <div key={key} className="grid grid-cols-[1fr_200px] items-center gap-3">
+            <div>
+              <div className="text-sm">{label}</div>
+              <div className="text-xs text-faint">{hint}</div>
+            </div>
+            <div className="flex items-center gap-1.5 text-sm text-muted">
+              <Input
+                className="w-20"
+                value={story[key] ?? ''}
+                placeholder={String(globalStory?.[key] ?? '')}
+                onChange={(e) => {
+                  const { [key]: _x, ...rest } = story;
+                  const raw = e.target.value.trim();
+                  setStory(raw ? { ...rest, [key]: Math.max(min, Math.min(max, Math.round(Number(raw) || 0))) } : rest);
+                }}
+                data-testid={testId}
+              />
+              {unit}
+            </div>
+          </div>
+        ))}
+      </div>
+
       <div className="mt-5 text-xs font-medium text-muted">创世：每一步用的模型和附加要求</div>
       <p className="mt-1 text-xs text-faint">重抽一步、让 AI 写一块、让 AI 加一个的时候用。</p>
       <div className="mt-2">
@@ -113,6 +204,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
             setModels(m);
             setNotes(n);
           }}
+          fanfic={!!world.manifest.fanfic}
         />
       </div>
 
@@ -120,7 +212,7 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
         <>
           <div className="mt-5 text-xs font-medium text-muted">向导接下来停在哪几步</div>
           <div className="mt-2">
-            <StopsPicker value={stops} onChange={setStops} testId="world-stops" />
+            <StopsPicker value={stops} onChange={setStops} testId="world-stops" fanfic={!!world.manifest.fanfic} />
           </div>
         </>
       )}

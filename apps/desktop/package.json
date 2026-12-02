@@ -15,6 +15,7 @@
     "e2e": "node e2e/smoke.e2e.mts"
   },
   "devDependencies": {
+    "@auto-adv/compat": "workspace:*",
     "@auto-adv/engine": "workspace:*",
     "@auto-adv/providers": "workspace:*",
     "@auto-adv/schema": "workspace:*",

@@ -1,5 +1,5 @@
 import type { PlaythroughInfo, PlotCheckResult, StartPlaythroughParams, StepInput, WorldDetail } from '@auto-adv/engine/api';
-import { GENESIS_DEPS, GENESIS_STEPS, type GenesisStepId, type ObserverSettings, PlotScene } from '@auto-adv/schema';
+import { GENESIS_DEPS, GENESIS_STEPS, type GenesisStepId, genesisSteps, type ObserverSettings, PlotScene } from '@auto-adv/schema';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -61,6 +61,8 @@ export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: {
   const [starting, setStarting] = useState(false);
   const [dialog, setDialog] = useState(false);
   const job = genesis.jobs[worldId];
+  // 这个世界的创世步骤：同人世界多一步「原作」
+  const stepList = genesisSteps(!!world?.manifest.fanfic || !!job?.fanfic);
   // 编辑器里没保存的修改：切标签、离开前先问（20.5）
   const dirty = useRef(new Set<string>());
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
@@ -120,7 +122,7 @@ export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: {
   }, [loaded, initialFocus]);
 
   // 生成过程中，每完成一步（或者向导停下来等你看）就刷新一次内容
-  const doneCount = GENESIS_STEPS.filter((s) => job?.steps[s.id]?.status === 'done' || job?.steps[s.id]?.status === 'review').length;
+  const doneCount = stepList.filter((s) => job?.steps[s.id]?.status === 'done' || job?.steps[s.id]?.status === 'review').length;
   useEffect(() => {
     if (job) void load();
   }, [doneCount, load, job]);
@@ -178,11 +180,11 @@ export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: {
   // 手写的世界（比如导入的示例）没有创世步骤，不能"继续生成"
   const handmade = Object.keys(world.summary.steps).length === 0 && !running;
   const manual = world.summary.mode === 'manual';
-  const incomplete = !handmade && !manual && GENESIS_STEPS.some((s) => steps[s.id]?.status !== 'done');
+  const incomplete = !handmade && !manual && stepList.some((s) => steps[s.id]?.status !== 'done');
   // 向导停在这几步等你看（20.3）
-  const review = running ? [] : GENESIS_STEPS.filter((s) => steps[s.id]?.status === 'review').map((s) => s.id as GenesisStepId);
-  const lastStop = review.length > 0 && GENESIS_STEPS.every((s) => steps[s.id]?.status === 'done' || steps[s.id]?.status === 'review');
-  const stepNames = (ids: GenesisStepId[]) => ids.map((id) => `「${GENESIS_STEPS.find((x) => x.id === id)?.name ?? id}」`).join('');
+  const review = running ? [] : stepList.filter((s) => steps[s.id]?.status === 'review').map((s) => s.id as GenesisStepId);
+  const lastStop = review.length > 0 && stepList.every((s) => steps[s.id]?.status === 'done' || steps[s.id]?.status === 'review');
+  const stepNames = (ids: GenesisStepId[]) => ids.map((id) => `「${stepList.find((x) => x.id === id)?.name ?? id}」`).join('');
 
   const start = async (p: Omit<StartPlaythroughParams, 'worldId'>) => {
     setStarting(true);
@@ -385,7 +387,7 @@ export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: {
                 )}
               </div>
               <ul className="space-y-1">
-                {GENESIS_STEPS.map((s) => {
+                {stepList.map((s) => {
                   const st = steps[s.id];
                   const chars = job?.progress[s.id];
                   const stale = !running && world.stale.some((x) => x.step === s.id);
@@ -514,7 +516,7 @@ export function WorldPage({ worldId, initialTab, initialScene, initialFocus }: {
         );
       })()}
       {worldSettings && <WorldSettingsDialog world={world} onClose={() => setWorldSettings(false)} onSaved={setWorld} />}
-      {exporting && <ExportWorldDialog worldId={worldId} title={world.manifest.title} unsaved={dirty.current.size > 0} onClose={() => setExporting(false)} />}
+      {exporting && <ExportWorldDialog worldId={worldId} title={world.manifest.title} fanfic={!!world.manifest.fanfic} unsaved={dirty.current.size > 0} onClose={() => setExporting(false)} />}
       {dialog && (
         <StartDialog
           hasPlot={!!world.graph}
@@ -690,6 +692,7 @@ function PlotCheckSummary({ check, className }: { check: PlotCheckResult | null;
 
 const INPUT_NAMES: Record<StepInput, string> = {
   seed: '世界选项',
+  fanfic: '原作',
   brief: '简报',
   worldview: '世界观',
   characters: '角色',

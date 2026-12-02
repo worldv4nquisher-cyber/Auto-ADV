@@ -18,9 +18,9 @@ import { cloneState, maxIdNumber, type PlotState, reducePlot, sceneById } from '
 import type { AiRequest, EventDraft } from '../plot/runner.ts';
 import { buildTimeline, stageFromSegments } from '../plot/stage.ts';
 import type { UnlockKind } from './db.ts';
-import { clip, matchByName, renderBrief, renderCharacter, renderLocation, renderRelationships } from '../world/render.ts';
+import { clip, matchByName, renderBrief, renderCharacter, renderFanfic, renderLocation, renderProse, renderRelationships, speechExamplesOf } from '../world/render.ts';
 import type { WorldData } from '../world/store.ts';
-import { BUDGET, selectLore, transcriptOf } from './context.ts';
+import { BUDGET, loreFor, transcriptOf } from './context.ts';
 import type { SummaryRow } from './db.ts';
 import { validatePlan } from './observer/beat.ts';
 import { CheckProposal, DirectorOut, directorSpec, plotReportExample, plotReportRules } from './observer/prompts.ts';
@@ -97,7 +97,8 @@ function advDirectorPrompt(p: AdvPromptInput): string {
   const parts = [
     `# 世界\n${world.brief ? renderBrief(world.manifest, world.brief, world.style) : world.manifest.title}`,
     world.worldview.trim() ? `# 世界观（节选）\n${clip(world.worldview.trim(), 1500)}` : '',
-    `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c)).join('\n\n')}`,
+    renderFanfic(world, true),
+    `# 角色（全部信息，包括秘密）\n${world.characters.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n')}`,
     `# 角色关系\n${renderRelationships(world.characters) || '（无）'}`,
     `# 地点\n${world.locations.map((l) => renderLocation(l)).join('\n')}`,
     plotSection(world, plot, 'adv'),
@@ -129,6 +130,7 @@ function advWriterMessages(
   const pName = protagonist?.name ?? '主角';
   const location = world.locations.find((l) => l.id === state.scene.locationId);
   const present = world.characters.filter((c) => state.scene.presentCharacterIds.includes(c.id) && c.id !== protagonist?.id);
+  const prose = renderProse(world);
   const system = [
     `你是一部剧情 ADV（视觉小说）的「演员兼旁白」。玩家扮演${pName}，其他角色都由你来演，导演会告诉你这一拍要演什么。
 
@@ -139,16 +141,18 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
 - ${pName}只做玩家选择的事；可以让${pName}说话，但只说和玩家的选择相符的话。
 - 角色只能说出他们知道的事；秘密要藏在言行的细节里，导演没安排揭开就不要说破。
 - 不要重复之前说过的话，不要写选项、说明、标题或括号外的旁注。`,
-    world.brief ? `# 世界\n${renderBrief(world.manifest, world.brief, world.style)}` : '',
+    world.brief ? `# 世界\n${renderBrief(world.manifest, world.brief, prose ? null : world.style)}` : '',
+    prose,
     world.worldview.trim() ? `# 世界观\n${clip(world.worldview.trim(), BUDGET.worldview)}` : '',
+    renderFanfic(world),
     protagonist ? `# 主角（玩家扮演）\n${renderCharacter(protagonist, 'short')}` : '',
-    `# 在场角色\n${present.map((c) => renderCharacter(c)).join('\n\n') || '（无）'}`,
+    `# 在场角色\n${present.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n') || '（无）'}`,
     `# 当前场景\n${location ? renderLocation(location) : '- （未指定地点）'}${state.time ? `\n时间：${state.time}` : ''}`,
     memory ? `# 前情提要\n${memory}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
-  const lore = selectLore(world.lore, `${transcriptOf(world, recent.slice(-4), pName)}\n${instruction}`);
+  const lore = loreFor(world, recent, pName, state.scene, instruction);
   const user = [
     `［最近发生的事］\n${transcriptOf(world, recent, pName) || '（刚刚开场）'}`,
     lore.length ? `［相关设定，供参考］\n${lore.map((e) => `- ${e.title}：${e.content}`).join('\n')}` : '',
