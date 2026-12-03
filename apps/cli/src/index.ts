@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  analyzeOffscreen,
   analyzeRun,
   Engine,
   type SourceIndexView,
@@ -22,12 +23,13 @@ import {
 } from '@auto-adv/engine';
 import {
   computeCost,
-  OpenAICompatibleClient,
+  createTextClient,
   PROBE_STEP_LABELS,
   probeCapabilities,
+  type TextClient,
 } from '@auto-adv/providers';
 import { type MockServer, startMockServer } from '@auto-adv/providers/testing';
-import { FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
+import { EndpointKind, FANFIC_ENTRY_LABELS, FanficEntry, type FanficInput, type FanficPoint, type FanficProtagonist } from '@auto-adv/schema';
 import { advCommand, checkPlotCommand } from './plot.ts';
 
 const HELP = `Auto-ADV 命令行工具
@@ -118,6 +120,7 @@ genesis / observe 都可以加 --mock：用内置模拟服务跑通流程，不�
 
 models / probe / chat 的通用参数：
   --base-url <地址>        例如 https://api.deepseek.com/v1
+  --api <格式>             openai（默认）、anthropic 或 gemini；genesis / observe 等用 --base-url 的命令也认
   --key <密钥>             也可以用环境变量 AUTO_ADV_API_KEY
   --model <模型名>         probe / chat 必填
   --system <提示词>        chat 的系统提示词
@@ -129,6 +132,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     'base-url': { type: 'string' },
+    api: { type: 'string' },
     key: { type: 'string' },
     model: { type: 'string' },
     system: { type: 'string' },
@@ -184,9 +188,16 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-function client(): OpenAICompatibleClient {
+/** --api：接口格式（openai 是 openai-compatible 的简写）。 */
+function kindOf(): EndpointKind {
+  const v = values.api ?? 'openai';
+  const r = EndpointKind.safeParse(v === 'openai' ? 'openai-compatible' : v);
+  return r.success ? r.data : fail('--api 只能是 openai、anthropic、gemini');
+}
+
+function client(): TextClient {
   const baseURL = values['base-url'] ?? fail('缺少 --base-url');
-  return new OpenAICompatibleClient({ baseURL, apiKey: values.key ?? process.env.AUTO_ADV_API_KEY });
+  return createTextClient(kindOf(), { baseURL, apiKey: values.key ?? process.env.AUTO_ADV_API_KEY });
 }
 
 async function main() {
@@ -673,6 +684,7 @@ async function makeEngine() {
   const priced = values['price-in'] || values['price-out'];
   const ep = await engine.saveEndpoint({
     name: 'cli',
+    kind: values.mock ? 'openai-compatible' : kindOf(),
     baseURL,
     models: [model],
     currency: 'CNY',
@@ -855,6 +867,11 @@ async function observe() {
           ref,
           (c) => {
             if (c.type === 'beat-start') beatStart = Date.now();
+            if (c.type === 'event' && c.event.kind === 'meanwhile') {
+              const who = world.characters.find((x) => x.id === c.event.meanwhile?.characterId)?.name ?? '';
+              console.log(`\n— 与此同时${who ? ` · ${who}` : ''} —`);
+              for (const s of c.event.segments ?? []) console.log(`  ${s.kind === 'line' ? `【${s.name}】` : ''}${s.text}`);
+            }
             if (c.type === 'event' && c.event.kind === 'ai') {
               count++;
               latencies.push(Date.now() - beatStart);
@@ -883,6 +900,8 @@ async function observe() {
 
     const v = await engine.play.view(ref);
     const r = analyzeRun(world, v.path);
+    const records = engine.play.offscreenRecords(ref);
+    const off = analyzeOffscreen(world, v.path, records);
     const u = v.playthrough.usage;
     const calls = engine.calls
       .list(100_000)
@@ -898,7 +917,7 @@ async function observe() {
     }
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
     const out = path.resolve(values.out ?? path.join(dataDir, `observe-${new Date().toISOString().replace(/[:.]/g, '-')}.md`));
-    writeFileSync(out, runTranscript(world, v.path), 'utf8');
+    writeFileSync(out, runTranscript(world, v.path, records), 'utf8');
 
     const rows: [string, string][] = [
       ['拍数', `${r.beats}（目标 ${target}）${stopReason ? `，${stopReason}${lastError ? `：${lastError}` : ''}` : ''}`],
@@ -913,6 +932,10 @@ async function observe() {
       ['场景', `换了 ${r.sceneChanges} 次地点：${r.locations.join('、')}`],
       ['台词', r.speakers.map((s) => `${s.name} ${s.lines}`).join(' · ') || '（无）'],
       ['秘密', `揭开 ${r.reveals} 次；导演被驳回 ${r.rejected} 个动作`],
+      [
+        '离屏',
+        `推演 ${off.runs} 次，写了 ${off.entries} 段，驳回 ${off.rejected} 处；「与此同时」${off.meanwhile} 段；回到场上开口的 ${off.returned} 人次，其中大概提起了不在场时的事 ${off.mentioned} 人次`,
+      ],
       [
         '用量',
         `${u.calls} 次调用 · 输入 ${u.inputTokens} · 输出 ${u.outputTokens}${

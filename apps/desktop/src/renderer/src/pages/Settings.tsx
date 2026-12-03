@@ -7,7 +7,18 @@ import {
   ComfySettings,
   comfyUsesModel,
   type CustomApi,
+  DEFAULT_EFFORT,
   DEFAULT_MOODS,
+  type Effort,
+  EFFORT_LABELS,
+  ENDPOINT_KIND_LABELS,
+  ENDPOINT_KINDS,
+  type EndpointKind,
+  GEMINI_SAFETY_CATEGORIES,
+  GEMINI_SAFETY_LABELS,
+  GEMINI_THRESHOLD_LABELS,
+  type GeminiSafety,
+  type GeminiSafetyThreshold,
   type EditorSettings,
   EXPORT_PART_NAMES,
   EXPORT_PARTS,
@@ -17,6 +28,8 @@ import {
   MEDIA_ROLE_LABELS,
   type MediaRoleId,
   type MediaRoute,
+  ROLE_DEFAULT_EFFORT,
+  ROLE_INHERIT,
   ROLE_IDS,
   ROLE_LABELS,
   type RoleId,
@@ -31,6 +44,7 @@ import {
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
+import { OffscreenSettingsRows } from '../components/offscreen.tsx';
 import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, Toggle, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
@@ -180,6 +194,7 @@ function EndpointCard({ endpoint, onEdit }: { endpoint: EndpointView; onEdit: ()
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="font-medium">{endpoint.name}</span>
+            {endpoint.kind !== 'openai-compatible' && <Badge>{ENDPOINT_KIND_LABELS[endpoint.kind].name} 格式</Badge>}
             {endpoint.hasKey ? <Badge tone="ok">已保存密钥</Badge> : <Badge>未设置密钥</Badge>}
             <Badge>{endpoint.currency === 'CNY' ? '人民币计价' : '美元计价'}</Badge>
           </div>
@@ -276,12 +291,18 @@ interface PriceDraft {
   input: string;
   output: string;
   cachedInput: string;
+  cacheWrite: string;
 }
+
+const SAFETY_DEFAULT: GeminiSafety = { harassment: 'none', hate: 'none', sexual: 'none', dangerous: 'none' };
 
 function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; onClose: () => void }) {
   const { refresh } = useSettings();
   const toast = useToast();
   const [name, setName] = useState(initial?.name ?? '');
+  const [kind, setKind] = useState<EndpointKind>(initial?.kind ?? 'openai-compatible');
+  const [promptCache, setPromptCache] = useState(initial?.promptCache ?? true);
+  const [safety, setSafety] = useState<GeminiSafety>(initial?.safety ?? SAFETY_DEFAULT);
   const [baseURL, setBaseURL] = useState(initial?.baseURL ?? '');
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
@@ -296,7 +317,12 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
   const [prices, setPrices] = useState<Record<string, PriceDraft>>(() => {
     const out: Record<string, PriceDraft> = {};
     for (const [m, p] of Object.entries(initial?.pricing ?? {})) {
-      out[m] = { input: String(p.input), output: String(p.output), cachedInput: p.cachedInput === undefined ? '' : String(p.cachedInput) };
+      out[m] = {
+        input: String(p.input),
+        output: String(p.output),
+        cachedInput: p.cachedInput === undefined ? '' : String(p.cachedInput),
+        cacheWrite: p.cacheWrite === undefined ? '' : String(p.cacheWrite),
+      };
     }
     return out;
   });
@@ -305,6 +331,7 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
     const p = ENDPOINT_PRESETS.find((x) => x.id === id);
     if (!p) return;
     setName(p.name);
+    setKind(p.kind ?? 'openai-compatible');
     setBaseURL(p.baseURL);
     setCurrency(p.currency);
   };
@@ -326,6 +353,7 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
     try {
       const list = await engine.call('fetchModels', {
         endpointId: initial?.id,
+        kind,
         baseURL: baseURL || undefined,
         apiKey: apiKey || undefined,
       });
@@ -348,7 +376,7 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
       toast('err', '名称和 Base URL 必填');
       return;
     }
-    const pricing: Record<string, { input: number; output: number; cachedInput?: number }> = {};
+    const pricing: Record<string, { input: number; output: number; cachedInput?: number; cacheWrite?: number }> = {};
     for (const m of models) {
       const p = prices[m];
       if (!p || (p.input === '' && p.output === '')) continue;
@@ -358,18 +386,26 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
         toast('err', `「${m}」的价格不是有效数字`);
         return;
       }
-      pricing[m] = { input, output, ...(p.cachedInput !== '' ? { cachedInput: Number(p.cachedInput) } : {}) };
+      pricing[m] = {
+        input,
+        output,
+        ...(p.cachedInput !== '' ? { cachedInput: Number(p.cachedInput) } : {}),
+        ...(p.cacheWrite !== '' && kind === 'anthropic' ? { cacheWrite: Number(p.cacheWrite) } : {}),
+      };
     }
     setSaving(true);
     try {
       await engine.call('saveEndpoint', {
         id: initial?.id,
         name,
+        kind,
         baseURL,
         models,
         defaultModel: defaultModel || undefined,
         currency,
         pricing,
+        promptCache,
+        safety,
         apiKey: clearKey ? null : apiKey || undefined,
       });
       await refresh();
@@ -419,11 +455,20 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
             </Select>
           </Field>
         </div>
-        <Field label="Base URL" hint="通常以 /v1 结尾，例如 https://api.deepseek.com/v1">
+        <Field label="接口格式" hint="大多数服务是 OpenAI 兼容；Anthropic 官方和兼容 Anthropic 格式的服务选 Anthropic，Google 的选 Gemini。">
+          <Select value={kind} onChange={(e) => setKind(e.target.value as EndpointKind)} data-testid="endpoint-kind">
+            {ENDPOINT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {ENDPOINT_KIND_LABELS[k].name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Base URL" hint={ENDPOINT_KIND_LABELS[kind].hint}>
           <Input
             value={baseURL}
             onChange={(e) => setBaseURL(e.target.value)}
-            placeholder="https://…/v1"
+            placeholder={ENDPOINT_KIND_LABELS[kind].baseURL}
             className="font-mono"
             name="baseURL"
           />
@@ -453,6 +498,48 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
           </div>
         </Field>
       </Card>
+
+      {kind === 'anthropic' && (
+        <Card className="p-5">
+          <div className="flex items-start justify-between gap-6">
+            <div>
+              <div className="text-sm font-medium">提示词缓存</div>
+              <p className="mt-1 text-xs leading-relaxed text-faint">
+                世界设定、人物卡这些每次都一样的部分会被服务缓存起来，之后的调用按缓存价算，通常便宜很多、也更快。第一次写入缓存稍贵一点（官方是输入价的 1.25 倍）。服务不认时会自动关掉。
+              </p>
+            </div>
+            <Toggle checked={promptCache} onChange={setPromptCache} label="提示词缓存" testId="endpoint-prompt-cache" />
+          </div>
+        </Card>
+      )}
+
+      {kind === 'gemini' && (
+        <Card className="space-y-3 p-5" data-testid="endpoint-safety">
+          <div>
+            <div className="text-sm font-medium">安全过滤</div>
+            <p className="mt-1 text-xs leading-relaxed text-faint">
+              故事里常有冲突、打斗和悲剧，Gemini 默认的过滤容易误拦，所以这里默认都是"不拦"。被拦下的那次会换备用模型（职责路由里设）。
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {GEMINI_SAFETY_CATEGORIES.map((c) => (
+              <Field key={c} label={GEMINI_SAFETY_LABELS[c]}>
+                <Select
+                  value={safety[c]}
+                  onChange={(e) => setSafety({ ...safety, [c]: e.target.value as GeminiSafetyThreshold })}
+                  data-testid={`safety-${c}`}
+                >
+                  {(Object.keys(GEMINI_THRESHOLD_LABELS) as GeminiSafetyThreshold[]).map((t) => (
+                    <option key={t} value={t}>
+                      {GEMINI_THRESHOLD_LABELS[t]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card className="space-y-4 p-5">
         <div className="flex items-center justify-between">
@@ -531,16 +618,22 @@ function EndpointEditor({ initial, onClose }: { initial: EndpointView | null; on
         <Card className="p-5">
           <div className="text-sm font-medium">价格</div>
           <div className="mb-3 text-xs text-muted">单位：{symbol} / 百万 token。用来计算每次调用的花费，留空则不计费。</div>
-          <div className="grid grid-cols-[1fr_7rem_7rem_7rem] items-center gap-2 text-xs">
+          <div
+            className={cx(
+              'grid items-center gap-2 text-xs',
+              kind === 'anthropic' ? 'grid-cols-[1fr_6rem_6rem_6rem_6rem]' : 'grid-cols-[1fr_7rem_7rem_7rem]',
+            )}
+          >
             <span className="text-faint">模型</span>
             <span className="text-faint">输入</span>
             <span className="text-faint">输出</span>
             <span className="text-faint">缓存命中输入</span>
+            {kind === 'anthropic' && <span className="text-faint">缓存写入</span>}
             {models.map((m) => {
-              const p = prices[m] ?? { input: '', output: '', cachedInput: '' };
+              const p = prices[m] ?? { input: '', output: '', cachedInput: '', cacheWrite: '' };
               const set = (k: keyof PriceDraft, v: string) => setPrices((all) => ({ ...all, [m]: { ...p, [k]: v } }));
               return (
-                <PriceRow key={m} model={m} price={p} onChange={set} />
+                <PriceRow key={m} model={m} price={p} onChange={set} cacheWrite={kind === 'anthropic'} />
               );
             })}
           </div>
@@ -563,10 +656,12 @@ function PriceRow({
   model,
   price,
   onChange,
+  cacheWrite,
 }: {
   model: string;
   price: PriceDraft;
   onChange: (k: keyof PriceDraft, v: string) => void;
+  cacheWrite?: boolean;
 }) {
   return (
     <>
@@ -582,6 +677,15 @@ function PriceRow({
         placeholder="同输入"
         className="h-8"
       />
+      {cacheWrite && (
+        <Input
+          inputMode="decimal"
+          value={price.cacheWrite}
+          onChange={(e) => onChange('cacheWrite', e.target.value)}
+          placeholder="输入 ×1.25"
+          className="h-8"
+        />
+      )}
     </>
   );
 }
@@ -1475,6 +1579,7 @@ function StorySettingsTab() {
             句
           </div>
         </div>
+        <OffscreenSettingsRows draft={draft} onChange={setDraft} />
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(STORY_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(STORY_DEFAULTS)}>
             恢复默认
@@ -1905,6 +2010,12 @@ function CompatSettingsTab() {
   );
 }
 
+/** 没配的职责用谁的模型：有上一级（世界推演 → 书记）且上一级配了就用它的，否则用默认。 */
+function inheritText(role: RoleId, roles: Partial<Record<RoleId, RoleRoute>> | undefined): string {
+  const parent = ROLE_INHERIT[role];
+  return parent && roles?.[parent] ? `用${ROLE_LABELS[parent].name}` : '用默认';
+}
+
 function RoleRow({ role }: { role: RoleId }) {
   const { settings, refresh } = useSettings();
   const toast = useToast();
@@ -1913,6 +2024,10 @@ function RoleRow({ role }: { role: RoleId }) {
   const [model, setModel] = useState(current?.model ?? '');
   const [temperature, setTemperature] = useState(current?.temperature?.toString() ?? '');
   const [maxTokens, setMaxTokens] = useState(current?.maxTokens?.toString() ?? '');
+  const [effort, setEffort] = useState<Effort | ''>(current?.effort ?? '');
+  const [fbEndpointId, setFbEndpointId] = useState(current?.fallback?.endpointId ?? '');
+  const [fbModel, setFbModel] = useState(current?.fallback?.model ?? '');
+  const [more, setMore] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1920,14 +2035,26 @@ function RoleRow({ role }: { role: RoleId }) {
     setModel(current?.model ?? '');
     setTemperature(current?.temperature?.toString() ?? '');
     setMaxTokens(current?.maxTokens?.toString() ?? '');
-  }, [current?.endpointId, current?.model, current?.temperature, current?.maxTokens]);
+    setEffort(current?.effort ?? '');
+    setFbEndpointId(current?.fallback?.endpointId ?? '');
+    setFbModel(current?.fallback?.model ?? '');
+  }, [current?.endpointId, current?.model, current?.temperature, current?.maxTokens, current?.effort, current?.fallback?.endpointId, current?.fallback?.model]);
 
   const endpoint = settings?.endpoints.find((e) => e.id === endpointId);
+  const fbEndpoint = settings?.endpoints.find((e) => e.id === fbEndpointId);
   const dirty =
     endpointId !== (current?.endpointId ?? '') ||
     model !== (current?.model ?? '') ||
     temperature !== (current?.temperature?.toString() ?? '') ||
-    maxTokens !== (current?.maxTokens?.toString() ?? '');
+    maxTokens !== (current?.maxTokens?.toString() ?? '') ||
+    effort !== (current?.effort ?? '') ||
+    fbEndpointId !== (current?.fallback?.endpointId ?? '') ||
+    fbModel !== (current?.fallback?.model ?? '');
+  // 没设思考强度时实际用的：Anthropic、Gemini 按职责给默认值，OpenAI 兼容不发
+  const effortDefault =
+    !endpoint || endpoint.kind === 'openai-compatible'
+      ? '不发'
+      : EFFORT_LABELS[ROLE_DEFAULT_EFFORT[role] ?? DEFAULT_EFFORT];
 
   const save = async (clear = false) => {
     let route: RoleRoute | null = null;
@@ -1953,6 +2080,8 @@ function RoleRow({ role }: { role: RoleId }) {
         }
         route.maxTokens = n;
       }
+      if (effort) route.effort = effort;
+      if (fbEndpointId && fbModel.trim()) route.fallback = { endpointId: fbEndpointId, model: fbModel.trim() };
     }
     setSaving(true);
     try {
@@ -1967,76 +2096,153 @@ function RoleRow({ role }: { role: RoleId }) {
   };
 
   const label = ROLE_LABELS[role];
+  const fbName = current?.fallback && settings?.endpoints.find((e) => e.id === current.fallback?.endpointId)?.name;
   return (
-    <Card className="flex items-center gap-4 px-5 py-3.5" >
-      <div className="w-44 shrink-0">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          {label.name}
-          {!current && role !== 'default' && <span className="text-xs font-normal text-faint">用默认</span>}
+    <Card className="px-5 py-3.5" data-testid={`role-row-${role}`}>
+      <div className="flex items-center gap-4">
+        <div className="w-44 shrink-0">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {label.name}
+            {!current && role !== 'default' && (
+              <span className="text-xs font-normal text-faint" data-testid={`role-inherit-${role}`}>
+                {inheritText(role, settings?.roles)}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 text-xs leading-snug text-muted">{label.hint}</div>
+          {fbName && !more && (
+            <div className="mt-1 truncate text-xs text-faint" title={`备用：${fbName} / ${current?.fallback?.model}`}>
+              备用：{current?.fallback?.model}
+            </div>
+          )}
         </div>
-        <div className="mt-0.5 text-xs leading-snug text-muted">{label.hint}</div>
-      </div>
-      <Select
-        value={endpointId}
-        onChange={(e) => {
-          setEndpointId(e.target.value);
-          const ep = settings?.endpoints.find((x) => x.id === e.target.value);
-          setModel(ep?.defaultModel ?? ep?.models[0] ?? '');
-        }}
-        className="w-44"
-        data-testid={`role-endpoint-${role}`}
-      >
-        <option value="">未设置</option>
-        {settings?.endpoints.map((e) => (
-          <option key={e.id} value={e.id}>
-            {e.name}
-          </option>
-        ))}
-      </Select>
-      {endpoint && endpoint.models.length > 0 ? (
-        <Select value={model} onChange={(e) => setModel(e.target.value)} className="min-w-0 flex-1 font-mono text-xs">
-          {endpoint.models.map((m) => (
-            <option key={m} value={m}>
-              {m}
+        <Select
+          value={endpointId}
+          onChange={(e) => {
+            setEndpointId(e.target.value);
+            const ep = settings?.endpoints.find((x) => x.id === e.target.value);
+            setModel(ep?.defaultModel ?? ep?.models[0] ?? '');
+          }}
+          className="w-44"
+          data-testid={`role-endpoint-${role}`}
+        >
+          <option value="">未设置</option>
+          {settings?.endpoints.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
             </option>
           ))}
         </Select>
-      ) : (
+        {endpoint && endpoint.models.length > 0 ? (
+          <Select value={model} onChange={(e) => setModel(e.target.value)} className="min-w-0 flex-1 font-mono text-xs">
+            {endpoint.models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <Input
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder="模型名"
+            className="min-w-0 flex-1 font-mono text-xs"
+            disabled={!endpointId}
+          />
+        )}
         <Input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder="模型名"
-          className="min-w-0 flex-1 font-mono text-xs"
-          disabled={!endpointId}
+          value={temperature}
+          onChange={(e) => setTemperature(e.target.value)}
+          placeholder="温度"
+          title="temperature，留空用模型默认"
+          className="w-16"
+          inputMode="decimal"
         />
-      )}
-      <Input
-        value={temperature}
-        onChange={(e) => setTemperature(e.target.value)}
-        placeholder="温度"
-        title="temperature，留空用模型默认"
-        className="w-16"
-        inputMode="decimal"
-      />
-      <Input
-        value={maxTokens}
-        onChange={(e) => setMaxTokens(e.target.value)}
-        placeholder="上限"
-        title="最大输出 token，留空不限制"
-        className="w-20"
-        inputMode="numeric"
-      />
-      <div className="flex w-28 justify-end gap-1">
-        {dirty ? (
-          <Button size="sm" variant="primary" onClick={() => save()} loading={saving} data-testid={`role-save-${role}`}>
-            保存
+        <Input
+          value={maxTokens}
+          onChange={(e) => setMaxTokens(e.target.value)}
+          placeholder="上限"
+          title="最大输出 token，留空不限制"
+          className="w-20"
+          inputMode="numeric"
+        />
+        <div className="flex w-36 justify-end gap-1">
+          <Button size="sm" variant="ghost" onClick={() => setMore((v) => !v)} data-testid={`role-more-${role}`}>
+            {more ? '收起' : '更多'}
           </Button>
-        ) : current ? (
-          <Button size="sm" variant="ghost" onClick={() => save(true)} loading={saving}>
-            清除
-          </Button>
-        ) : null}
+          {dirty ? (
+            <Button size="sm" variant="primary" onClick={() => save()} loading={saving} data-testid={`role-save-${role}`}>
+              保存
+            </Button>
+          ) : current ? (
+            <Button size="sm" variant="ghost" onClick={() => save(true)} loading={saving}>
+              清除
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {more && (
+        <div className="mt-3 flex items-center gap-4 border-t border-line pt-3">
+          <div className="w-44 shrink-0 text-xs leading-snug text-muted">
+            思考强度和备用模型。主模型拒答、被内容审查拦下，或者重试用完还失败时，这一次换备用模型再写。
+          </div>
+          <Select
+            value={effort}
+            onChange={(e) => setEffort(e.target.value as Effort | '')}
+            className="w-44"
+            title="让模型想多深：越高越慢、越贵"
+            data-testid={`role-effort-${role}`}
+          >
+            <option value="">思考强度：默认（{effortDefault}）</option>
+            {(Object.keys(EFFORT_LABELS) as Effort[]).map((k) => (
+              <option key={k} value={k}>
+                思考强度：{EFFORT_LABELS[k]}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={fbEndpointId}
+            onChange={(e) => {
+              setFbEndpointId(e.target.value);
+              const ep = settings?.endpoints.find((x) => x.id === e.target.value);
+              setFbModel(ep ? (ep.defaultModel ?? ep.models[0] ?? '') : '');
+            }}
+            className="w-44"
+            data-testid={`role-fallback-endpoint-${role}`}
+          >
+            <option value="">不用备用模型</option>
+            {settings?.endpoints.map((e) => (
+              <option key={e.id} value={e.id}>
+                备用：{e.name}
+              </option>
+            ))}
+          </Select>
+          {fbEndpoint && fbEndpoint.models.length > 0 ? (
+            <Select
+              value={fbModel}
+              onChange={(e) => setFbModel(e.target.value)}
+              className="min-w-0 flex-1 font-mono text-xs"
+              data-testid={`role-fallback-model-${role}`}
+            >
+              {fbEndpoint.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              value={fbModel}
+              onChange={(e) => setFbModel(e.target.value)}
+              placeholder="备用模型名"
+              className="min-w-0 flex-1 font-mono text-xs"
+              disabled={!fbEndpointId}
+              data-testid={`role-fallback-model-${role}`}
+            />
+          )}
+          <div className="w-36" />
+        </div>
+      )}
     </Card>
   );
 }

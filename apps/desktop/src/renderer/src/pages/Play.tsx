@@ -94,6 +94,7 @@ export function PlayPage({ worldId, playthroughId }: { worldId: string; playthro
           if (!s) return s;
           if (c.type === 'phase') return { ...s, phase: c.phase };
           if (c.type === 'player') return { ...s, player: c.event };
+          if (c.type === 'restart') return { ...s, segs: [] };
           const segs = [...s.segs];
           segs[c.index] = c.seg;
           return { ...s, segs };

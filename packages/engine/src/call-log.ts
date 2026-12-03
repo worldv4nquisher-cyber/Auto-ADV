@@ -34,9 +34,11 @@ export interface CallInsert {
   category?: UsageCategory | null;
   /** 语音念了多少字（算语音的花费用）。 */
   chars?: number;
+  /** 这次是主模型失败后换的备用模型（25.2）。 */
+  fallback?: boolean;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** 调用日志，存在 SQLite 里（Node / Electron 自带的 node:sqlite，不需要编译原生模块）。 */
 export class CallLog {
@@ -105,6 +107,14 @@ export class CallLog {
           voice_chars INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (world_id, category, currency)
         );
+        PRAGMA user_version = 3;
+      `);
+    }
+    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 4) {
+      // 缓存写入的 token（Anthropic 的缓存断点）和是否用了备用模型（25.2）
+      this.db.exec(`
+        ALTER TABLE calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE calls ADD COLUMN fallback INTEGER NOT NULL DEFAULT 0;
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
     }
@@ -116,10 +126,10 @@ export class CallLog {
       .prepare(
         `INSERT INTO calls (id, ts, role, tag, endpoint_id, endpoint_name, model, kind, status, http_status, url, attempt,
           latency_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, reasoning_tokens, estimated, cost, currency,
-          error, request_json, response_text, reasoning, tool_calls_json, world_id)
+          error, request_json, response_text, reasoning, tool_calls_json, world_id, cache_write_tokens, fallback)
          VALUES (:id, :ts, :role, :tag, :endpoint_id, :endpoint_name, :model, :kind, :status, :http_status, :url, :attempt,
           :latency_ms, :ttft_ms, :input_tokens, :output_tokens, :cached_tokens, :reasoning_tokens, :estimated, :cost,
-          :currency, :error, :request_json, :response_text, :reasoning, :tool_calls_json, :world_id)`,
+          :currency, :error, :request_json, :response_text, :reasoning, :tool_calls_json, :world_id, :cache_write_tokens, :fallback)`,
       )
       .run({
         id,
@@ -149,6 +159,8 @@ export class CallLog {
         reasoning: c.reasoning,
         tool_calls_json: JSON.stringify(c.toolCalls),
         world_id: c.worldId ?? null,
+        cache_write_tokens: c.usage?.cacheWriteTokens ?? 0,
+        fallback: c.fallback ? 1 : 0,
       });
     if (c.worldId && c.category) this.addWorldUsage(c.worldId, c.category, c);
     if (++this.insertsSincePrune >= 50) this.prune();
@@ -318,6 +330,8 @@ interface Row {
   tool_calls_json: string;
   preview: string;
   world_id: string | null;
+  cache_write_tokens: number;
+  fallback: number;
 }
 
 function toSummary(r: Row): CallSummary {
@@ -343,5 +357,7 @@ function toSummary(r: Row): CallSummary {
     error: r.error,
     preview: r.preview,
     worldId: r.world_id ?? null,
+    cacheWriteTokens: r.cache_write_tokens ?? 0,
+    fallback: r.fallback === 1,
   };
 }

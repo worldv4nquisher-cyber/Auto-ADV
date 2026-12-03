@@ -391,6 +391,24 @@ export function buildTimeline(path: readonly PlayEvent[], opts: TimelineOptions)
         run(ev, c);
       continue;
     }
+    // 「与此同时」（25.3）：镜头切到不在场的那个人所在的地方演一小段，演完回到主线的画面
+    if (ev.kind === 'meanwhile') {
+      const m = ev.meanwhile;
+      const saved = snapshot(view);
+      const who = m ? resolveSpeaker(m.characterId, opts.characters) : null;
+      push(ev, { kind: 'card', card: { title: '与此同时', chapter: who?.name ?? null } });
+      backlog.push({ kind: 'note', step: steps.length - 1, label: '与此同时', text: who?.name ?? '' });
+      // 用地点的基本背景（时段背景只给主线登记，这里不一定画了）
+      view.bg = m?.locationId ? { id: m.locationId, transition: 'fade' } : null;
+      view.sprites = [];
+      view.cg = null;
+      if (m && opts.auto && m.characterId !== opts.auto.protagonistId) show({ op: 'show', char: m.characterId });
+      for (const seg of ev.segments ?? []) push(ev, { kind: 'text', text: segmentText(seg) });
+      view.bg = saved.bg;
+      view.sprites = saved.sprites;
+      view.cg = saved.cg;
+      continue;
+    }
     if (ev.kind === 'jump') {
       const sc = opts.graph?.scenes.find((s) => s.id === ev.plot?.scene);
       backlog.push({ kind: 'note', step: steps.length, label: '剧情图', text: `跳到「${sc?.title || ev.plot?.scene || ''}」` });

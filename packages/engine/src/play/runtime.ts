@@ -1,9 +1,19 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_EXPRESSIONS, type ExpressionDef, type GenesisStepId, type MoodDef, ObserverSettings, type Scalar } from '@auto-adv/schema';
+import {
+  DEFAULT_EXPRESSIONS,
+  type ExpressionDef,
+  type GenesisStepId,
+  type MoodDef,
+  ObserverSettings,
+  type Scalar,
+  StorySettings,
+} from '@auto-adv/schema';
 import type {
   ObserverChunk,
   ObserverStatus,
+  OffscreenRecord,
+  OffscreenView,
   PathEvent,
   PlayBrief,
   PlayChunk,
@@ -37,7 +47,27 @@ import { extraCharacter, extraPrompt, extrasOf, extraSpec } from './extras.ts';
 import { PlayDb, type PlaythroughRow, type StoredUsage } from './db.ts';
 import { runBeat } from './observer/beat.ts';
 import { memoryPrompt, memorySpec } from './observer/prompts.ts';
-import { ObserverService } from './observer/runner.ts';
+import { ObserverService, overBudget } from './observer/runner.ts';
+import {
+  beatsOf,
+  experiencesBetween,
+  foldOffscreen,
+  judgeOffscreen,
+  meanwhileInfo,
+  meanwhileMessages,
+  meanwhileSection,
+  meanwhileSegments,
+  type OffscreenFold,
+  offscreenDue,
+  offscreenEnabled,
+  offscreenPrompt,
+  offscreenSpec,
+  offscreenView,
+  pickMeanwhile,
+  pickOffscreen,
+  recordsOnPath,
+  returningSection,
+} from './offscreen.ts';
 import { parseScript, ScriptStream, type ScriptOptions } from './script.ts';
 import { foldState, plotProgress } from './state.ts';
 import { initialValues } from '../plot/vars.ts';
@@ -127,7 +157,7 @@ function controlledOf(pt: PlaythroughRow): string | null {
 
 /** 观察模式的进度推送转成自由对话的进度（重抽观察模式的一拍时用）。 */
 function toPlayChunk(c: ObserverChunk): PlayChunk | null {
-  if (c.type === 'seg') return c;
+  if (c.type === 'seg' || c.type === 'restart') return c;
   if (c.type !== 'phase') return null;
   if (c.phase === 'memory') return { type: 'phase', phase: 'memory' };
   return { type: 'phase', phase: c.phase === 'arc' || c.phase === 'director' ? 'thinking' : 'writing' };
@@ -161,6 +191,8 @@ export class PlayService {
   /** 世界的内容被游玩改了（临时人物升级成了正式角色）：素材管线重算清单。 */
   onWorldChanged: ((worldId: string) => void) | null = null;
   private readonly extraJobs = new Map<string, Promise<void>>();
+  /** 后台的离屏推演（25.3），每个周目同时只有一个。 */
+  private readonly offscreenJobs = new Map<string, Promise<void>>();
   /** 改世界内容串行（不同周目可能同时升级同一个临时人物）。 */
   private readonly worldWrites = new Map<string, SerialQueue>();
 
@@ -236,7 +268,9 @@ export class PlayService {
   async closeWorld(worldId: string): Promise<void> {
     await this.observer.haltWorld(worldId);
     await Promise.all(
-      [...this.memoryJobs.entries()].filter(([k]) => k.startsWith(`${worldId}/`)).map(([, p]) => p.catch(() => {})),
+      [...this.memoryJobs.entries(), ...this.offscreenJobs.entries()]
+        .filter(([k]) => k.startsWith(`${worldId}/`))
+        .map(([, p]) => p.catch(() => {})),
     );
     this.dbs.get(worldId)?.close();
     this.dbs.delete(worldId);
@@ -250,10 +284,11 @@ export class PlayService {
     this.dbs.clear();
   }
 
-  /** 等待后台的记忆整理和临时人物升级完成（测试用）。 */
+  /** 等待后台的记忆整理、临时人物升级和离屏推演完成（测试用）。 */
   async flush(ref: PlayRef): Promise<void> {
     await this.memoryJobs.get(this.key(ref));
     await this.extraJobs.get(this.key(ref));
+    await this.offscreenJobs.get(this.key(ref));
   }
 
   // ───────────── 周目 ─────────────
@@ -480,6 +515,7 @@ export class PlayService {
         cg: await this.cgRules(ref.worldId),
         onPlanned: (b) => this.onBeatPlanned?.(ref.worldId, b),
         extras: (await this.extrasRules(ref.worldId)).silhouette,
+        offscreen: this.offscreenFold(world, db, pt, events),
         playthroughId: pt.id,
         path: events,
         request: r.ai,
@@ -496,6 +532,7 @@ export class PlayService {
       session.commit(pt.id, out.draft, out.unlocks);
       this.scheduleMemory(ref);
       this.scheduleExtras(ref);
+      this.scheduleOffscreen(ref);
     }
     return this.view(ref);
   }
@@ -541,6 +578,7 @@ export class PlayService {
       plot: plotProgress(foldState(world, events)),
       observer: pt.mode === 'observer' ? this.status(ref) : null,
       adv: pt.mode === 'adv' ? advView(world, events, db.listUnlocks(), { ai: await this.gateway.configured('director') }) : null,
+      offscreen: this.worldView(world, db, pt, events),
     };
     try {
       this.onView?.(ref.worldId, view);
@@ -548,6 +586,47 @@ export class PlayService {
       console.error('[engine] onView 出错：', err);
     }
     return view;
+  }
+
+  /** 当前路径上的离屏推演记录（命令行的报告和全文记录用，含驳回的部分）。 */
+  offscreenRecords(ref: PlayRef): OffscreenRecord[] {
+    const db = this.db(ref.worldId);
+    const pt = db.getPlaythrough(ref.playthroughId);
+    return recordsOnPath(db.path(pt.id, pt.headId), db.offscreenOn(pt.id, db.path(pt.id, pt.headId).map((e) => e.id)));
+  }
+
+  /** 「世界动态」（25.3）：界面单独取，观察模式读到哪算到哪。 */
+  async worldDynamics(ref: PlayRef): Promise<OffscreenView | null> {
+    const world = await this.store.load(ref.worldId);
+    const db = this.db(ref.worldId);
+    const pt = db.getPlaythrough(ref.playthroughId);
+    return this.worldView(world, db, pt, db.path(pt.id, pt.headId));
+  }
+
+  /**
+   * 「世界动态」（25.3）：观察模式只算到观众读到的位置（没看到的不剧透）；剧情 ADV 要在设置里打开才有；
+   * 自由对话没有侧栏。没开离屏模拟的玩法也没有。
+   */
+  private worldView(world: WorldData, db: PlayDb, pt: PlaythroughRow, events: PlayEvent[]): OffscreenView | null {
+    if (pt.mode === 'chat' || !offscreenEnabled(world.story, pt.mode)) return null;
+    if (pt.mode === 'adv' && !world.story?.advWorldPanel) return null;
+    let upTo: string | null = null;
+    let path = events;
+    if (pt.mode === 'observer') {
+      const i = events.findIndex((e) => e.id === pt.data.readId);
+      if (i >= 0) {
+        path = events.slice(0, i + 1);
+        upTo = pt.data.readId ?? null;
+      }
+    }
+    const fold = foldOffscreen(path, db.offscreenOn(pt.id, path.map((e) => e.id)));
+    return offscreenView(world, fold, sceneAt(path).presentCharacterIds, upTo);
+  }
+
+  /** 路径上的离屏推演折叠出来的状态；这种玩法没开离屏模拟时为 null。 */
+  private offscreenFold(world: WorldData, db: PlayDb, pt: PlaythroughRow, events: PlayEvent[]): OffscreenFold | null {
+    if (!offscreenEnabled(world.story, pt.mode)) return null;
+    return foldOffscreen(events, db.offscreenOn(pt.id, events.map((e) => e.id)));
   }
 
   private pathEvent(db: PlayDb, pt: string, e: PlayEvent): PathEvent {
@@ -708,19 +787,23 @@ export class PlayService {
       events.map((e) => e.id),
     );
     const from = summary ? events.findIndex((e) => e.id === summary.eventId) + 1 : 0;
+    const fold = this.offscreenFold(world, db, pt, events);
     const messages = buildMessages({
       world,
       protagonist,
       scene,
       memory: summary?.text ?? null,
       history: events.slice(from),
+      offscreen: fold
+        ? [meanwhileSection(world, fold, scene), returningSection(world, fold, scene.presentCharacterIds)].filter(Boolean).join('\n\n')
+        : '',
     });
 
     const opts: ScriptOptions = {
       cast: world.characters.filter((c) => c.id !== protagonist?.id),
       protagonist,
     };
-    const stream = new ScriptStream(opts);
+    let stream = new ScriptStream(opts);
     const h = await this.gateway.forRole('actor', 'play.reply', this.meter(ref));
     emit({ type: 'phase', phase: 'thinking' });
     let writing = false;
@@ -735,6 +818,10 @@ export class PlayService {
             emit({ type: 'phase', phase: 'writing' });
           }
           for (const c of stream.push(delta)) emit({ type: 'seg', ...c });
+        },
+        onRestart: () => {
+          stream = new ScriptStream(opts);
+          emit({ type: 'restart' });
         },
       },
     );
@@ -760,6 +847,7 @@ export class PlayService {
     db.insertEvent(pt.id, ev);
     db.setHead(pt.id, ev.id);
     this.scheduleMemory(ref);
+    this.scheduleOffscreen(ref);
     return ev;
   }
 
@@ -784,6 +872,7 @@ export class PlayService {
         moods: await this.moodTable(ref.worldId),
         cg: await this.cgRules(ref.worldId),
         onPlanned: (b) => this.onBeatPlanned?.(ref.worldId, b),
+        offscreen: this.offscreenFold(world, db, pt, events),
         playthroughId: pt.id,
         path: events,
         summary,
@@ -801,7 +890,63 @@ export class PlayService {
     emit({ type: 'event', event: this.pathEvent(db, pt.id, ev) });
     this.scheduleMemory(ref);
     this.scheduleExtras(ref);
+    this.scheduleOffscreen(ref);
     return ev;
+  }
+
+  /**
+   * 「与此同时」插叙（25.3）：最近一次离屏推演里有标了值得一看的人、离上一段够了拍数，就在两拍之间插一小段
+   * （那个地点的背景、那个人的立绘、旁白两到四句，旁白职责写）。插了返回 true。
+   */
+  private async generateMeanwhile(ref: PlayRef, parentId: string, signal: AbortSignal, emit: ObserverEmit): Promise<boolean> {
+    const db = this.db(ref.worldId);
+    const pt = db.getPlaythrough(ref.playthroughId);
+    const world = await this.store.load(ref.worldId);
+    const story = world.story ?? StorySettings.parse({});
+    if (!story.meanwhile) return false;
+    const events = db.path(pt.id, parentId);
+    const fold = this.offscreenFold(world, db, pt, events);
+    if (!fold) return false;
+    const scene = sceneAt(events);
+    const pick = pickMeanwhile(events, fold, { every: story.meanwhileEvery, present: scene.presentCharacterIds });
+    if (!pick) return false;
+    const me = world.characters.find((c) => c.id === pick.entry.characterId);
+    emit({ type: 'beat-start', parentId });
+    emit({ type: 'phase', phase: 'meanwhile', ...(me ? { name: me.name } : {}) });
+    const h = await this.gateway.forRole('narrator', 'observer.meanwhile', this.meter(ref));
+    let acc = '';
+    const push = () => meanwhileSegments(stripThinking(acc), me).forEach((seg, index) => emit({ type: 'seg', index, seg }));
+    const result = await this.gateway.run(
+      h,
+      { messages: meanwhileMessages(world, pick.record, pick.entry) },
+      {
+        signal,
+        onText: (d) => {
+          acc += d;
+          push();
+        },
+        onRestart: () => {
+          acc = '';
+          emit({ type: 'restart' });
+        },
+      },
+    );
+    signal.throwIfAborted();
+    const segments = meanwhileSegments(stripThinking(result.text), me);
+    if (!segments.length) return false;
+    const ev: PlayEvent = {
+      id: shortId('ev'),
+      parentId,
+      kind: 'meanwhile',
+      createdAt: Date.now(),
+      segments,
+      callId: h.lastCallId(),
+      meanwhile: meanwhileInfo(pick.record, pick.entry),
+    };
+    db.insertEvent(pt.id, ev);
+    db.setHead(pt.id, ev.id);
+    emit({ type: 'event', event: this.pathEvent(db, pt.id, ev) });
+    return true;
   }
 
   /** 后台循环的一拍：先把排队的指令写进树，再接着当前位置生成。 */
@@ -812,7 +957,9 @@ export class PlayService {
         const pt = this.pt(ref);
         if (pt.mode !== 'observer') throw new Error('这个周目不是观察模式');
         this.flushPending(ref);
-        await this.generateBeat(ref, this.pt(ref).headId, signal, emit);
+        const head = this.pt(ref).headId;
+        if (await this.generateMeanwhile(ref, head, signal, emit)) return;
+        await this.generateBeat(ref, head, signal, emit);
       },
       () => emit({ type: 'phase', phase: 'memory' }),
     );
@@ -965,6 +1112,91 @@ export class PlayService {
     this.memoryJobs.set(key, job);
   }
 
+  /** 这一拍之后该推演了就在后台推演一次（不挡着演出，25.3）。 */
+  private scheduleOffscreen(ref: PlayRef): void {
+    const key = this.key(ref);
+    if (this.offscreenJobs.has(key) || this.disposed) return;
+    const job = this.simulateOffscreen(ref)
+      .catch((err) => console.error('[engine] 离屏推演失败：', err))
+      .finally(() => this.offscreenJobs.delete(key));
+    this.offscreenJobs.set(key, job);
+  }
+
+  /**
+   * 离屏推演（25.3）：挑几个不在场的主要角色，「世界推演」职责一次调用写出他们这段时间的经历，
+   * 引擎裁决以后记成挂在当前位置上的一条记录。观察模式超了预算就先不推演。
+   */
+  private async simulateOffscreen(ref: PlayRef): Promise<void> {
+    const db = this.db(ref.worldId);
+    const pt = db.getPlaythrough(ref.playthroughId);
+    const world = await this.store.load(ref.worldId);
+    const story = world.story ?? StorySettings.parse({});
+    if (!offscreenEnabled(story, pt.mode)) return;
+    if (pt.mode === 'observer' && overBudget(settingsOf(pt), usageOf(pt))) return;
+    const events = db.path(pt.id, pt.headId);
+    const head = events.at(-1);
+    if (!head) return;
+    const fold = foldOffscreen(events, db.offscreenOn(pt.id, events.map((e) => e.id)));
+    if (!offscreenDue(events, fold, story)) return;
+    const state = foldState(world, events);
+    const protagonist = protagonistOf(world, pt.protagonistId);
+    const picked = pickOffscreen({
+      world,
+      path: events,
+      fold,
+      scene: state.scene,
+      protagonistId: protagonist?.id ?? null,
+      sceneCast: state.plot?.scene?.cast ?? [],
+      max: story.offscreenMax,
+    });
+    if (!picked.length) return;
+    const summary = db.latestSummary(
+      pt.id,
+      events.map((e) => e.id),
+    );
+    const from = summary ? events.findIndex((e) => e.id === summary.eventId) + 1 : 0;
+    const h = await this.gateway.forRole('simulator', 'play.offscreen', this.meter(ref));
+    const { system, user } = offscreenPrompt({
+      world,
+      picked,
+      protagonist,
+      state,
+      fold,
+      knowledge: summary?.characters ?? {},
+      memory: summary?.text ?? null,
+      recent: events.slice(from).slice(-12),
+      major: story.offscreenMajor,
+    });
+    const { value, callIds } = await generateJson(this.gateway, h, { system, user, spec: offscreenSpec });
+    const judged = judgeOffscreen(value, {
+      world,
+      picked,
+      protagonist,
+      scene: state.scene,
+      beat: fold.beat,
+      major: story.offscreenMajor,
+      reveals: state.reveals,
+    });
+    if (this.disposed) return;
+    const rec: OffscreenRecord = {
+      id: shortId('off'),
+      eventId: head.id,
+      beat: fold.beat,
+      time: state.time,
+      entries: judged.entries,
+      world: judged.world,
+      rejected: judged.rejected,
+      callId: callIds.at(-1) ?? h.lastCallId(),
+      createdAt: Date.now(),
+    };
+    try {
+      db.getPlaythrough(pt.id);
+    } catch {
+      return; // 推演期间周目被删了
+    }
+    db.putOffscreen(pt.id, rec);
+  }
+
   private scheduleExtras(ref: PlayRef): void {
     const key = this.key(ref);
     if (this.extraJobs.has(key)) return;
@@ -1046,7 +1278,10 @@ export class PlayService {
     const characters = { ...(summary?.characters ?? {}) };
     if (pt.mode === 'observer') {
       try {
-        const { system, user } = memoryPrompt(world, protagonist, summary, chunk);
+        // 这段时间里各角色自己的离屏经历写进他自己的记忆（25.3）
+        const fold = this.offscreenFold(world, db, pt, events);
+        const off = fold ? experiencesBetween(fold, beatsOf(events.slice(0, from)), beatsOf(events.slice(0, cut + 1))) : {};
+        const { system, user } = memoryPrompt(world, protagonist, summary, chunk, off);
         const { value } = await generateJson(this.gateway, h, { system, user, spec: memorySpec });
         text = value.summary.trim();
         for (const c of value.characters) {
@@ -1094,7 +1329,7 @@ export class PlayService {
     if (ev.kind === 'player' || ev.kind === 'directive' || ev.kind === 'whisper') {
       if (!text?.trim()) throw new Error('内容不能为空');
       ev.text = text.trim();
-    } else if (ev.kind === 'ai' || ev.kind === 'opening') {
+    } else if (ev.kind === 'ai' || ev.kind === 'opening' || ev.kind === 'meanwhile') {
       let next = segments;
       if (!next && text !== undefined) {
         // 编辑时按文本格式重新解析；名字对不上的保留原名

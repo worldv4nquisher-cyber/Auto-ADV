@@ -6,3 +6,8 @@ packages:
 # electron-winstaller 是 Squirrel 安装器用的，我们用 NSIS，不需要它的构建脚本。
 ignoredBuiltDependencies:
   - electron-winstaller
+
+# 依赖版本至少发布两周以上（@anthropic-ai/sdk 的间接依赖里有刚发布的版本，钉住）
+overrides:
+  standardwebhooks: 1.3.0
+  '@babel/runtime': 7.29.14

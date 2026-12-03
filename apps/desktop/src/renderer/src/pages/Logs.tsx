@@ -136,7 +136,12 @@ export function LogsPage() {
                       {c.worldId ? (worlds[c.worldId] ?? '已删除的世界') : ''}
                     </td>
                     )}
-                    <td className="max-w-48 truncate px-3 font-mono text-xs" title={`${c.endpointName} / ${c.model}`}>
+                    <td className="max-w-48 truncate px-3 font-mono text-xs" title={`${c.endpointName} / ${c.model}${c.fallback ? '（备用模型）' : ''}`}>
+                      {c.fallback && (
+                        <span className="mr-1.5 font-sans text-faint" data-testid="call-fallback">
+                          备用
+                        </span>
+                      )}
                       {c.model}
                     </td>
                     <td className="px-3">
@@ -231,10 +236,12 @@ function CallDetailPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 <StatusBadge status={detail.status} />
                 {detail.httpStatus !== null && <span className="text-muted">HTTP {detail.httpStatus}</span>}
                 {detail.attempt > 1 && <span className="text-muted">第 {detail.attempt} 次尝试</span>}
+                {detail.fallback && <span className="text-muted">主模型失败后换的备用模型</span>}
               </span>
               <span className="text-faint">用量</span>
               <span>
-                输入 {detail.inputTokens}（缓存 {detail.cachedInputTokens}）· 输出 {detail.outputTokens}
+                输入 {detail.inputTokens}（缓存命中 {detail.cachedInputTokens}
+                {detail.cacheWriteTokens > 0 && `，写入缓存 ${detail.cacheWriteTokens}`}）· 输出 {detail.outputTokens}
                 {detail.reasoningTokens > 0 && `（推理 ${detail.reasoningTokens}）`}
                 {detail.estimated && ' · 估算'}
               </span>

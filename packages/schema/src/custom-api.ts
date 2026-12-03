@@ -195,6 +195,40 @@ export const CUSTOM_API_PRESETS: Record<CustomRole, CustomApiPreset[]> = {
       },
     },
     {
+      // Gemini 原生生图（25.2）：只要图片输出时，图片是第一段；改图把参考图放进同一条消息
+      id: 'gemini',
+      label: 'Gemini 原生生图（返回 base64）',
+      api: {
+        request: op({
+          url: '/v1beta/models/{{model}}:generateContent',
+          headers: JSON.stringify({ 'x-goog-api-key': '{{apiKey}}' }),
+          body: JSON.stringify(
+            { contents: [{ parts: [{ text: '{{prompt}}' }] }], generationConfig: { responseModalities: ['IMAGE'] } },
+            null,
+            2,
+          ),
+          resultPath: 'candidates.0.content.parts.0.inlineData.data',
+          encoding: 'base64',
+          errorPath: 'error.message',
+        }),
+        edit: op({
+          url: '/v1beta/models/{{model}}:generateContent',
+          headers: JSON.stringify({ 'x-goog-api-key': '{{apiKey}}' }),
+          body: JSON.stringify(
+            {
+              contents: [{ parts: [{ inlineData: { mimeType: '{{image_mime}}', data: '{{image_base64}}' } }, { text: '{{prompt}}' }] }],
+              generationConfig: { responseModalities: ['IMAGE'] },
+            },
+            null,
+            2,
+          ),
+          resultPath: 'candidates.0.content.parts.0.inlineData.data',
+          encoding: 'base64',
+          errorPath: 'error.message',
+        }),
+      },
+    },
+    {
       id: 'async',
       label: '异步任务（提交后轮询，返回链接）',
       api: {

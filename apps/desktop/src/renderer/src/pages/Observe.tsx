@@ -11,6 +11,7 @@ import type {
 import { foldPlot, type PlotState } from '@auto-adv/engine/progress';
 import type { ObserverSettings } from '@auto-adv/schema';
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { WorldDynamicsCard } from '../components/offscreen.tsx';
 import { EventBlock, Segments, useColorOf } from '../components/story.tsx';
 import { Badge, Button, Card, cx, Field, Input, Markdown, Segmented, Select, Spinner, Textarea, useToast } from '../components/ui.tsx';
 import { perBeatText } from '../components/usage.tsx';
@@ -87,6 +88,7 @@ const PHASE_TEXT: Record<string, string> = {
   writer: '演员们正在演出…',
   narrator: '旁白正在描写…',
   memory: '书记正在整理前情提要…',
+  meanwhile: '另一边，有人正在做自己的事…',
 };
 
 const ACTIVITY_TEXT: Record<ObserverStatus['activity'], string> = {
@@ -172,6 +174,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
       if (c.type === 'status') setStatus(c.status);
       else if (c.type === 'beat-start') setLive({ phase: null, segs: [] });
       else if (c.type === 'phase') setLive((l) => ({ segs: l?.segs ?? [], phase: c.phase, name: c.name }));
+      else if (c.type === 'restart') setLive((l) => (l ? { ...l, segs: [] } : l));
       else if (c.type === 'seg') {
         setLive((l) => {
           const segs = [...(l?.segs ?? [])];
@@ -179,7 +182,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
           return { phase: l?.phase ?? null, name: l?.name, segs };
         });
       } else if (c.type === 'event') {
-        if (c.event.kind === 'ai') setLive(null);
+        if (c.event.kind === 'ai' || c.event.kind === 'meanwhile') setLive(null);
         const v = viewRef.current;
         if (v.path.some((e) => e.id === c.event.id)) return;
         if (v.path.at(-1)?.id === c.event.parentId) setView({ ...v, path: [...v.path, c.event] });
@@ -337,6 +340,10 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
         'send',
         { ...ref, text },
         (c) => {
+          if (c.type === 'restart') {
+            setBusy((b) => (b?.kind === 'send' ? { ...b, segs: [] } : b));
+            return;
+          }
           if (c.type !== 'seg') return;
           setBusy((b) => {
             if (b?.kind !== 'send') return b;
@@ -414,6 +421,8 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
   const seen = view.path.slice(0, baseLen);
   const story = storyAt(world, seen);
   const caughtUp = !busy && shown >= view.path.length;
+  /** 世界动态跟着读到的位置走；新的一拍到了也再取一次（推演是挂在最新一拍上的）。 */
+  const readKey = `${view.path[shown - 1]?.id ?? ''}|${view.path.length}`;
   const isPlaying = playing && (!!status?.running || !caughtUp);
   const lastBeat = [...seen].reverse().find((e) => e.beat);
   const generating = status?.activity === 'generating' || busy?.kind === 'regenerate';
@@ -647,6 +656,7 @@ export function ObservePage({ world, initial, onBack }: { world: WorldDetail; in
           }}
           onTakeover={takeover}
         />
+        <WorldDynamicsCard playRef={ref} world={world} readKey={readKey} />
         <BudgetCard view={view} status={status} />
         <SettingsCard
           settings={settings}

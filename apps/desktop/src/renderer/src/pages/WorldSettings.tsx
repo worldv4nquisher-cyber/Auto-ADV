@@ -6,6 +6,7 @@ import type { WorldDetail } from '@auto-adv/engine/api';
 import type { EditorSettings, FanficLater, GenesisOptions, StorySettingsPatch, WizardStopId } from '@auto-adv/schema';
 import { useState } from 'react';
 import { StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
+import { WorldOffscreenRows } from '../components/offscreen.tsx';
 import { Button, Input, Select, useToast } from '../components/ui.tsx';
 import { engine, errorMessage } from '../lib/engine.ts';
 import { useSettings } from '../lib/settings.tsx';
@@ -191,6 +192,10 @@ export function WorldSettingsDialog({ world, onClose, onSaved }: { world: WorldD
           </div>
         ))}
       </div>
+
+      <div className="mt-5 text-xs font-medium text-muted">剧情：不在场的角色</div>
+      <p className="mt-1 text-xs text-faint">推演不在场的角色在做什么，「与此同时」，剧情 ADV 里的「世界动态」。</p>
+      <WorldOffscreenRows story={story} global={globalStory} onChange={setStory} />
 
       <div className="mt-5 text-xs font-medium text-muted">创世：每一步用的模型和附加要求</div>
       <p className="mt-1 text-xs text-faint">重抽一步、让 AI 写一块、让 AI 加一个的时候用。</p>

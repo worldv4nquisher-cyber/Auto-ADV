@@ -162,6 +162,8 @@ export interface BuildContextParams {
   memory: string | null;
   /** 摘要之后的原始事件，最后一个可能是玩家输入。 */
   history: PlayEvent[];
+  /** 离屏推演（25.3）：不在场的人在哪、在做什么，在场的人不在时做了什么。空字符串不写。 */
+  offscreen?: string;
 }
 
 export function systemPrompt(p: BuildContextParams): string {
@@ -206,6 +208,7 @@ export function systemPrompt(p: BuildContextParams): string {
     }`,
   );
   if (p.memory) parts.push(`# 前情提要\n${p.memory}`);
+  if (p.offscreen) parts.push(p.offscreen);
   return parts.join('\n\n');
 }
 
@@ -214,6 +217,12 @@ export function transcriptOf(world: WorldData, events: PlayEvent[], protagonistN
   return events
     .map((e) => {
       if (e.kind === 'scene' && e.scene) return sceneNote(world, e.scene);
+      // 「与此同时」：观众看到了，主线里的人不知道
+      if (e.kind === 'meanwhile') {
+        const who = world.characters.find((c) => c.id === e.meanwhile?.characterId)?.name ?? '';
+        const body = eventText(e, protagonistName, world);
+        return body ? `［与此同时，${who}那边（主线里的人不知道）］\n${body}` : '';
+      }
       const head = [
         e.beat?.time ? `［时间］${e.beat.time}` : '',
         e.kind === 'ai' && e.scene ? sceneNote(world, e.scene) : '',
@@ -274,6 +283,7 @@ export function buildMessages(p: BuildContextParams): ChatMessage[] {
       messages.push({ role: 'user', content: other ? eventText(e, pName, p.world) : (e.text ?? '') });
     }
     else if (e.kind === 'scene' && e.scene) messages.push({ role: 'user', content: sceneNote(p.world, e.scene) });
+    else if (e.kind === 'meanwhile') continue;
     else if (e.segments?.length) messages.push({ role: 'assistant', content: segmentsToText(e.segments) });
   }
 

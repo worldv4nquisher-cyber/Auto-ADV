@@ -12,3 +12,6 @@ export * from './music.ts';
 export * from './speech.ts';
 export * from './custom.ts';
 export * from './comfyui.ts';
+export * from './text-client.ts';
+export * from './anthropic.ts';
+export * from './gemini.ts';

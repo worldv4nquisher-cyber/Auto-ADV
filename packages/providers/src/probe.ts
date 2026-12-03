@@ -1,5 +1,6 @@
 import type { Capabilities } from '@auto-adv/schema';
-import { type OpenAICompatibleClient, ProviderError } from './openai-compatible.ts';
+import { ProviderError } from './openai-compatible.ts';
+import type { TextClient } from './text-client.ts';
 import type { ParamFix, RequestOptions } from './types.ts';
 
 export interface ProbeOptions {
@@ -41,7 +42,7 @@ function tryParseObject(text: string): Record<string, unknown> | null {
  * 其余各项失败只记为不支持。整个过程大约 5 次很短的调用。
  */
 export async function probeCapabilities(
-  client: OpenAICompatibleClient,
+  client: TextClient,
   model: string,
   options: ProbeOptions = {},
 ): Promise<Capabilities> {
@@ -52,6 +53,8 @@ export async function probeCapabilities(
     signal,
     useMaxCompletionTokens: fixes.has('useMaxCompletionTokens'),
     noTemperature: fixes.has('noTemperature'),
+    noCache: fixes.has('noCache'),
+    noEffort: fixes.has('noEffort'),
   });
   const rethrowAbort = (err: unknown) => {
     if (err instanceof ProviderError && err.aborted) throw err;
@@ -182,6 +185,8 @@ export async function probeCapabilities(
 
   if (fixes.has('useMaxCompletionTokens')) notes.push('该模型要求使用 max_completion_tokens 参数');
   if (fixes.has('noTemperature')) notes.push('该模型不支持自定义 temperature');
+  if (fixes.has('noCache')) notes.push('该服务不认提示词缓存断点');
+  if (fixes.has('noEffort')) notes.push('该模型不认思考强度参数');
 
   return {
     model,
@@ -194,6 +199,8 @@ export async function probeCapabilities(
     tools,
     useMaxCompletionTokens: fixes.has('useMaxCompletionTokens'),
     noTemperature: fixes.has('noTemperature'),
+    noCache: fixes.has('noCache'),
+    noEffort: fixes.has('noEffort'),
     notes,
   };
 }
@@ -205,5 +212,7 @@ export function requestOptionsFor(caps: Capabilities | undefined): RequestOption
     useMaxCompletionTokens: caps.useMaxCompletionTokens,
     noTemperature: caps.noTemperature,
     streamUsage: caps.streamUsage,
+    noCache: caps.noCache,
+    noEffort: caps.noEffort,
   };
 }

@@ -139,12 +139,18 @@ export interface SaveEndpointParams {
   /** 不填表示新建。 */
   id?: string;
   name: string;
+  /** 接口格式（25.2）；不填是 OpenAI 兼容。 */
+  kind?: Endpoint['kind'];
   baseURL: string;
   models: string[];
   defaultModel?: string;
   headers?: Record<string, string>;
   currency: Endpoint['currency'];
   pricing: Endpoint['pricing'];
+  /** Anthropic 格式：打提示词缓存断点；不填保持原样（新建默认开）。 */
+  promptCache?: boolean;
+  /** Gemini 格式：安全过滤；不填保持原样（新建默认都是"不拦"）。 */
+  safety?: Endpoint['safety'];
   /** undefined：保持不变；null：删除；字符串：设置为新值。 */
   apiKey?: string | null;
 }
@@ -364,6 +370,8 @@ export type AssetsControl = 'pause' | 'resume' | 'raiseCap' | 'redrawStale' | 'c
 export interface FetchModelsParams {
   /** 已保存的接入点；和下面的字段同时给时，下面的字段优先（用于编辑中尚未保存的表单）。 */
   endpointId?: string;
+  /** 接口格式；不填用已保存接入点的，再没有就是 OpenAI 兼容。 */
+  kind?: Endpoint['kind'];
   baseURL?: string;
   apiKey?: string;
   headers?: Record<string, string>;
@@ -423,6 +431,10 @@ export interface CallSummary {
   preview: string;
   /** 记在哪个世界名下（20.8）；测试、调试台这类为 null。 */
   worldId: string | null;
+  /** 写入缓存的输入 token（Anthropic 的缓存断点，25.2）。 */
+  cacheWriteTokens: number;
+  /** 主模型失败后换了备用模型（25.2）。 */
+  fallback: boolean;
 }
 
 export interface CallDetail extends CallSummary {
@@ -1106,6 +1118,8 @@ export interface BeatMeta {
   mood?: string;
   /** 导演标的高光时刻（18.6）：素材管线按它画一张 CG（cg/<id>），舞台在这一拍中间那句话上放出来。 */
   cg?: BeatCg;
+  /** 引擎的提醒（不是驳回），下一拍反馈给导演：比如离屏时在很远地方的人突然出现（25.3）。 */
+  notes?: string[];
 }
 
 /** 导演标的一张 CG。id 以 ai_ 开头；cast 是画面里的角色 id。 */
@@ -1186,7 +1200,7 @@ export interface PlotMark {
 export interface PlayEvent {
   id: string;
   parentId: string | null;
-  kind: 'opening' | 'player' | 'ai' | 'scene' | 'directive' | 'whisper' | 'script' | 'choice' | 'check' | 'drift' | 'jump';
+  kind: 'opening' | 'player' | 'ai' | 'scene' | 'directive' | 'whisper' | 'script' | 'choice' | 'check' | 'drift' | 'jump' | 'meanwhile';
   createdAt: number;
   /** player / directive / whisper 的原文。 */
   text?: string;
@@ -1211,6 +1225,94 @@ export interface PlayEvent {
   check?: CheckResult;
   /** drift：剧情 ADV 跑偏时玩家的选择；detour 时 text 是新幕的标题，plot 上记着追加的幕和走向它的出口。 */
   drift?: DriftChoice;
+  /** meanwhile：观察模式两拍之间的「与此同时」插叙（25.3）。不改主线的场景。 */
+  meanwhile?: MeanwhileInfo;
+}
+
+/** 「与此同时」演的是哪次推演里的谁、在哪。 */
+export interface MeanwhileInfo {
+  recordId: string;
+  characterId: string;
+  locationId: string | null;
+}
+
+/** 会找上门的事（25.3）。 */
+export interface OffscreenHook {
+  what: string;
+  /** 演到第几拍以后可以让它发生。 */
+  dueBeat: number;
+  /** 找谁（角色 id，可以是主角）。 */
+  targetId: string | null;
+  /** 在哪里等着（地点 id）。 */
+  locationId: string | null;
+}
+
+/** 一次离屏推演里一个角色的这一段（25.3）。 */
+export interface OffscreenEntry {
+  characterId: string;
+  /** 在哪：地点 id；在路上、不明时为 null，where 是文字。 */
+  locationId: string | null;
+  where: string;
+  /** 这段时间做了什么（一到三句）。 */
+  did: string;
+  mood: string;
+  /** 受伤、生病之类；没有为空。 */
+  condition: string;
+  /** 目标的进展；没有变化为空。 */
+  goal: string;
+  /** 和谁的关系变了一点。 */
+  relations: { characterId: string; change: 'closer' | 'colder'; note: string }[];
+  /** 新知道的事（他在场或者能合理得知的）。 */
+  learned: string[];
+  hook: OffscreenHook | null;
+  /** 值得给观众看（「与此同时」）。 */
+  show: boolean;
+  /** 重大变化（死去、永久离开）：设置里打开了才会留下。 */
+  major?: boolean;
+}
+
+/** 一次离屏推演，挂在路径上的一个事件上（和前情提要一样）：回退、换分支、重抽之后跟着路径走。 */
+export interface OffscreenRecord {
+  id: string;
+  eventId: string;
+  /** 推演时演到了第几拍。 */
+  beat: number;
+  time: string | null;
+  entries: OffscreenEntry[];
+  /** 世界动态：天气、势力的动作、城里的传闻。 */
+  world: string;
+  /** 被引擎驳回的部分和理由（下一次推演时反馈给模型）。 */
+  rejected: string[];
+  callId: string | null;
+  createdAt: number;
+}
+
+/** 一个不在场的角色现在的离屏状态（从路径上的推演折叠出来）。 */
+export interface OffscreenState {
+  characterId: string;
+  locationId: string | null;
+  where: string;
+  did: string;
+  mood: string;
+  condition: string;
+  goal: string;
+  /** 最近一次推演是在第几拍。 */
+  beat: number;
+  /** 还没发生的找上门的事；due 表示到期了，这一拍可以让它发生。 */
+  hook: (OffscreenHook & { due: boolean }) | null;
+  major?: boolean;
+}
+
+/** 界面上的「世界动态」。 */
+export interface OffscreenView {
+  /** 不在场的角色现在在哪、在做什么。 */
+  characters: OffscreenState[];
+  /** 世界动态，新的在后面。 */
+  world: { beat: number; time: string | null; text: string }[];
+  /** 这条路径上推演了几次。 */
+  runs: number;
+  /** 观察模式：只算到观众读到的位置。 */
+  upTo: string | null;
 }
 
 export interface PathEvent extends PlayEvent {
@@ -1375,6 +1477,8 @@ export interface PlayView {
   observer: ObserverStatus | null;
   /** 剧情 ADV 的状态；其他模式为 null。 */
   adv: AdvView | null;
+  /** 世界动态（25.3）：观察模式和打开了「世界动态」的剧情 ADV 才有，其他为 null。 */
+  offscreen: OffscreenView | null;
 }
 
 export interface PlayRef {
@@ -1406,9 +1510,11 @@ export type ObserverChunk =
   | { type: 'status'; status: ObserverStatus }
   /** 开始生成新的一拍（parentId 是它接在哪个事件后面）。 */
   | { type: 'beat-start'; parentId: string }
-  | { type: 'phase'; phase: 'arc' | 'director' | 'narrator' | 'actor' | 'writer' | 'memory'; name?: string }
+  | { type: 'phase'; phase: 'arc' | 'director' | 'narrator' | 'actor' | 'writer' | 'memory' | 'meanwhile'; name?: string }
   /** 正在生成的这一拍第 index 段的最新内容。 */
   | { type: 'seg'; index: number; seg: Segment }
+  /** 主模型写到一半失败，换备用模型从头重写这一拍（25.2）：丢掉已经流出来的段落。 */
+  | { type: 'restart' }
   /** 一拍完成（或有其他事件写进了树，比如导演指令）。 */
   | { type: 'event'; event: PathEvent };
 
@@ -1417,7 +1523,9 @@ export type PlayChunk =
   /** 已保存的玩家输入。 */
   | { type: 'player'; event: PathEvent }
   /** 第 index 段的最新内容（流式更新，同一段会多次出现）。 */
-  | { type: 'seg'; index: number; seg: Segment };
+  | { type: 'seg'; index: number; seg: Segment }
+  /** 主模型写到一半失败，换备用模型从头重写（25.2）：丢掉已经流出来的段落。 */
+  | { type: 'restart' };
 
 export type EngineContract = {
   ping: Unary<void, PingResult>;
@@ -1682,6 +1790,11 @@ export type EngineContract = {
   observerRead: Unary<PlayRef & { eventId: string }, ObserverStatus>;
   /** 订阅实时进度；取消订阅即结束。 */
   observerWatch: Streaming<PlayRef, ObserverChunk, void>;
+  /**
+   * 「世界动态」（25.3）：不在场的角色在哪、在做什么，和世界上发生的事。观察模式只算到观众读到的位置；
+   * 剧情 ADV 要在设置里打开；自由对话和没开离屏模拟的玩法为 null。
+   */
+  worldDynamics: Unary<PlayRef, OffscreenView | null>;
   /** 给导演的指令，下一拍生效。 */
   directive: Unary<PlayRef & { text: string }, PlayView>;
   /** 对某个角色说悄悄话（只有他自己听得到）。 */
