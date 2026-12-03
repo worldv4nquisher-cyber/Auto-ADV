@@ -1612,6 +1612,7 @@ export class Engine {
       observerControl: (p) => this.play.observerControl(p, p.action),
       observerSettings: (p) => this.play.observerSettings(p, p.settings),
       observerRead: (p) => this.play.observerRead(p, p.eventId),
+      worldDynamics: (p) => this.play.worldDynamics(p),
       observerWatch: (p, ctx) =>
         fromCallback<ObserverChunk, void>((emit) => this.play.observerWatch(p, emit, ctx.signal)),
       directive: (p) => this.play.note(p, 'directive', p.text),

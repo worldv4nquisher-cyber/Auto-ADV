@@ -263,6 +263,14 @@ function plotGraph(user: string, sequel: boolean, count: number): string {
   });
 }
 
+/** 合演的写手：刚回到场上的人说一句自己不在场时做的事（25.3）。 */
+function returningLines(system: string): string[] {
+  const at = system.indexOf('# 刚回到场上的人不在场时做了什么');
+  if (at < 0) return [];
+  const block = system.slice(at).split(/\n# /)[0] ?? '';
+  return [...block.matchAll(/^- ([^：\n]+)：([^；\n]+)/gm)].slice(0, 1).map((m) => `【${m[1]}】（压低声音）我这几天没闲着——${(m[2] as string).replace(/（模拟推演 #\d+）/, '')}`);
+}
+
 /** 返回 undefined 表示不是故事相关的请求。 */
 export function storyReply(info: MockRequestInfo): string | undefined {
   const system = info.messages.find((m) => m.role === 'system')?.content ?? '';
@@ -429,6 +437,30 @@ export function storyReply(info: MockRequestInfo): string | undefined {
         speech: '说话慢吞吞的，爱用反问句',
       });
     }
+    case 'offscreen_sim': {
+      // 离屏推演（25.3）：每个人去一个不是主线所在的地点；第一个人标值得一看、带一件找上门的事
+      const names = namesUnder(firstUser, '要推演的角色');
+      const locBlock = firstUser.slice(firstUser.indexOf('# 地点')).split(/\n# /)[0] ?? '';
+      const locations = [...locBlock.matchAll(/^- ([^：\n]+)：/gm)].map((m) => m[1] as string);
+      const here = /主线在「(.+?)」/.exec(firstUser)?.[1];
+      const away = locations.filter((l) => l !== here);
+      return JSON.stringify({
+        characters: names.map((name, i) => ({
+          name,
+          where: away[(info.count + i) % Math.max(1, away.length)] ?? '不明',
+          did: `${name}去码头打听那艘没有名字的船，问到了一个陌生的名字（模拟推演 #${info.count}）`,
+          mood: '心事重重',
+          condition: '',
+          goal: '离真相近了一步',
+          relations: [],
+          learned: ['码头的人说那艘船每逢雾潮就会出现'],
+          hook: i === 0 ? { what: `${name}托人送来一张字条，约人在灯塔下见面`, inBeats: 2, target: '', place: '' } : null,
+          major: false,
+          show: i === 0,
+        })),
+        world: `雾越来越浓，港务局贴出告示：今晚禁止出海（模拟 #${info.count}）。`,
+      });
+    }
     case 'story_memory': {
       const names = [...firstUser.slice(0, firstUser.indexOf('# 之前的前情提要')).matchAll(/^- (\S+)/gm)].map((m) => m[1]);
       return JSON.stringify({
@@ -559,6 +591,13 @@ export function storyReply(info: MockRequestInfo): string | undefined {
     return `前情提要：主角回到雾港，与在场的人谈起了灯塔。（模拟摘要 #${info.count}）`;
   }
 
+  // 「与此同时」插叙（25.3）：旁白两句，中间那个人自言自语一句
+  if (system.includes('写一小段「与此同时」')) {
+    const who = /［人物］\n- ([^\s（：\n]+)/.exec(lastUser)?.[1] ?? '林夕';
+    const where = /［地点］([^：\n]+)/.exec(lastUser)?.[1] ?? '雾里';
+    return [`与此同时，${where}。${who}独自站在潮湿的石阶上，手里攥着一张折了又折的纸条。`, `${who}：……再等一晚就好。`, '远处的灯塔闪了一下，又暗了下去。'].join('\n');
+  }
+
   // 观察模式：合并模式的编剧（一次写出整拍）。每拍大约两次请求，按拍数轮换素材
   if (system.includes('演员兼旁白') && system.includes('没有玩家')) {
     const present = namesUnder(system, '在场角色');
@@ -569,6 +608,7 @@ export function storyReply(info: MockRequestInfo): string | undefined {
       pick(NARRATION, n),
       `【${a}】（${pick(ACTIONS, n)}）${pick(LINES, n)}`,
       `【${b}】（${pick(ACTIONS, n + 3)}）${pick(LINES, n + 5)}`,
+      ...returningLines(system),
     ].join('\n');
   }
 
@@ -597,6 +637,9 @@ export function storyReply(info: MockRequestInfo): string | undefined {
   }
   const actor = /^你是演员，在一部互动故事里扮演「(.+?)」/.exec(system)?.[1];
   if (actor) {
+    // 刚回到场上：说一句自己不在场时做的事（25.3）
+    const off = /# 你不在场时做的事[^\n]*\n- ([^\n]+)/.exec(system)?.[1];
+    if (off) return `（${pick(ACTIONS, info.count)}）我这几天没闲着——${off.replace(/（模拟推演 #\d+）/, '')}`;
     return `（${pick(ACTIONS, info.count)}）${pick(LINES, info.count)}`;
   }
 

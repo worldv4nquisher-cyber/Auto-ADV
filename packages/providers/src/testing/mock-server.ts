@@ -7,6 +7,7 @@ import { decodePng, encodeRgbaPng } from '../png.ts';
 import { colorOf, mockImage, mockSprite } from './png.ts';
 
 export type { MockRequestInfo } from './mock-story.ts';
+export { storyReply } from './mock-story.ts';
 export { colorOf, encodePng, mockImage, mockSprite } from './png.ts';
 
 /**
@@ -287,8 +288,10 @@ export async function startMockServer(options: MockServerOptions = {}): Promise<
       reasoning = '';
     }
     const blocked = !!opts.blockIf && lastUser.includes(opts.blockIf);
-    // 拦下的请求不占模拟剧情的计数：测拒答时不打乱后面按计数轮换的剧情（导演的时间、换地点、CG 等）
-    if (blocked) chatCount--;
+    // 拦下的请求、离屏推演和「与此同时」插叙（25.3）不占模拟剧情的计数：
+    // 不打乱后面按计数轮换的剧情（导演的时间、换地点、CG 等），后台推演和主线谁先谁后也不影响
+    const system = messages.find((m) => m.role === 'system')?.content ?? '';
+    if (blocked || info.schemaName === 'offscreen_sim' || String(system).includes('写一小段「与此同时」')) chatCount--;
     const promptTokens = messages.reduce((n, m) => n + [...String(m.content)].length, 0);
     return { text, reasoning, toolCall, blocked, promptTokens };
   };

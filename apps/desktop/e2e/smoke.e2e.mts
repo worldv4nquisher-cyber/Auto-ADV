@@ -43,7 +43,8 @@ import path from 'node:path';
 import { CardData, parseLorebookJson, readPngCard, writePngCard } from '@auto-adv/compat';
 import { ZipReader, ZipWriter } from '@auto-adv/engine/zip';
 import { decodePng } from '@auto-adv/providers';
-import { encodePng, mockMusic, startMockServer } from '@auto-adv/providers/testing';
+import { encodePng, mockMusic, startMockServer, storyReply } from '@auto-adv/providers/testing';
+import { StorySettings } from '@auto-adv/schema';
 import { _electron as electron, type Page } from 'playwright-core';
 
 const appDir = path.resolve(import.meta.dirname, '..');
@@ -98,7 +99,25 @@ async function until(cond: () => boolean, what: string, timeout = 20_000) {
 }
 
 const dataDir = await mkdtemp(path.join(os.tmpdir(), 'auto-adv-e2e-'));
-const server = await startMockServer({ apiKey: API_KEY, chunkDelayMs: 15, reasoning: '先想一下场景和人物。', blockIf: '【拒答测试】' });
+/**
+ * 离屏模拟（25.3）那一段用：导演前 keep 拍照常让这个角色在场，之后把他从在场名单里拿掉，好让世界推演有人可推。
+ * 平时为 null，模拟服务照常回复。
+ */
+let offscreenDrop: { name: string; keep: number; calls: number } | null = null;
+const server = await startMockServer({
+  apiKey: API_KEY,
+  chunkDelayMs: 15,
+  reasoning: '先想一下场景和人物。',
+  blockIf: '【拒答测试】',
+  reply: (_last, info) => {
+    const drop = offscreenDrop;
+    if (!drop || info.schemaName !== 'director_plan') return undefined;
+    const plan = JSON.parse(storyReply(info) ?? '{}') as { present?: string[] };
+    const present = (plan.present ?? []).filter((n) => n !== drop.name);
+    plan.present = ++drop.calls <= drop.keep ? [...present, drop.name] : present;
+    return JSON.stringify(plan);
+  },
+});
 /** 第二个模拟服务，用 Anthropic 格式接，当备用模型（25.2）。 */
 const backupServer = await startMockServer({ apiKey: API_KEY, chunkDelayMs: 5 });
 const packaged = process.env.E2E_APP_PATH;
@@ -120,10 +139,16 @@ const app = await electron.launch({
 
 /** 出错时截图、打出页面上的提示用。 */
 let currentPage: Page | null = null;
+const pageErrors: string[] = [];
 
 try {
   const page = await app.firstWindow();
   currentPage = page;
+  // 界面里的报错（React 渲染出错、没接住的异常）：失败时打出来
+  page.on('console', (m) => {
+    if (m.type() === 'error') pageErrors.push(m.text().slice(0, 500));
+  });
+  page.on('pageerror', (e) => pageErrors.push(`${e.name}: ${e.message}`.slice(0, 500)));
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.waitForSelector('text=引擎 v');
   step('应用启动，引擎已连接');
@@ -1854,7 +1879,7 @@ try {
   await page.waitForSelector('text=已保存剧情设置');
   const savedSettings = JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { compat: { creator: string }; story: { loreScanDepth: number; loreRecursion: boolean } };
   assert.equal(savedSettings.compat.creator, '测试者');
-  assert.deepEqual(savedSettings.story, { loreScanDepth: 6, loreRecursion: true, proseSamples: 2, speechExamples: 5 });
+  assert.deepEqual(savedSettings.story, { ...StorySettings.parse({}), loreScanDepth: 6, loreRecursion: true });
   step('设置里的「角色卡」（作者名）和「剧情」（往回看 6 条、递归触发）');
 
   // 一张 PNG 角色卡（带图、内嵌世界书、两句开场白）和一本单独的世界书
@@ -2659,6 +2684,90 @@ try {
   }
   step('导出同人世界：多一项「原作摘录」，不带时原文的台词例句和文风例段去掉');
 
+  // ───────────── M7 第 2 步：离屏世界模拟（25.3） ─────────────
+
+  // 设置：世界推演没配时跟着书记（书记也没配就用默认）；每 2 拍推演一次，「与此同时」最多每 2 拍一次
+  await page.click('[data-nav="settings"]');
+  await page.click('button:has-text("职责路由")');
+  await page.waitForSelector('[data-testid="role-row-simulator"] >> text=世界推演');
+  assert.match((await page.textContent('[data-testid="role-inherit-simulator"]')) ?? '', /^用(默认|书记)$/);
+  await page.click('[data-testid="tab-story"]');
+  await page.waitForSelector('[data-testid="story-off-modes"]');
+  assert.equal(await page.isChecked('[data-testid="story-off-observer"]'), true);
+  assert.equal(await page.isChecked('[data-testid="story-off-adv"]'), true);
+  assert.equal(await page.isChecked('[data-testid="story-off-chat"]'), false);
+  assert.equal(await page.isChecked('[data-testid="story-adv-world"]'), false);
+  await page.fill('[data-testid="story-off-every"]', '2');
+  await page.fill('[data-testid="story-meanwhile-every"]', '2');
+  await shot(page, '100-offscreen-settings');
+  await page.click('[data-testid="story-settings-save"]');
+  await page.waitForSelector('text=已保存剧情设置');
+  {
+    const story = (JSON.parse(await readFile(path.join(dataDir, 'settings.json'), 'utf8')) as { story: StorySettings }).story;
+    assert.equal(story.offscreenEvery, 2);
+    assert.equal(story.meanwhileEvery, 2);
+    assert.equal(story.loreScanDepth, 6, '别的剧情设置不变');
+  }
+  step('设置里的「不在场的角色」：每 2 拍推演一次，「与此同时」最多每 2 拍一次；世界推演没配时跟着书记');
+
+  // 观察模式：林夕演了两拍以后离场，世界推演写下她在做什么；文本里插进「与此同时」，侧栏的世界动态里有她
+  offscreenDrop = { name: '林夕', keep: 2, calls: 0 };
+  await page.click('[data-nav="home"]');
+  await page.click('[data-testid="world-card"] >> text=雾港谜灯');
+  await page.click('[data-testid="start-play"]');
+  await page.click('[data-testid="mode-observer"]');
+  await page.click('[data-testid="start-confirm"]');
+  await page.waitForSelector('[data-testid="observe-stopped"]');
+  await page.selectOption('[data-testid="observe-speed"]', '0');
+  await page.click('[data-testid="observe-play"]');
+  await page.click('[data-testid="observe-view-text"]');
+  await page.waitForSelector('[data-testid="play-event"][data-kind="meanwhile"]', { timeout: 120_000 });
+  assert.match((await page.textContent('[data-testid="meanwhile-label"] >> nth=0')) ?? '', /^与此同时 · /);
+  await page.waitForSelector('[data-testid="observe-world"] [data-testid="world-dynamics-character"] >> text=林夕', { timeout: 30_000 });
+  await page.waitForSelector('[data-testid="observe-world"] [data-testid="world-dynamics-world"] >> text=雾越来越浓');
+  await page.click('[data-testid="observe-toggle"]');
+  await page.waitForSelector('[data-testid="observe-status"][data-activity="idle"]', { timeout: 30_000 });
+  await shot(page, '101-offscreen-observer');
+  // 舞台看法：「与此同时」单独一幕，回想里标着
+  await page.click('[data-testid="observe-view-stage"]');
+  await page.waitForSelector('[data-testid="observe-stage"]');
+  // 停在标题卡上时工具条被盖着：用快捷键开回想
+  await page.keyboard.press('PageUp');
+  await page.waitForSelector('[data-testid="observe-backlog-note"] >> text=与此同时');
+  await page.click('[data-testid="observe-panel-close"]');
+  step('观察模式：林夕离场以后世界推演写下她在做什么；文本里插了「与此同时」，舞台的回想里标着；侧栏「世界动态」里有她');
+
+  // 这个世界另设：剧情 ADV 里能看世界动态；打开先提醒会剧透
+  await page.click('button:has-text("‹ 雾港谜灯")');
+  await page.click('[data-testid="open-world-settings"]');
+  await page.waitForSelector('[data-testid="world-settings"]');
+  await page.selectOption('[data-testid="world-story-adv-world"]', 'true');
+  await page.fill('[data-testid="world-story-off-max"]', '2');
+  await page.click('[data-testid="world-settings-save"]');
+  await page.waitForSelector('text=已保存这个世界的设置');
+  {
+    // 叫「雾港谜灯」的世界不止一个：找另设了的那个
+    const stories: unknown[] = [];
+    for (const d of await readdir(path.join(dataDir, 'worlds'))) {
+      const w = JSON.parse(await readFile(path.join(dataDir, 'worlds', d, 'world.json'), 'utf8')) as { title: string; story?: unknown };
+      if (w.title === '雾港谜灯' && w.story) stories.push(w.story);
+    }
+    assert.deepEqual(stories, [{ advWorldPanel: true, offscreenMax: 2 }]);
+  }
+  await page.click('[data-testid="start-play"]');
+  await page.click('[data-testid="mode-adv"]');
+  await page.click('[data-testid="start-confirm"]');
+  await page.waitForSelector('[data-testid="adv-stage"]');
+  await advUntil(page, 'menu');
+  await page.click('[data-testid="adv-world"]');
+  await page.waitForSelector('[data-testid="adv-world-spoiler"]');
+  await page.click('[data-testid="adv-world-spoiler-ok"]');
+  await page.waitForSelector('[data-testid="adv-world-panel"] [data-testid^="world-dynamics"]');
+  await shot(page, '102-offscreen-adv');
+  await page.click('[data-testid="adv-panel-close"]');
+  offscreenDrop = null;
+  step('这个世界另设剧情 ADV 能看「世界动态」：第一次打开先提醒会剧透');
+
   console.log('✓ 端到端冒烟测试通过');
 } catch (err) {
   // 失败时留下现场：页面上的提示（错误提示里常常就是原因）和一张截图（CI 里设置 E2E_FAIL_DIR，失败时上传）
@@ -2666,6 +2775,9 @@ try {
   if (page) {
     const toasts = await page.$$eval('[data-toast]', (els) => els.map((e) => `[${e.getAttribute('data-toast')}] ${e.textContent}`)).catch(() => []);
     if (toasts.length) console.error(`页面上的提示：\n${toasts.join('\n')}`);
+    if (pageErrors.length) console.error(`界面里的报错（最后 10 条）：\n${pageErrors.slice(-10).join('\n')}`);
+    const body = await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => '');
+    if (body) console.error(`页面上的文字：\n${body}`);
     const dir = process.env.E2E_FAIL_DIR ?? shotsDir;
     if (dir) {
       await mkdir(dir, { recursive: true }).catch(() => {});

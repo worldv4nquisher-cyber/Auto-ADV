@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ObserverSettings, PlayMode } from '@auto-adv/schema';
-import type { PlayEvent, PlayUsage, SaveInfo } from '../api.ts';
+import type { OffscreenRecord, PlayEvent, PlayUsage, SaveInfo } from '../api.ts';
 
 /** 存下来的周目用量。 */
 export type StoredUsage = Omit<PlayUsage, 'perBeat'> & {
@@ -56,7 +56,7 @@ interface EventRow {
 
 type EventData = Pick<
   PlayEvent,
-  'text' | 'segments' | 'scene' | 'edited' | 'characterId' | 'beat' | 'plot' | 'stage' | 'choice' | 'check' | 'drift'
+  'text' | 'segments' | 'scene' | 'edited' | 'characterId' | 'beat' | 'plot' | 'stage' | 'choice' | 'check' | 'drift' | 'meanwhile'
 >;
 
 function toEvent(r: EventRow): PlayEvent {
@@ -76,11 +76,12 @@ function dataOf(e: PlayEvent): string {
   if (e.choice !== undefined) d.choice = e.choice;
   if (e.check !== undefined) d.check = e.check;
   if (e.drift !== undefined) d.drift = e.drift;
+  if (e.meanwhile !== undefined) d.meanwhile = e.meanwhile;
   if (e.edited) d.edited = true;
   return JSON.stringify(d);
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** 跨周目解锁的东西：结局、CG、走过的幕（16.8）。 */
 export type UnlockKind = 'ending' | 'cg' | 'scene';
@@ -171,7 +172,21 @@ export class PlayDb {
       // 存档的附加信息：剧情 ADV 舞台播到哪一步、缩略图
       const cols = this.db.prepare('PRAGMA table_info(saves)').all() as { name: string }[];
       if (!cols.some((c) => c.name === 'data')) this.db.exec(`ALTER TABLE saves ADD COLUMN data TEXT NOT NULL DEFAULT '{}';`);
-      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+      this.db.exec('PRAGMA user_version = 4;');
+    }
+    if ((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 5) {
+      // 离屏推演（25.3）：和摘要一样挂在路径上的事件上
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS offscreen (
+          id TEXT PRIMARY KEY,
+          pt TEXT NOT NULL REFERENCES playthroughs(id) ON DELETE CASCADE,
+          event_id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS offscreen_event ON offscreen (pt, event_id);
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
     }
   }
 
@@ -333,6 +348,7 @@ export class PlayDb {
         const batch = removed.slice(i, i + 500);
         const q = batch.map(() => '?').join(',');
         this.db.prepare(`DELETE FROM summaries WHERE pt = ? AND event_id IN (${q})`).run(pt, ...batch);
+        this.db.prepare(`DELETE FROM offscreen WHERE pt = ? AND event_id IN (${q})`).run(pt, ...batch);
         this.db.prepare(`DELETE FROM saves WHERE pt = ? AND event_id IN (${q})`).run(pt, ...batch);
         this.db.prepare(`DELETE FROM events WHERE pt = ? AND id IN (${q})`).run(pt, ...batch);
       }
@@ -372,6 +388,28 @@ export class PlayDb {
     this.db
       .prepare('INSERT OR REPLACE INTO summaries (event_id, pt, text, covered, chars, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(s.eventId, pt, s.text, s.covered, JSON.stringify(s.characters), Date.now());
+  }
+
+  // ───────────── 离屏推演 ─────────────
+
+  /** 挂在这些事件上的离屏推演（25.3），按时间。 */
+  offscreenOn(pt: string, eventIds: string[]): OffscreenRecord[] {
+    const out: OffscreenRecord[] = [];
+    for (let i = 0; i < eventIds.length; i += 500) {
+      const batch = eventIds.slice(i, i + 500);
+      if (!batch.length) continue;
+      const rows = this.db
+        .prepare(`SELECT data FROM offscreen WHERE pt = ? AND event_id IN (${batch.map(() => '?').join(',')}) ORDER BY created_at, rowid`)
+        .all(pt, ...batch) as { data: string }[];
+      for (const r of rows) out.push(JSON.parse(r.data) as OffscreenRecord);
+    }
+    return out.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  putOffscreen(pt: string, r: OffscreenRecord): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO offscreen (id, pt, event_id, data, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(r.id, pt, r.eventId, JSON.stringify(r), r.createdAt);
   }
 
   // ───────────── 跨周目解锁 ─────────────

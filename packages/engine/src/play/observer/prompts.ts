@@ -120,6 +120,10 @@ export interface DirectorInput {
   warnings: string[];
   card: string | null;
   rejected: string[];
+  /** 上一拍引擎的提醒（不是驳回）。 */
+  notes?: string[];
+  /** 「与此同时」：不在场的人在哪、在做什么（离屏推演，25.3）；空字符串不写。 */
+  offscreen?: string;
   whispers: PlayEvent[];
   /** 情绪表（BGM，18.7）：导演按它报告 mood。不给就不问。 */
   moods?: readonly MoodDef[] | undefined;
@@ -145,6 +149,7 @@ export function directorPrompt(p: DirectorInput): string {
       : '# 视角\n群像剧：没有固定的主角，轮流聚焦不同的角色，让每个人都有自己的故事线。',
     p.memory ? `# 前情提要\n${p.memory}` : '',
     `# 最近发生的事\n${transcriptOf(world, p.recent, pName) || '（刚刚开场）'}`,
+    p.offscreen ?? '',
     `# 现在\n地点：${location?.name ?? '未指定'}；在场：${present.join('、') || '无'}${state.time ? `；时间：${state.time}` : ''}`,
     moodSection(p.moods),
     cgSection(p.cgLeft ?? 0),
@@ -160,6 +165,7 @@ export function directorPrompt(p: DirectorInput): string {
     parts.push(`# 观众对角色说的悄悄话（只有该角色自己听得到，可能影响他的行动）\n${lines.join('\n')}`);
   }
   if (p.rejected.length) parts.push(`# 上一拍被驳回的安排（请避免）\n${p.rejected.map((r) => `- ${r}`).join('\n')}`);
+  if (p.notes?.length) parts.push(`# 上一拍的提醒\n${p.notes.map((r) => `- ${r}`).join('\n')}`);
   if (p.warnings.length || p.card) {
     parts.push(
       `# 注意\n${p.warnings.map((w) => `- ${w}`).join('\n')}${p.card ? `\n- 这一拍必须用上这张事件卡来打破僵局：「${p.card}」` : ''}`,
@@ -178,6 +184,7 @@ export function writerSystem(
   knowledge: Record<string, string>,
   pName = '主角',
   expressions?: readonly ExpressionDef[],
+  returning = '',
 ) {
   const location = world.locations.find((l) => l.id === state.scene.locationId);
   const present = world.characters.filter((c) => state.scene.presentCharacterIds.includes(c.id));
@@ -206,6 +213,7 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
   if (memory) parts.push(`# 前情提要\n${memory}`);
   const know = world.characters.filter((c) => knowledge[c.id]).map((c) => `- ${c.name}：${knowledge[c.id]}`);
   if (know.length) parts.push(`# 各角色目前知道的事\n${know.join('\n')}`);
+  if (returning) parts.push(returning);
   return parts.join('\n\n');
 }
 
@@ -230,6 +238,7 @@ export function writerMessages(
   instruction: string,
   pName: string,
   expressions?: readonly ExpressionDef[],
+  returning = '',
 ): ChatMessage[] {
   const lore = loreFor(world, recent, pName, state.scene, instruction);
   const user = [
@@ -241,7 +250,7 @@ export function writerMessages(
     .filter(Boolean)
     .join('\n\n');
   return [
-    { role: 'system', content: writerSystem(world, state, memory, knowledge, pName, expressions) },
+    { role: 'system', content: writerSystem(world, state, memory, knowledge, pName, expressions, returning) },
     { role: 'user', content: user },
   ];
 }
@@ -281,6 +290,8 @@ export interface ActorInput {
   whispers: string[];
   /** 别人告诉过他的秘密。 */
   knownSecrets: string[];
+  /** 他这次离开舞台期间自己做的事（离屏推演，25.3）。 */
+  offscreen?: string[];
   expressions?: readonly ExpressionDef[];
 }
 
@@ -302,6 +313,7 @@ ${actorFormat(p.expressions)}
     `# 你认识的人（只知道表面）\n${others.map((c) => `- ${c.name}：${c.summary}`).join('\n')}`,
     p.knownSecrets.length ? `# 别人的秘密（你已经知道了）\n${p.knownSecrets.map((s) => `- ${s}`).join('\n')}` : '',
     p.knowledge ? `# 你记得的事\n${p.knowledge}` : '',
+    p.offscreen?.length ? `# 你不在场时做的事（只有你自己知道，可以自己说出来）\n${p.offscreen.map((x) => `- ${x}`).join('\n')}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -387,8 +399,11 @@ export function memoryPrompt(
   protagonist: Character | null,
   previous: { text: string; characters: Record<string, string> } | null,
   events: PlayEvent[],
+  /** 这段时间里各角色自己的离屏经历（离屏推演，25.3）：角色 id → 几件事。 */
+  offscreen: Record<string, string[]> = {},
 ) {
   const pName = protagonist?.name ?? '主角';
+  const off = world.characters.filter((c) => offscreen[c.id]?.length).map((c) => `- ${c.name}：${offscreen[c.id]?.join('；')}`);
   const prevChars = world.characters
     .filter((c) => previous?.characters[c.id])
     .map((c) => `- ${c.name}：${previous?.characters[c.id]}`);
@@ -405,9 +420,9 @@ ${prevChars.join('\n') || '（无）'}
 
 # 新发生的剧情
 ${transcriptOf(world, events, pName)}
-
+${off.length ? `\n# 这段时间各角色不在场时自己做的事（只有他自己知道）\n${off.join('\n')}\n` : ''}
 请整合成新的记忆：
 - summary：全知视角的前情提要，不超过 800 字。按时间顺序概括关键事件；记下人物关系和态度的变化、做出的承诺、得到的线索和物品、尚未解决的问题；最后一句说明现在所处的地点和状况。
-- characters：每个出场过的角色一条，只写这个角色亲眼看到、亲耳听到或被别人告诉的事，以及他现在对别人的看法和打算，不超过 200 字。角色不在场时发生的事，他不知道。`;
+- characters：每个出场过的角色一条，只写这个角色亲眼看到、亲耳听到或被别人告诉的事，以及他现在对别人的看法和打算，不超过 200 字。角色不在场时发生的事，他不知道；他自己不在场时做的事，写进他自己的这一条。`;
   return { system, user };
 }

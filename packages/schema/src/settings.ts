@@ -119,7 +119,7 @@ export const Endpoint = z.object({
 export type Endpoint = z.infer<typeof Endpoint>;
 
 /** 引擎里的模型职责。见 docs/ARCHITECTURE.md 7.2。 */
-export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'worldgen', 'critic', 'reader'] as const;
+export const ROLE_IDS = ['default', 'director', 'actor', 'narrator', 'archivist', 'simulator', 'worldgen', 'critic', 'reader'] as const;
 export const RoleId = z.enum(ROLE_IDS);
 export type RoleId = z.infer<typeof RoleId>;
 
@@ -129,10 +129,20 @@ export const ROLE_LABELS: Record<RoleId, { name: string; hint: string }> = {
   actor: { name: '演员', hint: '扮演各个角色说话行动，调用最频繁，可用便宜模型' },
   narrator: { name: '旁白', hint: '叙述与舞台指令，需要文笔' },
   archivist: { name: '书记', hint: '写摘要、更新记忆，便宜模型即可' },
+  simulator: { name: '世界推演', hint: '推演不在场的角色在做什么，调用不多，便宜的模型就够；没配用「书记」' },
   worldgen: { name: '创世', hint: '一键生成世界，建议用强模型' },
   critic: { name: '审校', hint: '检查设定矛盾，可关闭' },
   reader: { name: '读原作', hint: '读原作库里的长篇，抽人物、事件和台词；调用次数多，建议用便宜、上下文长的模型' },
 };
+
+/** 没单独配模型时先用哪个职责的（再没有才用「默认」）。 */
+export const ROLE_INHERIT: Partial<Record<RoleId, RoleId>> = { simulator: 'archivist' };
+
+/** 职责实际用的路由：自己的 → 继承的职责的 → 「默认」的。 */
+export function routeOf<T>(roles: Partial<Record<RoleId, T>>, role: RoleId): T | undefined {
+  const parent = ROLE_INHERIT[role];
+  return roles[role] ?? (parent ? roles[parent] : undefined) ?? roles.default;
+}
 
 /** 思考强度（25.2）：auto 不发，用模型自己的默认。 */
 export const Effort = z.enum(['auto', 'low', 'medium', 'high']);
@@ -209,6 +219,24 @@ export const StorySettings = z.object({
   proseSamples: z.number().int().min(0).max(6).default(2),
   /** 每个角色带几句台词例句。 */
   speechExamples: z.number().int().min(0).max(20).default(5),
+  /** 离屏世界模拟（25.3）：哪几种玩法推演不在场的主要角色。 */
+  offscreenObserver: z.boolean().default(true),
+  offscreenAdv: z.boolean().default(true),
+  offscreenChat: z.boolean().default(false),
+  /** 每隔几拍推演一次。 */
+  offscreenEvery: z.number().int().min(1).max(50).default(6),
+  /** 故事时间往前跳（第二天、三天后）时马上推演一次。 */
+  offscreenOnTimeSkip: z.boolean().default(true),
+  /** 每次最多推演几个角色。 */
+  offscreenMax: z.number().int().min(1).max(12).default(4),
+  /** 离屏可以有重大变化：角色死去、永久离开。关着时引擎驳回。 */
+  offscreenMajor: z.boolean().default(false),
+  /** 观察模式在两拍之间插「与此同时」。 */
+  meanwhile: z.boolean().default(true),
+  /** 「与此同时」最多每几拍一次。 */
+  meanwhileEvery: z.number().int().min(1).max(100).default(8),
+  /** 剧情 ADV 里能打开「世界动态」（会剧透）。 */
+  advWorldPanel: z.boolean().default(false),
 });
 export type StorySettings = z.infer<typeof StorySettings>;
 export const StorySettingsPatch = StorySettings.partial();

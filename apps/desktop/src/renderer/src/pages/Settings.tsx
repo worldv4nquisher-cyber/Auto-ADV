@@ -29,6 +29,7 @@ import {
   type MediaRoleId,
   type MediaRoute,
   ROLE_DEFAULT_EFFORT,
+  ROLE_INHERIT,
   ROLE_IDS,
   ROLE_LABELS,
   type RoleId,
@@ -43,6 +44,7 @@ import {
 } from '@auto-adv/schema';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { defaultOptions, GENESIS_MODE_NAMES, GenesisOptionsForm, isBlankOptions, StepExtrasTable, StopsPicker } from '../components/genesis.tsx';
+import { OffscreenSettingsRows } from '../components/offscreen.tsx';
 import { PresetsSettings } from '../components/presets.tsx';
 import { Badge, Button, Card, cx, Empty, Field, Input, PageHeader, Select, Spinner, Tabs, Textarea, Toggle, useToast } from '../components/ui.tsx';
 import { engine, errorMessage, isAborted } from '../lib/engine.ts';
@@ -1577,6 +1579,7 @@ function StorySettingsTab() {
             句
           </div>
         </div>
+        <OffscreenSettingsRows draft={draft} onChange={setDraft} />
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="ghost" onClick={() => setDraft(STORY_DEFAULTS)} disabled={JSON.stringify(draft) === JSON.stringify(STORY_DEFAULTS)}>
             恢复默认
@@ -2007,6 +2010,12 @@ function CompatSettingsTab() {
   );
 }
 
+/** 没配的职责用谁的模型：有上一级（世界推演 → 书记）且上一级配了就用它的，否则用默认。 */
+function inheritText(role: RoleId, roles: Partial<Record<RoleId, RoleRoute>> | undefined): string {
+  const parent = ROLE_INHERIT[role];
+  return parent && roles?.[parent] ? `用${ROLE_LABELS[parent].name}` : '用默认';
+}
+
 function RoleRow({ role }: { role: RoleId }) {
   const { settings, refresh } = useSettings();
   const toast = useToast();
@@ -2094,7 +2103,11 @@ function RoleRow({ role }: { role: RoleId }) {
         <div className="w-44 shrink-0">
           <div className="flex items-center gap-2 text-sm font-medium">
             {label.name}
-            {!current && role !== 'default' && <span className="text-xs font-normal text-faint">用默认</span>}
+            {!current && role !== 'default' && (
+              <span className="text-xs font-normal text-faint" data-testid={`role-inherit-${role}`}>
+                {inheritText(role, settings?.roles)}
+              </span>
+            )}
           </div>
           <div className="mt-0.5 text-xs leading-snug text-muted">{label.hint}</div>
           {fbName && !more && (

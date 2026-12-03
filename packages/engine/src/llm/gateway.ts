@@ -44,6 +44,7 @@ import {
   ROLE_LABELS,
   type RoleId,
   type RoleRoute,
+  routeOf,
 } from '@auto-adv/schema';
 import type { ChatTarget } from '../api.ts';
 import type { CallLog } from '../call-log.ts';
@@ -180,14 +181,14 @@ export class ModelGateway {
   /** 这个职责（或「默认」）有没有指定模型，接入点还在不在。 */
   async configured(role: RoleId): Promise<boolean> {
     const s = await this.o.settings.get();
-    const route = s.roles[role] ?? s.roles.default;
+    const route = routeOf(s.roles, role);
     return !!route && s.endpoints.some((e) => e.id === route.endpointId);
   }
 
-  /** 按职责取模型；该职责没配置时用「默认」。 */
+  /** 按职责取模型；该职责没配置时用它继承的职责的（世界推演 → 书记），再没有用「默认」。 */
   async forRole(role: RoleId, tag: string | null = null, meter?: Meter): Promise<ModelHandle> {
     const s = await this.o.settings.get();
-    const route = s.roles[role] ?? s.roles.default;
+    const route = routeOf(s.roles, role);
     if (!route) {
       throw new Error(`还没有给「${ROLE_LABELS[role].name}」或「默认」职责指定模型，请到 设置 → 职责路由 配置`);
     }

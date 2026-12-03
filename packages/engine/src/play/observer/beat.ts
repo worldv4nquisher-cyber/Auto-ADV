@@ -15,6 +15,7 @@ import { eventText, sceneAt, transcriptOf } from '../context.ts';
 import type { SummaryRow } from '../db.ts';
 import { parseScript, ScriptStream } from '../script.ts';
 import { checkInstruction, sceneBrief } from '../plotprompt.ts';
+import { arrivalNotes, experiencesOf, meanwhileSection, type OffscreenFold, returningSection } from '../offscreen.ts';
 import { foldState, type StoryState } from '../state.ts';
 import {
   actorMessages,
@@ -50,6 +51,8 @@ export interface BeatInput {
   cg?: CgRules | null;
   /** 导演安排好这一拍（还没演出）时调用：素材管线马上开始画 CG 和时段背景。 */
   onPlanned?: (b: PlannedBeat) => void;
+  /** 路径上的离屏推演（25.3）；没开离屏模拟时不给。 */
+  offscreen?: OffscreenFold | null;
 }
 
 /** 导演最多看最近这么多条原文（更早的靠前情提要）。 */
@@ -119,6 +122,11 @@ function witnessedBy(path: PlayEvent[], characterId: string): PlayEvent[] {
     if (e.scene) scene = e.scene;
     if (e.kind === 'directive') continue;
     if (e.kind === 'whisper') continue;
+    // 「与此同时」只有他自己经历了
+    if (e.kind === 'meanwhile') {
+      if (e.meanwhile?.characterId === characterId) out.push(e);
+      continue;
+    }
     if (scene.presentCharacterIds.includes(characterId) || (e.kind === 'player' && e.characterId === characterId)) out.push(e);
   }
   return out;
@@ -204,6 +212,8 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
       warnings,
       card,
       rejected: lastBeat?.beat?.rejected ?? [],
+      notes: lastBeat?.beat?.notes ?? [],
+      offscreen: p.offscreen ? meanwhileSection(world, p.offscreen, state.scene) : '',
       whispers,
       ...(p.moods ? { moods: p.moods } : {}),
       cgLeft: left,
@@ -213,6 +223,8 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
   });
   const v = validatePlan(world, state, plan);
   meta.plan = plan.plan;
+  const notes = p.offscreen ? arrivalNotes(world, p.offscreen, state.scene, v.scene) : [];
+  if (notes.length) meta.notes = notes;
   if (plan.time.trim()) meta.time = plan.time.trim();
   const mood = moodOfPlan(plan.mood, p.moods);
   if (mood) meta.mood = mood;
@@ -257,7 +269,19 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
     let stream = new ScriptStream({ cast: world.characters });
     const result = await gateway.run(
       h,
-      { messages: writerMessages(world, playState, p.summary?.text ?? null, p.summary?.characters ?? {}, recent, instruction, pName, p.expressions) },
+      {
+        messages: writerMessages(
+          world,
+          playState,
+          p.summary?.text ?? null,
+          p.summary?.characters ?? {},
+          recent,
+          instruction,
+          pName,
+          p.expressions,
+          p.offscreen ? returningSection(world, p.offscreen, v.scene.presentCharacterIds) : '',
+        ),
+      },
       {
         signal: p.signal,
         onText: (d) => {
@@ -331,6 +355,7 @@ export async function runBeat(p: BeatInput, parentId: string): Promise<PlayEvent
             intent,
             whispers: whispers.filter((w) => w.characterId === me.id).map((w) => w.text ?? ''),
             knownSecrets: known,
+            offscreen: p.offscreen ? experiencesOf(p.offscreen, me.id, true) : [],
             ...(p.expressions ? { expressions: p.expressions } : {}),
           }),
         },

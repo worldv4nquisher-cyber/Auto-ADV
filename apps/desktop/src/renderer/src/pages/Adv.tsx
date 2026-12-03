@@ -9,7 +9,7 @@
 import type { DriftChoice, PlayChunk, PlayView, SaveInfo, WorldDetail } from '@auto-adv/engine/api';
 import { foldPlot } from '@auto-adv/engine/progress';
 import { buildTimeline, findStep, type StageStep, type StageView, type Timeline } from '@auto-adv/engine/stage';
-import { Dices, EyeOff, FastForward, FolderOpen, History, Play, RefreshCw, Save, Settings2, Volume2, VolumeX } from 'lucide-react';
+import { Dices, EyeOff, FastForward, FolderOpen, Globe, History, Play, RefreshCw, Save, Settings2, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BgmTag, useStageBgm } from '../components/bgm.tsx';
 import { BgImage, CgImage, useBgmRules, useBgUrl, useTimeOfDayRules } from '../lib/assets.tsx';
@@ -30,6 +30,7 @@ import {
   useShake,
   useTyping,
 } from '../components/stage.tsx';
+import { AdvWorldDynamics } from '../components/offscreen.tsx';
 import { coverUrl } from '../components/world-art.tsx';
 import { useAmbientBase } from '../lib/ambient.tsx';
 import { useImmersive } from '../lib/shell.tsx';
@@ -103,7 +104,7 @@ function initialCursor(t: Timeline, pt: string): number {
 }
 
 type Mode = 'normal' | 'auto' | 'skip';
-type Panel = 'backlog' | 'save' | 'load' | 'settings' | 'ending' | null;
+type Panel = 'backlog' | 'world' | 'save' | 'load' | 'settings' | 'ending' | null;
 
 export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initial: PlayView; onBack: () => void }) {
   const toast = useToast();
@@ -444,6 +445,7 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
         <ToolButton icon={voice.muted ? VolumeX : Volume2} label={voice.muted ? '配音已关' : '配音'} testId="adv-voice-toggle" active={!voice.muted} onClick={voice.toggleMute} />
       )}
       {canRegenerate && <ToolButton icon={RefreshCw} label="重抽这一拍" testId="adv-regenerate" onClick={() => void regenerate()} />}
+      {view.offscreen && <ToolButton icon={Globe} label="世界动态" testId="adv-world" onClick={() => setPanel('world')} />}
       <ToolButton icon={Save} label="存档" testId="adv-save" onClick={() => setPanel('save')} />
       <ToolButton icon={FolderOpen} label="读档" testId="adv-load" onClick={() => setPanel('load')} />
       <ToolButton icon={Settings2} label="设置" testId="adv-settings" onClick={() => setPanel('settings')} />
@@ -671,6 +673,11 @@ export function AdvPage({ world, initial, onBack }: { world: WorldDetail; initia
               onRewind={(id) => void rewindTo(id)}
               voice={voice}
             />
+          </Overlay>
+        )}
+        {panel === 'world' && view.offscreen && (
+          <Overlay p="adv" title="世界动态" side onClose={() => setPanel(null)} testId="adv-world-panel">
+            <AdvWorldDynamics playRef={ref} initial={view.offscreen} world={world} />
           </Overlay>
         )}
         {(panel === 'save' || panel === 'load') && (

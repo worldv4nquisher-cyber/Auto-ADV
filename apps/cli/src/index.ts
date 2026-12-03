@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  analyzeOffscreen,
   analyzeRun,
   Engine,
   type SourceIndexView,
@@ -866,6 +867,11 @@ async function observe() {
           ref,
           (c) => {
             if (c.type === 'beat-start') beatStart = Date.now();
+            if (c.type === 'event' && c.event.kind === 'meanwhile') {
+              const who = world.characters.find((x) => x.id === c.event.meanwhile?.characterId)?.name ?? '';
+              console.log(`\n— 与此同时${who ? ` · ${who}` : ''} —`);
+              for (const s of c.event.segments ?? []) console.log(`  ${s.kind === 'line' ? `【${s.name}】` : ''}${s.text}`);
+            }
             if (c.type === 'event' && c.event.kind === 'ai') {
               count++;
               latencies.push(Date.now() - beatStart);
@@ -894,6 +900,8 @@ async function observe() {
 
     const v = await engine.play.view(ref);
     const r = analyzeRun(world, v.path);
+    const records = engine.play.offscreenRecords(ref);
+    const off = analyzeOffscreen(world, v.path, records);
     const u = v.playthrough.usage;
     const calls = engine.calls
       .list(100_000)
@@ -909,7 +917,7 @@ async function observe() {
     }
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
     const out = path.resolve(values.out ?? path.join(dataDir, `observe-${new Date().toISOString().replace(/[:.]/g, '-')}.md`));
-    writeFileSync(out, runTranscript(world, v.path), 'utf8');
+    writeFileSync(out, runTranscript(world, v.path, records), 'utf8');
 
     const rows: [string, string][] = [
       ['拍数', `${r.beats}（目标 ${target}）${stopReason ? `，${stopReason}${lastError ? `：${lastError}` : ''}` : ''}`],
@@ -924,6 +932,10 @@ async function observe() {
       ['场景', `换了 ${r.sceneChanges} 次地点：${r.locations.join('、')}`],
       ['台词', r.speakers.map((s) => `${s.name} ${s.lines}`).join(' · ') || '（无）'],
       ['秘密', `揭开 ${r.reveals} 次；导演被驳回 ${r.rejected} 个动作`],
+      [
+        '离屏',
+        `推演 ${off.runs} 次，写了 ${off.entries} 段，驳回 ${off.rejected} 处；「与此同时」${off.meanwhile} 段；回到场上开口的 ${off.returned} 人次，其中大概提起了不在场时的事 ${off.mentioned} 人次`,
+      ],
       [
         '用量',
         `${u.calls} 次调用 · 输入 ${u.inputTokens} · 输出 ${u.outputTokens}${

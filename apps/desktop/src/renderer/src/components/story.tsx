@@ -1,7 +1,7 @@
 import type { PathEvent, Segment, WorldDetail } from '@auto-adv/engine/api';
 import { segmentsToText } from '@auto-adv/engine/script';
 import { type ReactNode, useCallback, useState } from 'react';
-import { Button, ConfirmButton, Textarea } from './ui.tsx';
+import { Button, ConfirmButton, cx, Textarea } from './ui.tsx';
 
 /** 故事内容的显示组件（自由对话和观察模式共用）。 */
 
@@ -22,6 +22,13 @@ export function useColorOf(world: WorldDetail | null) {
 }
 
 // ───────────── 事件 ─────────────
+
+/** 「与此同时」插叙的标题：与此同时 · 白鸦（海堤）。主线里的人不知道这一段。 */
+export function meanwhileLabel(e: PathEvent, world: WorldDetail): string {
+  const who = world.characters.find((c) => c.id === e.meanwhile?.characterId)?.name;
+  const where = world.locations.find((l) => l.id === e.meanwhile?.locationId)?.name;
+  return ['与此同时', who && (where ? `${who}（${where}）` : who)].filter(Boolean).join(' · ');
+}
 
 export function Segments({ segs, colorOf }: { segs: Segment[]; colorOf: (id: string | null, name: string) => string | undefined }) {
   return (
@@ -182,8 +189,14 @@ export function EventBlock({
     );
   }
 
+  const meanwhile = e.kind === 'meanwhile' ? meanwhileLabel(e, world) : null;
   return (
-    <div className="group" data-testid="play-event" data-kind={e.kind}>
+    <div className={cx('group', meanwhile && 'panel-dashed rounded-lg px-3 py-2.5')} data-testid="play-event" data-kind={e.kind}>
+      {meanwhile && (
+        <div className="mb-2 text-xs font-medium text-accent-strong" data-testid="meanwhile-label">
+          {meanwhile}
+        </div>
+      )}
       {editing !== null ? (
         <EditBox
           value={editing}
@@ -211,7 +224,7 @@ export function EventBlock({
               回到这里
             </ToolButton>
           )}
-          {e.kind === 'ai' && (
+          {(e.kind === 'ai' || e.kind === 'meanwhile') && (
             <ConfirmButton variant="ghost" onConfirm={() => onDelete?.()} title="删除这条回复和之后的全部内容">
               删除
             </ConfirmButton>

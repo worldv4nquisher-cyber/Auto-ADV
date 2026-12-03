@@ -29,6 +29,7 @@ import { type CgRules, cgLeft, cgOfPlan, cgSection, type PlannedBeat } from './c
 import { speechRule } from './expressions.ts';
 import { moodOfPlan, moodSection } from './moods.ts';
 import { parseScript, ScriptStream } from './script.ts';
+import { arrivalNotes, meanwhileSection, type OffscreenFold, returningSection } from './offscreen.ts';
 import { foldState, type StoryState } from './state.ts';
 
 // ───────────── 导演 ─────────────
@@ -82,6 +83,10 @@ interface AdvPromptInput {
   moods?: readonly MoodDef[] | undefined;
   /** 这一拍还能标几张 CG（18.6）。 */
   cgLeft?: number;
+  /** 「与此同时」（离屏推演，25.3）；空字符串不写。 */
+  offscreen?: string;
+  /** 上一拍引擎的提醒。 */
+  notes?: string[];
 }
 
 function actionText(r: AiRequest, pName: string): string {
@@ -105,9 +110,11 @@ function advDirectorPrompt(p: AdvPromptInput): string {
     `# 视角\n玩家扮演${pName}。`,
     p.memory ? `# 前情提要\n${p.memory}` : '',
     `# 最近发生的事\n${transcriptOf(world, p.recent, pName) || '（刚刚开场）'}`,
+    p.offscreen ?? '',
     `# 现在\n地点：${location?.name ?? '未指定'}；在场：${present.join('、') || '无'}${state.time ? `；时间：${state.time}` : ''}`,
     moodSection(p.moods),
     cgSection(p.cgLeft ?? 0),
+    p.notes?.length ? `# 上一拍的提醒\n${p.notes.map((n) => `- ${n}`).join('\n')}` : '',
   ];
   const act = actionText(p.request, pName);
   if (act) parts.push(`# 玩家这一次的行动\n${act}`);
@@ -126,6 +133,7 @@ function advWriterMessages(
   recent: PlayEvent[],
   instruction: string,
   expressions?: readonly ExpressionDef[],
+  returning = '',
 ): ChatMessage[] {
   const pName = protagonist?.name ?? '主角';
   const location = world.locations.find((l) => l.id === state.scene.locationId);
@@ -149,6 +157,7 @@ ${speechRule(present[0]?.name ?? '角色名', expressions)}
     `# 在场角色\n${present.map((c) => renderCharacter(c, 'full', speechExamplesOf(world))).join('\n\n') || '（无）'}`,
     `# 当前场景\n${location ? renderLocation(location) : '- （未指定地点）'}${state.time ? `\n时间：${state.time}` : ''}`,
     memory ? `# 前情提要\n${memory}` : '',
+    returning,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -191,6 +200,8 @@ export interface AdvBeatInput {
   onPlanned?: (b: PlannedBeat) => void;
   /** 临时人物开口时上台（剪影，18.5）。 */
   extras?: boolean;
+  /** 路径上的离屏推演（25.3）；没开离屏模拟时不给。 */
+  offscreen?: OffscreenFold | null;
 }
 
 /** 导演最多看最近这么多条原文（更早的靠前情提要）。 */
@@ -226,12 +237,16 @@ export async function runAdvBeat(p: AdvBeatInput): Promise<{ draft: EventDraft; 
       check: optionCheck,
       ...(p.moods ? { moods: p.moods } : {}),
       cgLeft: left,
+      offscreen: p.offscreen ? meanwhileSection(world, p.offscreen, state.scene) : '',
+      notes: [...p.path].reverse().find((e) => e.kind === 'ai' && e.beat)?.beat?.notes ?? [],
     }),
     spec: advDirectorSpec,
     signal: p.signal,
   });
   const v = validatePlan(world, state, plan);
   const meta: BeatMeta = { plan: plan.plan, strategy: 'merged' };
+  const notes = p.offscreen ? arrivalNotes(world, p.offscreen, state.scene, v.scene) : [];
+  if (notes.length) meta.notes = notes;
   if (plan.time.trim()) meta.time = plan.time.trim();
   const mood = moodOfPlan(plan.mood, p.moods);
   if (mood) meta.mood = mood;
@@ -284,7 +299,18 @@ export async function runAdvBeat(p: AdvBeatInput): Promise<{ draft: EventDraft; 
   let stream = new ScriptStream({ cast: world.characters });
   const result = await gateway.run(
     writer,
-    { messages: advWriterMessages(world, playState, protagonist, p.summary?.text ?? null, recent, instruction, p.expressions) },
+    {
+      messages: advWriterMessages(
+        world,
+        playState,
+        protagonist,
+        p.summary?.text ?? null,
+        recent,
+        instruction,
+        p.expressions,
+        p.offscreen ? returningSection(world, p.offscreen, v.scene.presentCharacterIds) : '',
+      ),
+    },
     {
       signal: p.signal,
       onText: (d) => {
